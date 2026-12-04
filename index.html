@@ -183,7 +183,7 @@ const controls = { target: new THREE.Vector3() };   // what the camera looks at
 
 // How much of the map has come. Each file counts by its size (taken from the server where it says, otherwise from this
 // table of what the files weigh, in bytes); the downloads fill the first nine tenths and setting the map up the rest.
-const WEIGH = { 'web/lit.jpg': 28.4e6, 'web/terrain.bin': 7.8e6, 'web/figures.bin': 6.3e6, 'web/names.png': 1.92e6, 'web/names_far.png': 0.66e6, 'web/shade.png': 1.14e6,
+const WEIGH = { 'web/lit.jpg': 28.4e6, 'web/terrain.bin': 7.8e6, 'web/figures.bin': 7.0e6, 'web/names.png': 1.92e6, 'web/names_far.png': 0.66e6, 'web/shade.png': 1.14e6,
                 'web/ship.bin': 0.93e6, 'web/sheet.bin': 0.86e6, 'web/colchis.png': 9e3 };
 const coming = { got: {}, setUp: 0, shown: 0, t0: performance.now(), pct: document.getElementById('pct'), bar: document.getElementById('bar') };
 function progress(setUp) {
@@ -649,7 +649,20 @@ const PROP_MOVES = /* glsl */`
   attribute vec4 aSeed;                        // per copy. A bird: where in its beat a wing is, and how fast it beats.
                                                // A walker: where in its stride it is (radians), how far its limbs swing,
                                                // and how far its right and its left arm are raised from the way they were sculpted
+  attribute float aDrape;                      // per copy: 1 if the piece is laid over the ground (a heap of earth), every point of it
+                                               // as high over the ground beneath it as it was modelled over its base
+  uniform highp usampler2D uGround;            // the sheet's heights (web/terrain.bin)
+  uniform vec4 uGroundAt;                      // half the sheet's width and depth, the size of a cell, the height of one step
   uniform float uTime;
+  /** The height of the ground at a point of the sheet, as groundY() reads it, and how it slopes there (to the east, to the south). */
+  float groundAt(vec2 xz, out vec2 slope) {
+    vec2 f = clamp((xz + uGroundAt.xy) / uGroundAt.z - 0.5, vec2(0.0), vec2(textureSize(uGround, 0)) - 1.001), t = fract(f);
+    ivec2 i = ivec2(floor(f));
+    float a = float(texelFetch(uGround, i, 0).r), b = float(texelFetch(uGround, i + ivec2(1, 0), 0).r);
+    float c = float(texelFetch(uGround, i + ivec2(0, 1), 0).r), d = float(texelFetch(uGround, i + ivec2(1, 1), 0).r);
+    slope = vec2(mix(b - a, d - c, t.y), mix(c - a, d - b, t.x)) * uGroundAt.w / uGroundAt.z;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y) * uGroundAt.w;
+  }
   vec2 swing(vec2 q) {
     float a = aLimb.z * aSeed.y * sin(aSeed.x) + abs(aArm) * (aArm > 0.0 ? aSeed.z : aSeed.w), c = cos(a), s = sin(a);
     return vec2(q.x * c - q.y * s, q.x * s + q.y * c);
@@ -667,6 +680,13 @@ const PROP_MOVES = /* glsl */`
     #else
       return modelMatrix;
     #endif
+  }
+  /** Where a point of the piece is on the sheet. foot: the level it stands on; slope: of the ground under it, if it is laid over the ground. */
+  vec4 propWorld(mat4 mm, vec3 p, out vec2 slope, out float foot) {
+    vec4 w = mm * vec4(propPoint(p), 1.0);
+    slope = vec2(0.0); foot = mm[3].y;
+    if (aDrape > 0.5) { float g = groundAt(w.xz, slope); w.y += g; foot += g; }
+    return w;
   }`;
 const PROP_VERT = /* glsl */`
   attribute vec3 aColour, aSurface;
@@ -680,9 +700,12 @@ const PROP_VERT = /* glsl */`
       vThin = 0.0;
     #endif
     mat4 mm = propMatrix();
-    vec4 w = mm * vec4(propPoint(position), 1.0);
+    vec2 slope; float foot;
+    vec4 w = propWorld(mm, position, slope, foot);
     vWorld = w.xyz;
-    vNormal = mat3(mm) * propNormal(normal);
+    mat3 turn = mat3(mm);                        // a copy may be made less tall than it is wide: its faces then lean, and their normals with them
+    vNormal = turn * (propNormal(normal) / max(vec3(dot(turn[0], turn[0]), dot(turn[1], turn[1]), dot(turn[2], turn[2])), 1e-20));
+    vNormal.xz -= vNormal.y * slope;             // laid over the ground, a face leans as the ground under it does
     vColour = aColour;
     #ifdef USE_INSTANCING_COLOR
       vColour *= mix(vec3(1.0), instanceColor, aFx.y);
@@ -694,12 +717,12 @@ const PROP_VERT = /* glsl */`
   }`;
 const PROP_DEPTH_VERT = /* glsl */`
   ${PROP_MOVES}
-  void main() { gl_Position = projectionMatrix * viewMatrix * propMatrix() * vec4(propPoint(position), 1.0); }`;
+  void main() { vec2 slope; float foot; gl_Position = projectionMatrix * viewMatrix * propWorld(propMatrix(), position, slope, foot); }`;
 // The same pieces seen from straight above: how high each point stands over its own foot, and the level of that foot.
 const PROP_TOP_VERT = /* glsl */`
   varying vec2 vTop;
   ${PROP_MOVES}
-  void main() { mat4 mm = propMatrix(); vec4 w = mm * vec4(propPoint(position), 1.0); vTop = vec2(w.y - mm[3].y, mm[3].y); gl_Position = projectionMatrix * viewMatrix * w; }`;
+  void main() { vec2 slope; float foot; vec4 w = propWorld(propMatrix(), position, slope, foot); vTop = vec2(w.y - foot, foot); gl_Position = projectionMatrix * viewMatrix * w; }`;
 const TOP_FRAG = /* glsl */`
   varying vec2 vTop;
   void main() { gl_FragColor = vec4(clamp(vTop.x / 0.03, 0.0, 1.0), clamp((vTop.y + 0.004) / 0.05, 0.0, 1.0), 0.0, 1.0); }`;
@@ -1554,6 +1577,10 @@ async function start() {
     return lerp(lerp(at(i, j), at(i + 1, j), tx), lerp(at(i, j + 1), at(i + 1, j + 1), tx), tz) * map.z_per_dm;
   };
   const groundY = heightOn(ground, nx, ny, cell);              // the sheet's height
+  // the same heights for the pieces' shader, which lays a heap of earth over the ground (PROP_MOVES): the numbers as they came
+  const groundTex = new THREE.DataTexture(ground, nx, ny, THREE.RedIntegerFormat, THREE.UnsignedShortType);
+  groundTex.internalFormat = 'R16UI'; groundTex.minFilter = groundTex.magFilter = THREE.NearestFilter; groundTex.needsUpdate = true;
+  const drapeU = { uGround: { value: groundTex }, uGroundAt: { value: new THREE.Vector4(W / 2, H / 2, cell, map.z_per_dm) } };
   // the room each of the map's names takes (see giveWay): boxes on the sheet as centre x, z, half length, half height
   // and the way they run; the first is the name itself, whose corners are kept to find it on the screen
   const sheetY = heightOn(sheet, map.sheet.nx, map.sheet.ny, map.sheet.cell);
@@ -1705,7 +1732,7 @@ async function start() {
   shipGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(shipBytes, shipInfo.vertices * F * 4, shipInfo.triangles * 3), 1));
   const litU = { uSun: { value: sunDir }, uSunE: { value: sunE }, uSky: { value: skyE },
     uPaper: { value: new THREE.Vector3(...L.paper) }, uTone: { value: toneTex }, uToneStops: { value: new THREE.Vector2(...L.tone_stops) },
-    uShade: { value: shadeTex }, uClear: { value: L.clear }, uSize, uNight: shared.uNight, uTime: shared.uTime, ...shadowU };
+    uShade: { value: shadeTex }, uClear: { value: L.clear }, uSize, uNight: shared.uNight, uTime: shared.uTime, ...shadowU, ...drapeU };
   const shipU = { ...litU, uPhase: { value: 0 }, uSweep: { value: shipInfo.sweep }, uLift: { value: shipInfo.lift },
     uRest: { value: 1 }, uFill: { value: 0 }, uFurl: { value: 0 } };
   const shipMat = new THREE.ShaderMaterial({ vertexShader: SHIP_VERT, fragmentShader: LIT_FRAG, uniforms: shipU, side: THREE.DoubleSide, defines: { TWO_FACED: 1 } });
@@ -1722,7 +1749,7 @@ async function start() {
   const propMat = new THREE.ShaderMaterial({ vertexShader: PROP_VERT, fragmentShader: LIT_FRAG, uniforms: litU, side: THREE.DoubleSide });
   const propSoft = new THREE.ShaderMaterial({ vertexShader: PROP_VERT, fragmentShader: LIT_FRAG, uniforms: litU, defines: { SOFT: 1 }, transparent: true, depthWrite: false,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
-  const propDepth = new THREE.ShaderMaterial({ vertexShader: PROP_DEPTH_VERT, fragmentShader: DEPTH_FRAG, uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide, ...STAND_OFF });
+  const propDepth = new THREE.ShaderMaterial({ vertexShader: PROP_DEPTH_VERT, fragmentShader: DEPTH_FRAG, uniforms: { uTime: shared.uTime, ...drapeU }, side: THREE.DoubleSide, ...STAND_OFF });
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), COL = new THREE.Color();
   /** Copies of one piece, each put where the scene wants it every frame. */
   class Crowd {
@@ -1732,6 +1759,8 @@ async function start() {
       geo.setIndex(piece.index);
       this.seed = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute('aSeed', this.seed);
+      this.drape = !!o.drape;                   // laid over the ground: put() then takes y as its depth in the ground, not as a height on the sheet
+      if (this.drape) geo.setAttribute('aDrape', new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1));
       const soft = piece.userData.soft;         // smoke and flame: drawn last, thinning at the edges, casting nothing
       this.mesh = new THREE.InstancedMesh(geo, soft ? propSoft : propMat, count);
       this.mesh.frustumCulled = false;
@@ -1764,8 +1793,8 @@ async function start() {
       if (!this.solid) return;
       const m = this.mesh.instanceMatrix.array;
       for (let i = 0, o = 0; i < this.count; i++, o += 16) {
-        const tall = Math.hypot(m[o + 4], m[o + 5], m[o + 6]);
-        if (tall > 1e-7 && Math.hypot(m[o + 12] - near.x, m[o + 14] - near.z) > r) note(m[o + 12], m[o + 13], m[o + 14], m[o + 13] + tall * this.high, Math.hypot(m[o], m[o + 1], m[o + 2]) * this.wide);
+        const tall = Math.hypot(m[o + 4], m[o + 5], m[o + 6]), foot = m[o + 13] + (this.drape ? groundY(m[o + 12], m[o + 14]) : 0);
+        if (tall > 1e-7 && Math.hypot(m[o + 12] - near.x, m[o + 14] - near.z) > r) note(m[o + 12], foot, m[o + 14], foot + tall * this.high, Math.hypot(m[o], m[o + 1], m[o + 2]) * this.wide);
       }
     }
   }
@@ -1793,6 +1822,7 @@ async function start() {
     for (const [key, arr] of [['position', pos], ['normal', nor], ['aColour', col], ['aSurface', surf], ['aFx', fx], ['aLimb', limb]]) g.setAttribute(key, new THREE.BufferAttribute(arr, 3));
     g.setAttribute('aArm', new THREE.BufferAttribute(arm, 1));
     g.setIndex(new THREE.BufferAttribute(new Uint16Array(figBytes, f.i[0], f.i[1]), 1));
+    g.userData = { limbs: f.limbs, hands: f.hands, shape: f.shape };   // where its limbs turn and its hands are, for a scene that puts something into them; the numbers a piece is sized by
     figures.set(name, g);
     return g;
   };
@@ -1919,7 +1949,7 @@ async function start() {
     hideMat.uniforms.uPerMetre.value = 1 / (2 * T);
   };
   const shipTop = new THREE.ShaderMaterial({ vertexShader: SHIP_TOP_VERT, fragmentShader: TOP_FRAG, uniforms: shipU, side: THREE.DoubleSide });
-  const propTop = new THREE.ShaderMaterial({ vertexShader: PROP_TOP_VERT, fragmentShader: TOP_FRAG, uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide });
+  const propTop = new THREE.ShaderMaterial({ vertexShader: PROP_TOP_VERT, fragmentShader: TOP_FRAG, uniforms: { uTime: shared.uTime, ...drapeU }, side: THREE.DoubleSide });
   const pieces = (cam, shipWith, propWith) => {
     cam.layers.set(0);
     for (const s of fleet.children) s.material = shipWith;

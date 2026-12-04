@@ -15,6 +15,7 @@ export const C = {      // the same thin washes as the sculpted figures (tools/b
   bronze: [0.66, 0.54, 0.34], gold: [0.94, 0.75, 0.30], red: [0.58, 0.25, 0.19], purple: [0.45, 0.29, 0.33], blue: [0.42, 0.46, 0.50],
   green: [0.42, 0.47, 0.32], dark: [0.22, 0.20, 0.18], wood: [0.48, 0.38, 0.28], stone: [0.58, 0.55, 0.50], clay: [0.70, 0.52, 0.38],
   lion: [0.70, 0.57, 0.37], leaf: [0.40, 0.45, 0.28], earth: [0.48, 0.42, 0.33], horn: [0.84, 0.79, 0.68], fire: [1.0, 0.52, 0.12], flame: [1.0, 0.86, 0.38],
+  iron: [0.36, 0.36, 0.36],
 };
 export const mul = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 export const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -360,18 +361,33 @@ export function plank() {
   for (let k = 1; k < 12; k++) b.box(0.012, 0.012, 0.085, at(k / 12, 0.012, 0), mul(C.wood, 0.85), { rough: 0.85 });
   return b.done({ shade: 0 });
 }
-/** A burial mound, radius 1. */
-export function mound() {
-  const b = new Build();
-  b.add(new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), at(0, 0, 0, 0, 0, 0, 1, 0.55, 1), v => mixc(mul(C.earth, 0.8), mul(C.earth, 1.25), v.y), { rough: 0.95 });
-  for (let k = 0; k < 9; k++) b.ball(0.11, at(Math.cos(k * 0.7) * 0.98, 0.05, Math.sin(k * 0.7) * 0.98, 0, 0, 0, 1, 0.7, 1), C.stone, {}, 6, 4);
+// A bier, in the heights of those who carry it (a person is 1): two poles so long, with a cloth slung between them
+// over the length of the bed, hanging `sag` below the poles in the middle, where the body lies. The bearers hold
+// the poles `grip` from the middle.
+export const BIER = { long: 1.56, bed: 1.04, grip: 0.72, sag: 0.20 };
+/** A bier: its poles lie along x at y = 0, `half` to either side (as far apart as its bearers' hands). Made less
+    tall, its cloth hangs less deep: laid on the ground it goes slack. */
+export function bier(half) {
+  const b = new Build(), L = BIER.long / 2, cloth = new THREE.PlaneGeometry(BIER.bed, 2 * half, 8, 14).rotateX(-Math.PI / 2), pos = cloth.attributes.position;
+  for (let k = 0; k < pos.count; k++) pos.setY(k, -BIER.sag * (1 - (Math.abs(pos.getZ(k)) / half) ** 6));     // a trough, steep at the poles
+  cloth.computeVertexNormals();
+  b.add(cloth, I(), v => mul(C.linen, 0.97 + 0.22 * v.y / BIER.sag), { rough: 0.95 });                        // darker in the fold
+  for (const side of [-1, 1]) b.tube([[-L, 0, side * half], [0, 0, side * half], [L, 0, side * half]], [0.011, 0.014, 0.011], C.wood, { rough: 0.85 }, 6);
+  for (const end of [-1, 1]) b.tube([[end * BIER.bed / 2, 0, -half], [end * BIER.bed / 2, 0, half]], 0.009, mul(C.wood, 0.9), { rough: 0.85 }, 5);   // the stretchers that hold the poles apart
   return b.done({ shade: 0 });
 }
-/** An oar planted upright as a grave marker, 1 high. */
-export function marker() {
+/** A spade, 1 long: the hand that holds it is at the origin, its blade points along +x and lies flat. */
+export function spade() {
   const b = new Build();
-  b.cyl(0.022, 0.022, 0.72, at(0, 0.36, 0), C.wood, {}, 5);
-  b.box(0.02, 0.32, 0.11, at(0, 0.84, 0), C.wood, {});
+  b.tube([[-0.30, 0, 0], [0.20, 0, 0], [0.50, 0, 0]], [0.014, 0.016, 0.019], C.wood, { rough: 0.85 }, 6);
+  b.lathe([[0.02, 0.46], [0.085, 0.53], [0.095, 0.62], [0.07, 0.68], [0.0, 0.70]], at(0, 0, 0, 0, 0, -Math.PI / 2, 0.16, 1, 1), v => v.y > 0.63 ? C.iron : mul(C.wood, 0.92), { rough: 0.7 }, 10);   // a wooden blade shod with iron
+  return b.done({ shade: 0 });
+}
+/** An oar, 1 long, standing on the end of its loom with the blade uppermost: as it is set up on a helmsman's grave. */
+export function oar() {
+  const b = new Build();
+  b.tube([[0, 0, 0], [0, 0.36, 0], [0, 0.68, 0]], [0.014, 0.017, 0.014], C.wood, { rough: 0.85 }, 6);
+  b.lathe([[0.013, 0.64], [0.050, 0.73], [0.062, 0.86], [0.050, 0.96], [0.0, 1.0]], at(0, 0, 0, 0, 0, 0, 1, 1, 0.16), mul(C.wood, 1.12), { rough: 0.85 }, 10);
   return b.done({ shade: 0 });
 }
 /** A tuft of reeds, 1 high. */
@@ -474,10 +490,13 @@ export function dragonHead(colour = [0.16, 0.34, 0.26]) {
 
 /** A straight road for a piece to hop along. */
 export class Path {
-  constructor(points) {
-    this.p = points; this.s = [0];
-    for (let k = 1; k < points.length; k++) this.s.push(this.s[k - 1] + Math.hypot(points[k].x - points[k - 1].x, points[k].z - points[k - 1].z));
+  constructor(points) { this.p = points; this.s = [0]; this.measure(); }
+  /** Measure it again: its points may have been moved (the end of a gangplank, with the ship). */
+  measure() {
+    const p = this.p;
+    for (let k = 1; k < p.length; k++) this.s[k] = this.s[k - 1] + Math.hypot(p[k].x - p[k - 1].x, p[k].z - p[k - 1].z);
     this.length = this.s.at(-1);
+    return this;
   }
   /** Where a piece is after `d` along it: x, z and the heading it faces, which comes round gradually at each corner. */
   at(d, out = {}) {

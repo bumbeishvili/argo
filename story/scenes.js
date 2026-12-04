@@ -21,6 +21,7 @@ export function makeScenes(S) {
   const bump = (t, a, b) => Math.sin(Math.PI * seg(t, a, b));                 // up and down again between a and b
   const gy = (x, z) => S.groundY(x, z);
   const P = (lon, lat) => S.ll(lon, lat);
+  const near = (q, e, s) => { const o = new V(q.x + e * U, 0, q.z + s * U); o.y = gy(o.x, o.z); return o; };   // a place so many km east and south of another
   const facing = (a, b) => Math.atan2(-(b.z - a.z), b.x - a.x);
   const turnTo = (a, b, f) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * f;
   const rnd = K.rnd;
@@ -58,20 +59,37 @@ export function makeScenes(S) {
     if (i >= 0 && j === k) out.yaw = turnTo(facing(marks[i][1], marks[i + 1][1]), out.yaw, ss(t, marks[j][0], marks[j][0] + 0.45));
     return out;
   }
-  /** A figure on its feet at w (from along, or a Path): it walks, legs and arms swinging in step with the ground it covers,
-      and breaks into a run when it has far to go. */
+  /** Put copy i of a figure, and note in `at` (when one is given) how it was put: what it holds is placed from that (handOf). */
+  function place(c, i, at, x, y, z, yaw, size, pitch = 0, roll = 0, tall = 1) {
+    c.put(i, x, y, z, yaw, size, pitch, roll, tall);
+    if (at) { at.x = x; at.y = y; at.z = z; at.yaw = yaw; at.size = size; at.pitch = pitch; at.tall = tall; }
+  }
+  /** A figure on its feet at w (from along, a Path, or a way from the ship): it walks, legs and arms swinging in step with
+      the ground it covers, and breaks into a run when it has far to go. o.y: the height it stands at when that is not
+      the ground (a plank, the ship); o.at: a note of how it was put. */
   function walk(c, i, w, size, t, o = {}) {
     const v = w.go ? (w.v ?? 8 * U) / Math.max(size, 1e-9) : 0;                               // body heights a second
     const stride = Math.min(2.0, 0.8 + 0.3 * v), swing = w.go ? Math.min(0.75, 0.42 + 0.12 * v) * clamp01((w.near ?? size) / (0.3 * size)) : 0;
     c.gait(i, (w.d || 0) / Math.max(stride * size, 1e-9) * TAU + i * 1.3, swing);
     c.arms(i, o.arms ? o.arms[0] : 0, o.arms ? o.arms[1] : 0);
     const yaw = o.yaw === undefined ? w.yaw : o.turn === undefined ? o.yaw : turnTo(w.yaw, o.yaw, o.turn);
-    c.put(i, w.x, gy(w.x, w.z) + size * (o.lift || 0), w.z, yaw, size, (o.pitch || 0) - (w.go ? Math.min(0.16, 0.05 * v) : 0), o.roll || 0, o.tall || 1);
+    place(c, i, o.at, w.x, (o.y ?? gy(w.x, w.z)) + size * (o.lift || 0), w.z, yaw, size, (o.pitch || 0) - (w.go ? Math.min(0.16, 0.05 * v) : 0), o.roll || 0, o.tall || 1);
   }
   const stand = (c, i, q, yaw, size, o = {}) => {
     c.gait(i, 0, 0); c.arms(i, o.arms ? o.arms[0] : 0, o.arms ? o.arms[1] : 0);
-    c.put(i, q.x, gy(q.x, q.z) + size * (o.lift || 0), q.z, yaw, size, o.pitch || 0, o.roll || 0, o.tall || 1);
+    place(c, i, o.at, q.x, gy(q.x, q.z) + size * (o.lift || 0), q.z, yaw, size, o.pitch || 0, o.roll || 0, o.tall || 1);
   };
+  /** Where a figure's hand is on the map. body: its sculpt (S.fig); at: how it was put (the note walk and stand leave);
+      side: 'right' or 'left'; arm: how far that arm is turned at the shoulder, as it was given to arms(). */
+  const ARM = { right: 1, left: 2 };                  // which of a sculpt's limbs is which arm (tools/build_figures.py)
+  function handOf(body, at, side, arm, out) {
+    const { hands, limbs } = body.userData, [hx, hy, hz] = hands[side], [px, py] = limbs.find(l => l[2] === ARM[side]);
+    const ca = Math.cos(arm), sa = Math.sin(arm), dx = hx - px, dy = hy - py;                // the arm turns at the shoulder,
+    const lx = (px + dx * ca - dy * sa) * at.size, ly = (py + dx * sa + dy * ca) * at.size * at.tall;
+    const cp = Math.cos(at.pitch), sp = Math.sin(at.pitch), fx = lx * cp - ly * sp, fy = lx * sp + ly * cp;   // the figure leans from its feet,
+    const cy = Math.cos(at.yaw), sy = Math.sin(at.yaw), lz = hz * at.size;                   // and faces its own way
+    return out.set(at.x + fx * cy + lz * sy, at.y + fy, at.z - fx * sy + lz * cy);
+  }
 
   // ---- how the figures act. Nothing hops, sways or shakes: a figure stands, walks, turns, raises an arm, strikes,
   // bows or falls, and each of those is one plain movement. Arms turn at the shoulder from the way they are sculpted.
@@ -87,16 +105,25 @@ export function makeScenes(S) {
     c.arms(i, o.thrust ? -(1.25 + 0.2 * hit) * on : lerp(LOW, -1.55 * hit, on), 0.5 * ward);
     c.put(i, at.x + Math.cos(yaw) * step, gy(at.x, at.z), at.z - Math.sin(yaw) * step, yaw, size, -0.16 * hit + 0.07 * ward);
   }
-  /** A figure struck down: it goes over backwards, faster as it goes, and lies where it fell. f 0..1. */
+  /** The pitch at which a figure lies on its back along the ground, its feet at q, having faced `yaw` when it stood. */
+  const lyingAt = (q, yaw, size) => Math.PI / 2 - Math.asin(Math.max(-0.5, Math.min(0.5, (gy(q.x - Math.cos(yaw) * size, q.z + Math.sin(yaw) * size) - gy(q.x, q.z)) / size)));
+  // A man struck down, in his own heights: how far back his feet slide as he goes over, how high he then lies (his back
+  // on the ground), and how far over he goes.
+  const FALL = { back: 0.25, lift: 0.12, pitch: 1.5 };
+  /** A figure struck down: it goes over backwards, faster as it goes, and lies where it fell. f 0..1.
+      o.lie: the pitch at which it comes to lie (lyingAt), on the ground its feet have slid to; without it, FALL.pitch. */
   function fallen(c, i, at, yaw, size, f, o = {}) {
-    const d = f * f, back = 0.25 * size * d;
+    const d = f * f, back = FALL.back * size * d, x = at.x - Math.cos(yaw) * back, z = at.z + Math.sin(yaw) * back;
     c.gait(i, 0, 0); c.arms(i, o.arm ?? 0, 0);
-    c.put(i, at.x - Math.cos(yaw) * back, gy(at.x, at.z) + 0.12 * size * d, at.z + Math.sin(yaw) * back, yaw, size, 1.5 * d);
+    c.put(i, x, (o.lie ? gy(x, z) : gy(at.x, at.z)) + FALL.lift * size * d, z, yaw, size, (o.lie ?? FALL.pitch) * d);
   }
+  /** How far behind the place where he stood the middle of a struck man comes to lie. */
+  const lies = size => (FALL.back + 0.5 * Math.sin(FALL.pitch)) * size;
 
   // ---- between ship and shore: a short gangplank from her rail to dry ground, which the crew walk.
   // It is laid only while she lies still in her berth at that stop, and only if the shore is within its reach.
-  const LAND = 0.0008, REACH = 15 * U, G = { foot: new V(), top: new V(), seat: new V(), on: false, rock: false }, railP = new V(), railM = new V();
+  const LAND = 0.0008, REACH = 15 * U, G = { foot: new V(), top: new V(), seat: new V(), on: false, rock: false, rx: 0, side: 1 }, railP = new V(), railM = new V();
+  const SEAT = { high: 0.42, out: 0.3, tall: 0.5 };   // the place among the benches where one who boards is lost to sight: how high (of the rail), how far in from it (of her half beam), how much of him still shows
   /** Lay the plank from her rail, about x (ship lengths along her), to the nearest dry ground towards `shore`; `out` 0..1
       runs it out. rock = { r, y }: `shore` is a rock standing in the sea, and the plank goes to its edge, r from its middle. */
   function gangway(g, x, shore, out = 1, rock) {
@@ -133,7 +160,8 @@ export function makeScenes(S) {
     }
     if (!c.ok) { plank.hide(0); return; }
     const hb = S.beam(c.rx), rail = S.rail(c.rx);
-    S.aboard(c.rx, rail, c.side * hb, G.top); S.aboard(c.rx, rail * 0.42, c.side * hb * 0.3, G.seat);
+    G.rx = c.rx; G.side = c.side;
+    S.aboard(c.rx, rail, c.side * hb, G.top); S.aboard(c.rx, rail * SEAT.high, c.side * hb * SEAT.out, G.seat);
     G.foot.set(c.fx, c.fy, c.fz);
     const len = G.foot.distanceTo(G.top), lay = len < REACH ? ss(S.sail.rest, 0.5, 0.95) : 0;          // run out from her rail once she is still
     G.on = lay > 0.85;
@@ -157,9 +185,36 @@ export function makeScenes(S) {
     const u = clamp01(d / Math.max(l[k], 1e-9)), A = pts[k], B = pts[k + 1], x = lerp(A.x, B.x, u), z = lerp(A.z, B.z, u);
     const y = k === 0 && !G.rock ? lerp(gy(x, z), G.foot.y, u * u * u) : lerp(A.y, B.y, u), down = k === 2 ? sm(u) : 0;
     c.gait(i, gone / Math.max(0.95 * size, 1e-9) * TAU + i * 1.3, 0.5 * (1 - down) * clamp01(Math.min(f, 1 - f) * 12));
-    c.put(i, x, y, z, aboard ? facing(A, B) : facing(B, A), size, 0, 0, 1 - 0.5 * down);
+    c.put(i, x, y, z, aboard ? facing(A, B) : facing(B, A), size, 0, 0, 1 - (1 - SEAT.tall) * down);
   }
   const SMALL = 1;                                    // (marks which way a figure crosses the plank)
+  // ---- the same crossing for those who bring something ashore in their hands, or between two of them: a way is a road
+  // from the benches over the rail, down the plank and on over the ground, and each walks it at his own distance.
+  /** A way ashore over `marks`. lead: a place further along the benches where the way begins, for one who walks behind another. */
+  function wayFrom(marks, lead) {
+    const way = new K.Path([...(lead ? [lead] : []), G.seat, G.top, G.foot, ...marks]);
+    way.first = lead ? 1 : 0;                         // which of its points is the seat
+    return way;
+  }
+  /** Where a walker is, d along a way: x, z, heading, the height it stands at, and how much of it shows. */
+  function wayAt(way, d, out) {
+    way.at(d, out);
+    const s = way.s, k = way.first, on = (a, b) => clamp01((d - s[a]) / Math.max(s[b] - s[a], 1e-9));
+    if (d <= s[k]) { out.y = G.seat.y; out.tall = SEAT.tall; }
+    else if (d <= s[k + 1]) { const u = on(k, k + 1); out.y = lerp(G.seat.y, G.top.y, u); out.tall = lerp(SEAT.tall, 1, sm(u)); }
+    else if (d <= s[k + 2]) { out.y = lerp(G.top.y, G.foot.y, on(k + 1, k + 2)); out.tall = 1; }
+    else { out.y = lerp(G.foot.y, gy(out.x, out.z), ss(d - s[k + 2], 0, 2 * U)); out.tall = 1; }
+    return out;
+  }
+  /** A walker on a way: it sets out at t0 from d0 along it, at `pace`, and stops at d1. Fills w for walk(). */
+  function gone(way, t, t0, pace, d0, d1, w) {
+    const d = Math.min(d1, d0 + pace * Math.max(0, t - t0));
+    wayAt(way, d, w);
+    w.go = t > t0 && d < d1; w.v = pace; w.near = Math.min(d - d0, d1 - d);
+    return w;
+  }
+  /** How large one who is at q on a way shows, of `size`: with no plank laid, nobody is seen on it or aboard. */
+  const seen = (way, q, size) => G.on || q.d >= way.s[way.first + 2] ? size : 0;
   /** Smoke, or spray: puffs that rise from a point, swelling and thinning as they go. */
   function smoke(c, first, n, x, y, z, time, o = {}) {
     const rise = o.rise ?? 16 * U, size = o.size ?? 2.4 * U, every = o.every ?? 5.5, on = o.on ?? 1, wx = o.wx ?? 0.5, wz = o.wz ?? -0.15;
@@ -201,6 +256,91 @@ export function makeScenes(S) {
     smoke: K.puff([0.80, 0.78, 0.74]),
     spray: K.puff([0.97, 0.97, 0.96], 3),
   };
+  // ---- burying the dead. A barrow is heaped by the spadeful over a body that lies where it fell, or where it was carried:
+  // the men who dig stand at its foot, and it rises as each load lands on it. It is laid over the ground (a crowd made
+  // with drape), so it sits on a ridge or a slope as loose earth does.
+  // its length on this map; how deep it is bedded; where on it a spadeful lands (of its length, from the middle), and how
+  // long that takes to show; how much of it must be up before a man who lies under it is out of sight
+  const BARROW = { piece: S.fig('barrow'), long: 14.5 * U, sunk: 0.25 * U, land: 0.3, settle: 0.45, covers: 0.62 };
+  const barrows = (g, n = 1) => crowd(g, BARROW.piece, n, { drape: true });
+  // A spade and the stroke made with it, in the digger's own heights: the spade's length, where along it the earth lies,
+  // how far ahead of his feet the blade bites, how far his arms are raised to carry it. A stroke takes `every` seconds:
+  // he bends `bow`, swings the arms up by `swing`; at `dug` of the stroke the blade comes up full, at `out` the earth
+  // leaves it, and flies for `fly` of the stroke, `arc` high. clod: the size of a spadeful.
+  const SPADE = { long: 0.85, load: 0.60, reach: 0.56, carry: 0.3, every: 1.2, bow: 0.30, swing: 0.80, dug: 0.36, out: 0.70, fly: 0.24, arc: 0.22, clod: 0.13 };
+  const STROKES = 4, DIG = 10 * U;                    // the spadefuls each digger throws on a barrow; the pace at which he comes to it
+  /** A barrow's bed: where it lies (c) and along which heading. at(u, v): the place u along it and v across (to the right
+      of its heading); round(turn, off): the place `off` outside its rim, `turn` round it from its foot end (0) by its
+      right flank (π/2) to its head (π); half, flank, top: its half length, half width and height. */
+  function bedOf(c, yaw) {
+    const ax = Math.cos(yaw), az = -Math.sin(yaw), { wide, high } = BARROW.piece.userData.shape, half = BARROW.long / 2, flank = half * wide;
+    const at = (u, v, out = new V()) => { out.set(c.x + ax * u - az * v, 0, c.z + az * u + ax * v); out.y = gy(out.x, out.z); return out; };
+    const round = (turn, off = 0, out) => at((half + off) * Math.cos(turn), (flank + off) * Math.sin(turn), out);
+    return { x: c.x, z: c.z, yaw, at, round, half, flank, top: BARROW.long * high };
+  }
+  /** Where a digger stands to work at a barrow: off its rim, `turn` round it (as bed.round), facing its middle. */
+  function postOf(bed, turn, size) {
+    const post = bed.round(turn, SPADE.reach * size), reach = 2 * BARROW.land;
+    post.yaw = facing(post, bed);
+    post.to = bed.at(bed.half * reach * Math.cos(turn), bed.flank * reach * Math.sin(turn));      // where his earth lands
+    post.to.y += 0.6 * bed.top;
+    return post;
+  }
+  /** How much of a heap is up by t (0..1): the n spadefuls of a digger who starts at `from` land on it one by one. */
+  function heaped(t, from, n) {
+    let up = 0;
+    for (let k = 0; k < n; k++) { const land = from + (k + SPADE.out + SPADE.fly) * SPADE.every; up += ss(t, land, land + BARROW.settle); }
+    return up / n;
+  }
+  /** The barrow on its bed, so much of it heaped (0..1). A heap of loose earth spreads as it rises: half the earth
+      makes a heap 0.7 as high on 0.84 of the ground. */
+  function raise(c, i, bed, p, up) {
+    const k = Math.pow(up, 0.25);
+    if (up > 0) c.put(i, bed.x, -BARROW.sunk, bed.z, bed.yaw, BARROW.long * p * k, 0, 0, k); else c.hide(i);
+  }
+  /** n diggers for a scene, with their spades and the earth they throw. */
+  const digParty = (g, n, tints) => ({ body: S.fig('digger'), men: crowd(g, S.fig('digger'), n, { tints }), spades: crowd(g, K.spade(), n), clods: crowd(g, K.puff(C.earth, 4), n, { cast: false }),
+    at: Array.from({ length: n }, () => ({})), sp: Array.from({ length: n }, () => ({ load: new V() })) });
+  const pose = {}, then = {}, was = { load: new V() }, hr = new V(), hl = new V();
+  /** A stroke of the spade, f 0..1 through it: he bends and drives the blade into the ground at the heap's foot,
+      straightens and swings it up, and brings it down again. */
+  const stroke = (f, out) => { out.bow = SPADE.bow * (ss(f, 0, 0.26) - ss(f, 0.40, 0.66)); out.arm = SPADE.swing * (ss(f, 0.42, SPADE.out) - ss(f, 0.76, 1)); return out; };
+  /** How a spade lies in a digger's hands, put as `at` records with his arms turned by `arm`: through both hands, the
+      right the lower. Fills sp: the right hand, heading, slope, length, and where the earth on the blade is. */
+  function spadeOf(body, at, arm, sp) {
+    handOf(body, at, 'right', arm, hr); handOf(body, at, 'left', arm, hl);
+    const dx = hr.x - hl.x, dy = hr.y - hl.y, dz = hr.z - hl.z, flat = Math.hypot(dx, dz), far = Math.hypot(flat, dy) || 1, len = SPADE.long * at.size, out = SPADE.load * len / far;
+    sp.x = hr.x; sp.y = hr.y; sp.z = hr.z; sp.yaw = Math.atan2(-dz, dx); sp.pitch = Math.atan2(dy, flat); sp.len = len;
+    sp.load.set(hr.x + dx * out, hr.y + dy * out, hr.z + dz * out);
+    return sp;
+  }
+  /** Digger k's spade, in his hands as he was last put. */
+  function spadeIn(party, k, arm) {
+    const sp = spadeOf(party.body, party.at[k], arm, party.sp[k]);
+    party.spades.put(k, sp.x, sp.y, sp.z, sp.yaw, sp.len, sp.pitch);
+    return sp;
+  }
+  /** Digger k on his way to his post, the spade carried before him clear of the ground. w: where he is (as for walk). */
+  function digWalk(party, k, w, size, t, o = {}) {
+    walk(party.men, k, w, size, t, { ...o, arms: [SPADE.carry, SPADE.carry], at: party.at[k] });
+    spadeIn(party, k, SPADE.carry); party.clods.hide(k);
+  }
+  /** Digger k at his post (postOf), where he came at `since` heading `came`: he turns to the heap and stands with the
+      blade on the ground, and from `from` makes n strokes, each of which throws a spadeful onto it. */
+  function digs(party, k, post, size, t, { since, came, from, n }) {
+    const f = t < from || t >= from + n * SPADE.every ? 0 : ((t - from) / SPADE.every) % 1, at = party.at[k], clod = SPADE.clod * size, settled = ss(t, since, since + 0.5);
+    const arm = stroke(f, pose).arm + SPADE.carry * (1 - settled);
+    stand(party.men, k, post, turnTo(came, post.yaw, settled), size, { pitch: -pose.bow, arms: [arm, arm], at });
+    const sp = spadeIn(party, k, arm), fly = (f - SPADE.out) / SPADE.fly;
+    if (f > SPADE.dug && fly < 0) {                                           // the earth comes up on the blade,
+      party.clods.put(k, sp.load.x, sp.load.y + 0.3 * clod, sp.load.z, k, clod * ss(f, SPADE.dug, SPADE.dug + 0.08)); party.clods.thin(k, 0);
+    } else if (fly >= 0 && fly < 1) {                                         // and flies from where the blade was when it left it
+      Object.assign(then, at).pitch = -stroke(SPADE.out, pose).bow;
+      const a = spadeOf(party.body, then, pose.arm, was).load;
+      party.clods.put(k, lerp(a.x, post.to.x, fly), lerp(a.y, post.to.y, fly) + SPADE.arc * size * 4 * fly * (1 - fly), lerp(a.z, post.to.z, fly), k, clod);
+      party.clods.thin(k, ss(fly, 0.55, 1));
+    } else party.clods.hide(k);
+  }
   const keyOf = S.keyOf, last = S.stops.length;
 
   // ---- the opening view: where she lies, and where she is bound
@@ -322,29 +462,49 @@ export function makeScenes(S) {
       } });
   }
 
-  // ---- III. Cyzicus: the feast, the storm, the fight in the dark
+  // ---- III. Cyzicus: the feast, the storm, the fight in the dark, and the king's barrow
   {
-    const g = S.group(), size = F * 0.95;
+    const g = S.group(), size = F * 0.95, KING = 1.06;                        // the king stands a little taller than other men
     const dolAt = [[27.735, 40.505], [27.725, 40.462], [27.675, 40.50], [27.665, 40.458]].map(q => P(...q)), argAt = [[27.865, 40.505], [27.875, 40.462], [27.925, 40.50], [27.935, 40.46]].map(q => P(...q));
-    const kingHome = P(27.705, 40.482), jasonHome = P(27.848, 40.484), FC = P(27.79, 40.487), sky = P(27.80, 40.99), duel = P(27.80, 40.466);
-    // where they meet in the dark: the king's men to the west of each place, the crew to the east, a sword's length between
-    const meet = [[-7.5, -4.6], [-6.5, 4.4], [7.0, -5.0], [8.0, 4.0]].map(([dx, dz]) => new V(duel.x + dx * U, 0, duel.z + dz * U)), ARM = 1.75 * U;   // four pairs, well apart, round the two leaders
+    const kingHome = P(27.705, 40.482), jasonHome = P(27.848, 40.484), FC = P(27.79, 40.487), sky = P(27.80, 40.99);
+    // The islet is small. Places on it are given in km east and south of O. She is berthed off its north-east point,
+    // as near as she can lie with every oar over water (BERTH), and her plank comes down on that point (LANDING).
+    const O = P(27.80, 40.466), km = (e, s) => near(O, e, s), BERTH = km(16, -15), LANDING = km(17.6, -2.1), PLANK = 0.12, DEG = Math.PI / 180;
+    const ARM = 1.75 * U, E = 0, Wd = Math.PI, EVERY = 1.5;                   // a sword's length; facing east, facing west; how long one exchange of blows takes
     const west = q => new V(q.x - ARM, 0, q.z), east = q => new V(q.x + ARM, 0, q.z);
-    const dolFight = meet.map(west), argFight = meet.map(east), kingFight = west(duel), jasonFight = east(duel);
-    const mournAt = [[3.4, -4.0], [5.4, -0.8], [4.4, 2.8], [1.4, 4.6]].map(([dx, dz]) => new V(duel.x + dx * U, 0, duel.z + dz * U));    // the crew round the dead king
-    const griefAt = [new V(duel.x - 9.5 * U, 0, duel.z - 3 * U), null, new V(duel.x - 10 * U, 0, duel.z + 2.5 * U), null];                 // his own men at his head
-    const felled = [null, 14.2, null, 15.0];                                 // when two of the king's men go down
+    // The king is buried where he falls, on the even ground under the south side of the ridge. The bed of his barrow,
+    // head to the west, fixes where the two leaders meet, so that he goes down along its middle.
+    const bed = bedOf(km(5.5, 2.5), E), kingFight = bed.at(lies(size * KING), 0), duel = east(kingFight), jasonFight = east(duel);
+    const kingLie = lyingAt(near(kingFight, -FALL.back * size * KING / U, 0), E, size * KING);
+    // where the others meet in the dark, along the ridge behind their leaders: the king's men to the west of each place, the crew to the east
+    const meet = [[-2.4, -1.2], [1.6, -3.6], [5.6, -1.2], [9.6, -3.6]].map(q => km(...q));
+    const dolFight = meet.map(west), argFight = meet.map(east);
+    // Round the barrow afterwards. Places are given in degrees round its rim: 0 at its foot (east), 90 before it (south),
+    // 180 at its head, 270 behind it. The mourners stand behind it and at its two ends, clear of the two who dig, and
+    // nobody stands before it.
+    const ROUND = 1.2 * U, round = deg => bed.round(deg * DEG, ROUND);
+    const dolMourn = [170, 247, 297, 325].map(round), argMourn = [222, 272].map(round), jasonMourn = round(15);
+    // Two of the crew go back aboard for spades (the last two of them, who fought nearest the plank), and heap the
+    // barrow from its head and its foot. The one for the head goes round by the north shore, behind the mourners.
+    const posts = [200, 0].map(deg => postOf(bed, deg * DEG, size));
+    const ways = [wayFrom([km(11, -3.9), km(7.5, -4.9), km(-1, -5.1), km(-4.6, -3.6), posts[0]]), wayFrom([posts[1]])];
+    const T_RUSH = 11.9, T_MEET = 12.9, T_FALL = 15.4, T_OVER = 16.6;         // the king's men run at the landing; the lines meet; the king is struck; the fight stops
+    const FETCH = [T_OVER + 0.3, T_OVER + 0.1], ABOARD = 1.5, T_OUT = [18.6, 19.0];   // when each of the two leaves for the ship, how long the way takes, and when each comes down again with a spade
     const dol = crowd(g, S.fig('dolion'), 4, { tints: TINTS.slice(2) }), arg = crowd(g, S.fig('argonaut_sword'), 4, { tints: TINTS });
     const king = crowd(g, S.fig('cyzicus')), jason = crowd(g, S.fig('jason_sword'));
-    const logs = crowd(g, K.logs()), flame = crowd(g, K.flame(), 1, { cast: false }), mound = crowd(g, K.mound());
+    const logs = crowd(g, K.logs()), flame = crowd(g, K.flame(), 1, { cast: false }), heap = barrows(g), party = digParty(g, posts.length, TINTS.slice(argMourn.length));
     const clouds = crowd(g, K.puff([0.36, 0.37, 0.42], 7), 7), rain = crowd(g, K.streak([0.84, 0.88, 0.95], 0.35), 80, { cast: false }), bolt = crowd(g, K.bolt(), 1, { cast: false });
-    const strikes = [7.2, 8.5, 9.7, 12.4, 14.3], kingAt = new V(), shipAt = new V(), fightAt = new V(), deck = new V(), body = new V(), w = {};
-    const E = 0, Wd = Math.PI, EVERY = 1.5;                                   // facing east, facing west; how long one exchange of blows takes
-    add({ key: keyOf('Cyzicus'), centre: FC, radius: 0.055, group: g, head: P(27.82, 40.88), rest: 60, focus: new V(),
+    const strikes = [7.2, 8.5, 9.7, 12.4, 14.3], kingAt = new V(), shipAt = new V(), fightAt = new V(), graveAt = new V(), deck = new V(), grave = bed.at(0, 0), w = {};
+    add({ key: keyOf('Cyzicus'), centre: FC, radius: 0.055, group: g, berth: { to: BERTH, gap: 1 }, head: P(27.82, 40.88), rest: 60, focus: new V(),
       update({ t, local, p, fx, time }) {
         const s = size * p, dark = ss(t, 5.5, 7.6) - ss(t, 16.5, 19.2), wet = ss(t, 6.3, 7.4) - ss(t, 16.4, 17.6);
-        const guard = ss(t, 12.3, 13.0) * (1 - ss(t, 16.0, 16.5)), bowed = ss(t, 18.2, 19.2), seeOff = ss(t, 3.2, 4) - ss(t, 10.4, 11);
-        S.aboard(0.05, 0.10, 0, deck); gangway(g, 0.05, jasonHome, p);
+        const guard = ss(t, 12.3, 13.0) * (1 - ss(t, 16.0, 16.5)), seeOff = ss(t, 3.2, 4) - ss(t, 10.4, 11);
+        const sword = lerp(LOW, 0, ss(t, 12.2, T_MEET) * (1 - ss(t, 16, 16.5)));    // the sword arm: raised on the way to the fight, let down when it is over
+        S.aboard(PLANK, 0.10, 0, deck); gangway(g, PLANK, LANDING, p);
+        ways.forEach(way => way.measure());
+        // the barrow hangs on the moment each man with a spade reaches his place: he starts to dig as soon as he is there
+        const since = ways.map((way, k) => T_OUT[k] + (way.length - way.s[0]) / DIG), from = since.map(v => v + 0.6);
+        const up = from.reduce((sum, f) => sum + heaped(t, f, STROKES), 0) / from.length;
         fx.night = Math.max(fx.night, 0.6 * dark * p); fx.rough = Math.max(fx.rough, (ss(t, 6, 7.5) - ss(t, 15.5, 18)) * p);
         let flash = 0, lit = -1;
         strikes.forEach((at, k) => { if (t >= at) { flash = Math.max(flash, Math.exp(-(t - at) * 7)); if (t - at < 0.22) lit = k; } });
@@ -361,50 +521,57 @@ export function makeScenes(S) {
         // the feast on the shore: they stand round the fire, swords down; the crew go back aboard, and the king's men watch them go
         logs.put(0, FC.x, gy(FC.x, FC.z), FC.z, 0.2, 2.8 * U * p * (1 - ss(t, 17, 19)));
         fire(flame, 0, FC.x, gy(FC.x, FC.z) + 0.3 * U, FC.z, 5.5 * U * p * (1 - 0.75 * ss(t, 4.6, 6.4)) * (1 - ss(t, 6.6, 7.2)), time);
-        const kingDown = seg(t, 15.4, 16.1);
-        body.set(kingFight.x - 3.4 * U, 0, kingFight.z);                    // where the king lies
-        // the king's men: they come to meet the landing in the dark, fight, and two of them fall; the others stand at their king's head
+        // the king's men: they run to meet the landing in the dark and fight; in the morning they stand at their king's barrow
         dolAt.forEach((q, k) => {
-          const mine = beat(t - 12.9, EVERY, 0.5 + 0.37 * k), down = felled[k] ? seg(t, felled[k], felled[k] + 0.65) : 0;
-          if (down > 0) { fallen(dol, k, dolFight[k], E, s, down, { arm: LOW }); return; }
-          if (t >= 12.9 && t < 16.6) { fight(dol, k, dolFight[k], E, s, mine, (mine + 0.5) % 1, guard); return; }
-          const marks = [[11.9 + 0.1 * k, q], [12.9, dolFight[k]]];
-          if (griefAt[k]) marks.push([17.0 + 0.3 * k, dolFight[k]], [18.6 + 0.3 * k, griefAt[k]]);
-          along(marks, t, w);
-          const there = griefAt[k] ? ss(t, 18.6 + 0.3 * k, 19.2 + 0.3 * k) : 0;
-          walk(dol, k, w, s, t + k, { arms: [lerp(LOW, 0, ss(t, 12.2, 12.9) * (1 - ss(t, 16, 16.5))), 0], pitch: -0.26 * there,
-            yaw: t < 11.9 ? turnTo(facing(q, FC), facing(q, S.shipAt), seeOff) : there > 0 ? facing(griefAt[k], body) : undefined, turn: t < 11.9 ? 1 : there });
+          const mine = beat(t - T_MEET, EVERY, 0.5 + 0.37 * k), tGo = 17.0 + 0.3 * k, there = ss(t, tGo + 1.6, tGo + 2.2);
+          if (t >= T_MEET && t < T_OVER) { fight(dol, k, dolFight[k], E, s, mine, (mine + 0.5) % 1, guard); return; }
+          along([[T_RUSH + 0.1 * k, q], [T_MEET, dolFight[k]], [tGo, dolFight[k]], [tGo + 1.6, dolMourn[k]]], t, w);
+          walk(dol, k, w, s, t + k, { arms: [sword, 0], pitch: -0.26 * there,
+            yaw: t < T_RUSH ? turnTo(facing(q, FC), facing(q, S.shipAt), seeOff) : there > 0 ? facing(dolMourn[k], grave) : undefined, turn: t < T_RUSH ? 1 : there });
         });
-        // the crew: at the feast, aboard, driven back, ashore again, in the fight, and round the man they have killed
+        // the crew: at the feast, aboard, driven back, ashore again, in the fight; then two of them fetch spades, and the others mourn
         argAt.forEach((q, k) => {
           const off = seg(t, 2.4 + 0.3 * k, 3.8 + 0.3 * k), on = seg(t, 10.4 + 0.3 * k, 11.8 + 0.3 * k);
           if (off > 0 && on < 1) { leap(arg, k, off < 1 ? q : deck, off < 1 ? deck : q, off < 1 ? off : on, off < 1 || on > 0 ? s : 0, { ...(off < 1 ? { to: SMALL } : { from: SMALL }), arms: [LOW, 0] }); return; }
-          const mine = beat(t - 12.9, EVERY, 0.37 * k), won = felled[k] ? ss(t, felled[k], felled[k] + 0.5) : 0;
-          if (t >= 12.9 && t < 16.6) { fight(arg, k, argFight[k], Wd, s, mine, (mine + 0.5) % 1, guard * (1 - won)); return; }
-          along([[11.9 + 0.1 * k, q], [12.9, argFight[k]], [16.8 + 0.25 * k, argFight[k]], [18.4 + 0.25 * k, mournAt[k]]], t, w);
-          const there = ss(t, 18.4 + 0.25 * k, 19.0 + 0.25 * k);
-          walk(arg, k, w, s, t + k, { arms: [lerp(LOW, 0, ss(t, 12.2, 12.9) * (1 - ss(t, 16, 16.5))), 0], pitch: -0.26 * there,
-            yaw: t < 11.9 ? facing(q, FC) : there > 0 ? facing(mournAt[k], body) : undefined, turn: t < 11.9 ? 1 : there });
+          const mine = beat(t - T_MEET, EVERY, 0.37 * k), j = k - argMourn.length;      // j: which of the two who fetch spades he is, if he is one
+          if (t >= T_MEET && t < T_OVER) { fight(arg, k, argFight[k], Wd, s, mine, (mine + 0.5) % 1, guard); return; }
+          const fetch = j < 0 ? 0 : seg(t, FETCH[j], FETCH[j] + ABOARD);
+          if (fetch > 0) { leap(arg, k, argFight[k], deck, fetch, fetch < 1 ? s : 0, { to: SMALL, arms: [LOW, 0] }); return; }
+          const tGo = 16.8 + 0.25 * k, there = j < 0 ? ss(t, tGo + 1.6, tGo + 2.2) : 0, marks = [[T_RUSH + 0.1 * k, q], [T_MEET, argFight[k]]];
+          if (j < 0) marks.push([tGo, argFight[k]], [tGo + 1.6, argMourn[k]]);
+          along(marks, t, w);
+          walk(arg, k, w, s, t + k, { arms: [sword, 0], pitch: -0.26 * there, yaw: t < T_RUSH ? facing(q, FC) : there > 0 ? facing(argMourn[k], grave) : undefined, turn: t < T_RUSH ? 1 : there });
         });
-        // Jason, and the king: guest and host by day, and in the dark each the other's enemy
-        const jOff = seg(t, 3.6, 5.0), jOn = seg(t, 10.4, 11.8), jBeat = beat(t - 15.4, EVERY, 0.6);            // his stroke lands as the king goes down
-        if (jOff > 0 && jOn < 1) leap(jason, 0, jOff < 1 ? jasonHome : deck, jOff < 1 ? deck : jasonHome, jOff < 1 ? jOff : jOn, jOff < 1 || jOn > 0 ? s : 0, { ...(jOff < 1 ? { to: SMALL } : { from: SMALL }), arms: [LOW, 0] });
-        else if (t >= 12.9 && t < 16.6) fight(jason, 0, jasonFight, Wd, s, jBeat, (jBeat + 0.5) % 1, guard * (1 - ss(t, 15.5, 16.0)));
+        // Jason, and the king: guest and host by day, and in the dark each the other's enemy. Jason comes down the plank
+        // the second time straight to the place where the king meets him.
+        const jOff = seg(t, 3.6, 5.0), jOn = seg(t, 10.4, 11.8), jBeat = beat(t - T_FALL, EVERY, 0.6);            // his stroke lands as the king goes down
+        if (jOff > 0 && jOn < 1) leap(jason, 0, jOff < 1 ? jasonHome : deck, jOff < 1 ? deck : jasonFight, jOff < 1 ? jOff : jOn, jOff < 1 || jOn > 0 ? s : 0, { ...(jOff < 1 ? { to: SMALL } : { from: SMALL }), arms: [LOW, 0] });
+        else if (t >= T_MEET && t < T_OVER) fight(jason, 0, jasonFight, Wd, s, jBeat, (jBeat + 0.5) % 1, guard * (1 - ss(t, 15.5, 16.0)));
         else {
-          along([[11.9, jasonHome], [12.9, jasonFight]], t, w);
-          walk(jason, 0, w, s, t, { arms: [lerp(LOW, 0, ss(t, 12.2, 12.9) * (1 - ss(t, 16, 16.5))), 0], pitch: -0.3 * bowed, yaw: t < 11.9 ? facing(jasonHome, FC) : undefined, turn: 1 });
+          const feast = jOff <= 0, tGo = 16.9, there = ss(t, tGo + 1.4, tGo + 2.0);
+          along(feast ? [[0, jasonHome], [1, jasonHome]] : [[tGo, jasonFight], [tGo + 1.4, jasonMourn]], t, w);
+          walk(jason, 0, w, s, t, { arms: [sword, 0], pitch: -0.3 * there, turn: feast || t < tGo ? 1 : there,
+            yaw: feast ? facing(jasonHome, FC) : t < tGo ? turnTo(facing(G.foot, jasonFight), Wd, ss(t, 11.8, 12.3)) : there > 0 ? facing(jasonMourn, grave) : undefined });
         }
-        const under = ss(t, 19.6, 20.8);
-        if (kingDown > 0) fallen(king, 0, kingFight, E, s * 1.06 * (1 - under), kingDown, { arm: LOW });
-        else if (t >= 12.9) fight(king, 0, kingFight, E, s * 1.06, (jBeat + 0.5) % 1, jBeat, guard);
+        // the king falls along the bed of his barrow, and lies there until the earth has covered him
+        const kingDown = seg(t, T_FALL, T_FALL + 0.7), T_KING = T_RUSH - 0.5;                                    // (he has the furthest to run)
+        if (kingDown > 0) fallen(king, 0, kingFight, E, up < BARROW.covers ? s * KING : 0, kingDown, { arm: LOW, lie: kingLie });
+        else if (t >= T_MEET) fight(king, 0, kingFight, E, s * KING, (jBeat + 0.5) % 1, jBeat, guard);
         else {
-          along([[11.9, kingHome], [12.9, kingFight]], t, w);
-          walk(king, 0, w, s * 1.06, t, { arms: [lerp(LOW, 0, ss(t, 12.2, 12.9)), 1.2 * (ss(t, 0.4, 1.2) - ss(t, 2.4, 3.2))], yaw: t < 11.9 ? turnTo(facing(kingHome, FC), facing(kingHome, S.shipAt), seeOff) : undefined, turn: 1 });
+          along([[T_KING, kingHome], [T_MEET, kingFight]], t, w);
+          walk(king, 0, w, s * KING, t, { arms: [lerp(LOW, 0, ss(t, 12.2, T_MEET)), 1.2 * (ss(t, 0.4, 1.2) - ss(t, 2.4, 3.2))], yaw: t < T_KING ? turnTo(facing(kingHome, FC), facing(kingHome, S.shipAt), seeOff) : undefined, turn: 1 });
         }
-        mound.put(0, body.x, gy(body.x, body.z) - 0.2 * U, body.z, 0, 5.6 * U * p * ss(t, 19.2, 21.2));
-        above(kingAt, t < 12 ? kingHome : body, s * 1.1); above(shipAt, S.shipAt, 14 * U); above(fightAt, duel, s);
-        this.focus.copy(FC).lerp(S.shipAt, 0.6 * (ss(t, 5.5, 7) - ss(t, 10.5, 11.5)));
-        tell(this, t, local, [[0, kingAt, 'sw'], [5.6, shipAt, 'ne'], [10.6, fightAt, 's', 60], [16.6, kingAt, 'sw']]);
+        // the two with spades come down the plank again, each goes to his end of the barrow, and the earth rises over the king
+        posts.forEach((post, k) => {
+          const way = ways[k];
+          gone(way, t, T_OUT[k], DIG, way.s[0], way.length, w);
+          if (t < since[k]) digWalk(party, k, w, t >= T_OUT[k] ? seen(way, w, s) : 0, t, { y: w.y, tall: w.tall });
+          else digs(party, k, post, s, t, { since: since[k], came: w.yaw, from: from[k], n: STROKES });
+        });
+        raise(heap, 0, bed, p, up);
+        above(kingAt, kingHome, s * 1.1); above(shipAt, S.shipAt, 14 * U); above(fightAt, duel, s); above(graveAt, bed.round(125 * DEG, 0, graveAt), 0.5 * U);
+        this.focus.copy(FC).lerp(S.shipAt, 0.6 * (ss(t, 5.5, 7) - ss(t, 10.5, 11.5))).lerp(grave, ss(t, T_RUSH, T_MEET));      // from the fire to the ship in the storm, then to where the king meets Jason and is buried
+        tell(this, t, local, [[0, kingAt, 'sw'], [5.6, shipAt, 'ne'], [10.6, fightAt, 's', 60], [16.6, graveAt, 'sw']]);
       } });
   }
 
@@ -516,52 +683,129 @@ export function makeScenes(S) {
   // ---- VI. Heraclea: the boar, and two graves
   {
     const g = S.group(), size = F;
-    const L0 = P(31.455, 41.315), M1 = P(31.50, 41.277), M2 = P(31.565, 41.267), RD = P(31.675, 41.262), T1 = P(31.512, 41.288), H1 = P(31.475, 41.30), H2 = P(31.49, 41.33);
-    const idmon = crowd(g, S.fig('idmon')), tiphys = crowd(g, S.fig('tiphys'));
-    const heroes = crowd(g, geo.hero, 2, { tints: TINTS.slice(1) }), boar = crowd(g, S.fig('boar')), reeds = crowd(g, K.reed(), 7), mounds = crowd(g, K.mound(), 2), oar = crowd(g, K.marker());
-    const dust = crowd(g, K.puff([0.62, 0.56, 0.46], 2), 5, { cast: false }), puffs = crowd(g, geo.smoke, 7, { cast: false });
-    const reedAt = [[31.64, 41.272], [31.665, 41.25], [31.69, 41.275], [31.705, 41.252], [31.63, 41.247], [31.72, 41.268], [31.67, 41.285]].map(q => P(...q));
-    const deck = new V(), stern = new V(), shipAt = new V(), boarAt = new V(), tipAt = new V(), ancAt = new V(), w = {}, v = {};
-    add({ key: keyOf('Heraclea'), centre: P(31.55, 41.28), radius: 0.05, group: g, berth: { to: L0, gap: 4 }, head: P(31.42, 41.80), rest: 60, focus: new V(),
+    const O = P(31.50, 41.277), L0 = P(31.455, 41.315);                       // L0: the shore she is berthed towards. Her plank comes down some 4 km east and 10 km north of O.
+    const km = (e, s) => near(O, e, s);                                       // a place so many km east and south of O
+    // The burial ground, on the level land south of the landing. The two barrows lie side by side, heads to the west:
+    // the seer's where he falls, the helmsman's on its south. Places about them are given along and across a barrow.
+    const LIE = -0.2, bed1 = bedOf(km(6.5, 4.5), LIE), bed2 = bedOf(bed1.at(0, 2 * bed1.flank + 1.2 * U), LIE), beds = [bed1, bed2], east = LIE;
+    const I0 = km(3.5, -5.5), M0 = bed1.at(-0.5 * size, 0), M1 = bed1.at(0.5 * size, 0), M2 = bed1.at(0.5 * size + 5.6 * U, 0);   // the seer: where he steps ashore; where his head and his feet will lie; where he stands when the boar takes him
+    const RD = km(25, 0.5), K1 = near(M2, 1.5, 3.5), K2 = km(25.5, 6.5);                // the reeds; where the boar wheels; where it is brought to bay
+    const reedAt = [[-2.9, -1.1], [-0.8, 1.3], [1.3, -1.5], [2.5, 1.1], [-3.8, 1.7], [3.8, -0.7], [-0.4, -2.6]].map(q => near(RD, ...q));
+    // the spearmen: where they wait by the landing, their way past the fallen man, where they meet the boar, and where they stand by his grave
+    const homes = [km(0.5, -6.2), km(6.2, -6.6)], round = km(12, 0.8), spearAt = [near(K2, -2.6, -1.5), near(K2, -3.0, 1.5)], mournAt = [7.5, 3.0].map(u => bed1.at(u * U, -(bed1.flank + 3.65 * U)));
+    // The helmsman is carried from the ship on a bier, feet first, and set down where his barrow will be. STOOP: how
+    // the bearers set it down: how far the legs part, the back bends and the knees give. RISE: how low they crouch
+    // among the benches before they lift it.
+    const bearer = S.fig('bearer'), hand = bearer.userData.hands.right, hip = bearer.userData.limbs.find(l => l[2] === 0)[1];
+    const GRIP = K.BIER.grip * size, PACE = 9 * U, STOOP = { legs: 1.05, bow: 0.25, squat: 0.2 }, RISE = 0.6, T_LIFT = 7.4, T_BIER = 8.0;
+    const west = bed1.at(-(bed1.half + 3.2 * U), 0), lead = new V(), wayBier = wayFrom([west, bed2.at(-GRIP - 2.5 * U, 0), bed2.at(GRIP, 0)], lead);   // they go round the west end of the seer's place
+    // where each bearer stands afterwards, off the ends of the grave: the first goes round by the south to its foot, behind the place of the man who digs there
+    const aside = [bed2.at(bed2.half + SPADE.reach * size + 4.5 * U, 1.5 * U), bed2.at(-(bed2.half + 2.2 * U), 2.6 * U)], south = bed2.at(bed2.half + 1.5 * U, bed2.flank + 1.2 * U);
+    // His oar is planted at his head by the man who carried it. OAR, in that man's heights: its length, where he holds it, how deep it is driven.
+    const OAR = { long: 1.25, grip: 0.36, deep: 0.11 }, T_OAR = 10.0, oarAt = bed2.at(-(bed2.half - 0.35 * U), 0), oarPost = bed2.at(-(bed2.half - 0.35 * U) - hand[0] * size, -hand[2] * size);
+    const wayOar = wayFrom([west, oarPost]);
+    // Two men with spades, one to each barrow, at its foot end. They go round by the north; the second passes behind the first one's place.
+    const posts = beds.map(bed => postOf(bed, 0, size)), north = [bed1.at(0, -(bed1.flank + 1.6 * U)), bed1.at(bed1.half + 2 * U, -(bed1.flank + U))];
+    const wayDig = [wayFrom([...north, posts[0]]), wayFrom([...north, bed1.at(bed1.half + SPADE.reach * size + 1.4 * U, 0.4 * U), posts[1]])];
+    const T_DIG = [11.4, 10.7];                                               // when each digger leaves the ship
+    const idmon = crowd(g, S.fig('idmon')), tiphys = crowd(g, S.fig('tiphys')), heroes = crowd(g, geo.hero, 2, { tints: TINTS.slice(1) }), boar = crowd(g, S.fig('boar')), reeds = crowd(g, K.reed(), 7);
+    const bearers = crowd(g, bearer, 3, { tints: TINTS.slice(2) }), bier = crowd(g, K.bier(hand[2])), oar = crowd(g, K.oar()), heaps = barrows(g, 2), party = digParty(g, 2, TINTS.slice(5));
+    const dust = crowd(g, K.puff([0.62, 0.56, 0.46], 2), 5, { cast: false });
+    const back = -S.fig('tiphys').boundingBox.min.x, lie = lyingAt(M1, east, size);   // how far a lying man's back is under the middle of him; how the seer lies on the ground where he falls
+    const deck = new V(), stern = new V(), shipAt = new V(), boarAt = new V(), tipAt = new V(), ancAt = new V(), front = new V(), rear = new V(), h = new V();
+    const w = {}, v = {}, carried = [{ w: {}, at: {}, hands: front }, { w: {}, at: {}, hands: rear }], atOar = {};
+    add({ key: keyOf('Heraclea'), centre: P(31.55, 41.24), radius: 0.05, group: g, berth: { to: L0, gap: 4 }, head: P(31.42, 41.80), rest: 60, focus: new V(),
       update({ t, local, p, fx, time }) {
         const s = size * p;
         S.aboard(0.12, 0.10, 0, deck); S.aboard(-0.40, 0.11, 0, stern); gangway(g, 0.12, L0, p);
-        reedAt.forEach((q, k) => stand(reeds, k, q, k * 1.1, (7 + 2 * rnd(k, 1)) * U * p, { roll: 0.04 * Math.sin(time * 1.2 + k) + 0.15 * bump(t, 3.2, 4.3) * Math.sin(t * 7 + k) }));    // they stir in the wind, and shake as the boar breaks out of them
-        // the seer walks the meadow; the boar out of the reeds
-        const i0 = seg(t, 0.2, 1.6), down = seg(t, 4.5, 5.1) ** 2;
-        if (i0 < 1) leap(idmon, 0, deck, L0, i0, i0 > 0 ? s : 0, { from: SMALL });
-        else { along([[1.6, L0], [2.4, M1], [3.4, M2], [4.5, M2], [5.0, M1]], t, w); if (t > 4.5) { w.go = false; w.yaw = facing(M1, M2); } walk(idmon, 0, w, s * (1 - ss(t, 7.6, 8.6)), t, { pitch: 1.45 * down, lift: 0.13 * down }); }
-        along([[3.6, RD], [4.5, M2], [5.3, P(31.53, 41.255)], [5.9, P(31.555, 41.262)]], t, v);
-        const dead = ss(t, 6.0, 6.5);
-        boar.gait(0, (v.d || 0) / (6.5 * U) * TAU, v.go ? 0.6 : 0);                    // it runs on its own legs
-        boar.put(0, v.x, gy(v.x, v.z) + 7 * U * p * 0.2 * dead, v.z, v.yaw, 7 * U * p * ss(t, 3.5, 3.8) * (1 - ss(t, 8.2, 9.2)), 0, 1.5 * dead);
-        for (let k = 0; k < 5; k++) { const f = ((t - 3.6) * 2.2 + k / 5) % 1; dust.put(k, v.x - Math.cos(v.yaw) * (4 + 6 * f) * U, gy(v.x, v.z) + (1 + 3 * f) * U, v.z + Math.sin(v.yaw) * (4 + 6 * f) * U, k, 2 * U * p * (t > 3.6 && t < 5.4 ? 1 - f : 0)); }
-        above(boarAt, t < 4.5 ? v : M1, s);
-        // two of the crew run in with their spears; later they stand by the graves, and one goes back to take the helm
-        [H1, H2].forEach((home, k) => {
-          const f0 = seg(t, 0.9 + 0.5 * k, 2.3 + 0.5 * k), by = k ? P(31.60, 41.285) : P(31.585, 41.248), grave = k ? P(31.565, 41.30) : P(31.475, 41.262);
+        S.aboard(G.rx - (2 * GRIP + 0.5 * U) / S.len, S.rail(G.rx) * SEAT.high, G.side * S.beam(G.rx) * SEAT.out, lead);    // where the second bearer stands among the benches
+        [wayBier, wayOar, ...wayDig].forEach(way => way.measure());
+        // when things happen: the burial hangs on the moment the bier reaches the grave
+        const tDown = T_BIER + (wayBier.length - wayBier.s[1]) / PACE, tFree = tDown + 0.9, tDig = tDown + 2.6, tDone = tDig + (STROKES + 0.5) * SPADE.every + 0.6, tHelm = tDone + 0.8;
+        const dug = beds.map((bed, k) => { const from = tDig + 0.5 * k * SPADE.every; return { from, up: heaped(t, from, STROKES) }; });
+        reedAt.forEach((q, k) => stand(reeds, k, q, k * 1.1, (7 + 2 * rnd(k, 1)) * U * p, { roll: 0.04 * Math.sin(time * 1.2 + k) + 0.15 * bump(t, 3.5, 4.6) * Math.sin(t * 7 + k) }));    // they stir in the wind, and shake as the boar breaks out of them
+
+        // ---- the seer walks the meadow; the boar out of the reeds
+        const i0 = seg(t, 0.2, 1.6), down = seg(t, 4.8, 5.4) ** 2;
+        if (i0 < 1) leap(idmon, 0, deck, I0, i0, i0 > 0 ? s : 0, { from: SMALL });
+        else {
+          along([[1.6, I0], [2.6, M0], [3.9, M2], [4.8, M2], [5.3, M1]], t, w);
+          if (t > 4.8) { w.go = false; w.yaw = east; }
+          walk(idmon, 0, w, dug[0].up < BARROW.covers ? s : 0, t, { pitch: lie * down, lift: 0.13 * down });      // he lies where he fell until the earth has covered him
+        }
+        along([[3.9, RD], [4.8, M2], [5.5, K1], [6.4, K2]], t, v);
+        const dead = ss(t, 6.9, 7.4);
+        boar.gait(0, (v.d || 0) / (6.5 * U) * TAU, v.go ? 0.6 : 0);                    // it runs on its own legs, turns on the spears, and falls on its side
+        boar.put(0, v.x, gy(v.x, v.z) + 7 * U * p * 0.2 * dead, v.z, turnTo(v.yaw, facing(K2, spearAt[0]), ss(t, 6.4, 6.8)), 7 * U * p * ss(t, 3.8, 4.1), 0, 1.5 * dead);
+        for (let k = 0; k < 5; k++) { const f = ((t - 3.9) * 2.2 + k / 5) % 1; dust.put(k, v.x - Math.cos(v.yaw) * (4 + 6 * f) * U, gy(v.x, v.z) + (1 + 3 * f) * U, v.z + Math.sin(v.yaw) * (4 + 6 * f) * U, k, 2 * U * p * (t > 3.9 && t < 5.9 ? 1 - f : 0)); }
+        above(boarAt, t < 4.8 ? v : M1, s);
+        // two of the crew run in with their spears; then they stand by his grave, and at the end one goes back to take the helm
+        homes.forEach((home, k) => {
+          const f0 = seg(t, 0.9 + 0.5 * k, 2.3 + 0.5 * k), tStand = 10.2 + 0.3 * k;
           if (f0 < 1) { leap(heroes, k, deck, home, f0, f0 > 0 ? s : 0, { from: SMALL }); return; }
-          const marks = [[4.8, home], [5.9, by], [7.0, by], [8.4, grave]];
-          if (k) marks.push([14.6, grave], [16.0, L0]);
+          const marks = [[5.0, home], [5.9, round], [6.7, spearAt[k]], [8.0 + 0.3 * k, spearAt[k]], [tStand, mournAt[k]]];
+          if (k) marks.push([tHelm, mournAt[k]], [tHelm + 0.9, I0]);
           along(marks, t, w);
-          const f1 = k ? seg(t, 16.0, 17.4) : 0;
-          if (f1 > 0) leap(heroes, k, L0, stern, f1, f1 < 1 ? s : 0, { to: SMALL });
-          else walk(heroes, k, w, s, t + k, { pitch: -0.22 * ss(t, 8.6, 9.4) * (k ? 1 - ss(t, 14.4, 14.8) : 1), yaw: t > 8.4 && t < 14.6 ? facing(grave, M1) : undefined, turn: ss(t, 8.4, 9.0),
-            arms: [-1.3 * bump(t, 5.5, 7.0), 0] });                           // spears levelled at the boar
+          const f1 = k ? seg(t, tHelm + 0.9, tHelm + 2.3) : 0, mourns = t > tStand && (!k || t < tHelm);
+          if (f1 > 0) leap(heroes, k, I0, stern, f1, f1 < 1 ? s : 0, { to: SMALL });
+          else walk(heroes, k, w, s, t + k, { pitch: -0.22 * ss(t, tStand + 0.2, tStand + 1.0) * (k ? 1 - ss(t, tHelm - 0.4, tHelm) : 1), yaw: mourns ? facing(mournAt[k], bed1) : undefined, turn: ss(t, tStand, tStand + 0.6),
+            arms: [-1.3 * bump(t, 6.2, 7.6), 0] });                           // spears levelled at the boar
           if (k) above(ancAt, f1 > 0 ? S.shipAt : w, s);
         });
-        mounds.put(0, M1.x, M1.y - 0.3 * U, M1.z, 0.3, 5.2 * U * p * ss(t, 7, 9));
-        // the helmsman sickens, and is laid beside him
-        const t0 = seg(t, 9.4, 10.8), sick = seg(t, 12.0, 12.7) ** 2, weak = ss(t, 11.2, 11.9) * (1 - sick);
-        if (t0 < 1) leap(tiphys, 0, deck, L0, t0, t0 > 0 ? s : 0, { from: SMALL });
-        else { along([[10.8, L0], [11.9, T1]], t, w); walk(tiphys, 0, w, s * (1 - ss(t, 13.2, 14.0)), t, { pitch: 1.45 * sick - 0.16 * weak, lift: 0.13 * sick, tall: 1 - 0.14 * weak }); }   // he slows, stoops, and lies down
-        mounds.put(1, T1.x + 4 * U, T1.y - 0.3 * U, T1.z + U, 1.1, 5.2 * U * p * ss(t, 12.9, 14.4));
-        const plant = ss(t, 14.2, 14.9);
-        oar.put(0, T1.x + 4 * U, T1.y + (2.2 + 14 * (1 - plant)) * U, T1.z + U, 0.8, 8 * U * p * ss(t, 14.1, 14.4));
-        smoke(puffs, 0, 7, (M1.x + T1.x) / 2 + 2 * U, M1.y + 2 * U, M1.z + 4 * U, time, { on: p * ss(t, 9, 10.5), rise: 17 * U, size: 2.6 * U, wx: 0.3 });
-        above(tipAt, T1, s); above(shipAt, S.shipAt, 13 * U);
-        this.focus.copy(S.shipAt).lerp(M1, ss(t, 1.5, 3.4));
-        tell(this, t, local, [[0, shipAt, 'ne'], [3.3, boarAt, 'se'], [9.6, tipAt, 'sw'], [14.6, ancAt, 'e']]);
+
+        // ---- the helmsman is carried ashore: two bearers with the bier between their hands
+        const stoop = ss(t, tDown + 0.1, tDown + 0.8) - ss(t, tFree + 0.15, tFree + 0.75), held = t < tFree;
+        carried.forEach((c, k) => gone(wayBier, t, T_BIER, PACE, wayBier.s[1] - 2 * GRIP * k, wayBier.length - 2 * GRIP * k, c.w));
+        const heading = facing(carried[1].w, carried[0].w), show = t >= T_LIFT ? seen(wayBier, carried[1].w, s) : 0;
+        /** A bearer bent by k (0..1) over the bier where he stands: how he is put. */
+        const bent = (q, k, at) => {
+          const tall = q.tall * (1 - STOOP.squat * k);
+          at.x = q.x; at.y = q.y - hip * show * tall * (1 - Math.cos(STOOP.legs * k)); at.z = q.z; at.yaw = heading; at.size = show; at.pitch = -STOOP.bow * k; at.tall = tall;
+          return at;
+        };
+        carried.forEach(({ w: q, at, hands }, k) => {
+          if (t < tDown) walk(bearers, k, q, show, t, { y: q.y, tall: q.tall * lerp(RISE, 1, ss(t, T_LIFT, T_BIER)), yaw: heading, at });      // they lift him, and walk
+          else if (t < tFree + 0.75) {                                        // they set him down: knees and back bend till the cloth is on the ground, and they let go
+            bent(q, stoop, at);
+            bearers.gait(k, Math.PI / 2, STOOP.legs * stoop); bearers.arms(k, 0, 0); bearers.put(k, at.x, at.y, at.z, at.yaw, at.size, at.pitch, 0, at.tall);
+          } else {                                                            // then each steps back from the grave and stands at its side
+            along(k ? [[tFree + 0.8, q], [tFree + 2.0, aside[k]]] : [[tFree + 0.8, q], [tFree + 1.5, south], [tFree + 2.4, aside[k]]], t, w);
+            walk(bearers, k, w, s, t + k, { yaw: turnTo(turnTo(heading, w.yaw, ss(t, tFree + 0.8, tFree + 1.2)), facing(aside[k], bed2), ss(t, tFree + 2.4, tFree + 3.0)), pitch: -0.22 * ss(t, tFree + 2.8, tFree + 3.6) });
+          }
+          if (!held) bent(q, 1, at);                                          // the bier stays where their hands last had it
+          hands.copy(handOf(bearer, at, 'right', 0, h)).add(handOf(bearer, at, 'left', 0, h)).multiplyScalar(0.5);
+        });
+        // the bier: between their hands; once they let go, its poles come down beside him and the cloth lies slack
+        const drop = ss(t, tFree, tFree + 0.45), bx = (front.x + rear.x) / 2, bz = (front.z + rear.z) / 2, flat = Math.hypot(front.x - rear.x, front.z - rear.z), covered = dug[1].up >= BARROW.covers;
+        const gf = gy(front.x, front.z), gr = gy(rear.x, rear.z), ground = (gf + gr) / 2 + 0.02 * s;
+        const slope = lerp(Math.atan2(front.y - rear.y, flat), Math.atan2(gf - gr, flat), drop), by = lerp((front.y + rear.y) / 2, ground + 0.03 * s, drop);
+        const slack = Math.min(1, Math.max(0.12, (by - ground) / Math.max(K.BIER.sag * s, 1e-9)));
+        bier.put(0, bx, by, bz, heading, covered ? 0 : show, slope, 0, slack);
+        // he lies in it on his back, feet to the front, until the earth has covered him
+        const under = (back - K.BIER.sag * slack) * s, ahead = 0.5 * s, cs = Math.cos(slope), sn = Math.sin(slope), fwd = ahead * cs - under * sn;
+        tiphys.gait(0, 0, 0); tiphys.arms(0, 0, 0);
+        tiphys.put(0, bx + Math.cos(heading) * fwd, by + ahead * sn + under * cs, bz - Math.sin(heading) * fwd, heading, covered ? 0 : show, Math.PI / 2 + slope);
+        tipAt.set(rear.x, rear.y + 0.45 * s, rear.z).lerp(above(h, oarAt, 0.9 * s), ss(t, tDown, tDown + 1.2));      // the words go with the bier, by the man at its head, and then stand at the head of the grave
+
+        // ---- a third man walks behind them with the helmsman's oar, stands at the head of the grave, and drives it into the ground there
+        gone(wayOar, t, T_OAR, PACE, wayOar.s[0], wayOar.length, w);
+        const tCame = T_OAR + (wayOar.length - wayOar.s[0]) / PACE, tPlant = Math.max(tFree + 1.0, tCame + 1.0), len = OAR.long * s, planted = t >= tPlant;
+        walk(bearers, 2, w, t >= T_OAR ? seen(wayOar, w, s) : 0, t, { y: w.y, tall: w.tall, at: atOar, yaw: east, turn: ss(t, tCame, tCame + 0.5), pitch: -0.22 * ss(t, tPlant + 1.2, tPlant + 2.0) });
+        if (planted) h.set(oarAt.x, oarPost.y + hand[1] * s, oarAt.z); else handOf(bearer, atOar, 'right', 0, h);       // in his hand; from the stroke on, where he stood it
+        const sunk = seg(t, tPlant, tPlant + 0.5) ** 2, lifted = 0.06 * s * (ss(t, tPlant - 0.4, tPlant - 0.05) - ss(t, tPlant, tPlant + 0.2));
+        oar.put(0, h.x, lerp(h.y - OAR.grip * len + lifted, gy(h.x, h.z) - OAR.deep * s, sunk), h.z, east, planted ? len : OAR.long * atOar.size);
+
+        // ---- the barrows: a man with a spade to each, and the earth rises over the dead
+        posts.forEach((post, k) => {
+          const way = wayDig[k], since = T_DIG[k] + (way.length - way.s[0]) / DIG;
+          gone(way, t, T_DIG[k], DIG, way.s[0], way.length, w);
+          if (t < since) digWalk(party, k, w, t >= T_DIG[k] ? seen(way, w, s) : 0, t, { y: w.y, tall: w.tall });
+          else digs(party, k, post, s, t, { since, came: w.yaw, from: dug[k].from, n: STROKES });
+          raise(heaps, k, beds[k], p, dug[k].up);
+        });
+        above(shipAt, S.shipAt, 13 * U);
+        this.focus.copy(S.shipAt).lerp(M1, ss(t, 1.5, 3.4)).lerp(tipAt, ss(t, T_LIFT, T_BIER + 0.6)).lerp(bed1.at(0, bed1.flank, h), ss(t, tDown, tDown + 1.5)).lerp(S.shipAt, 0.5 * ss(t, tHelm + 1.2, tHelm + 2.8));
+        tell(this, t, local, [[0, shipAt, 'ne'], [3.6, boarAt, 'ne'], [T_BIER, tipAt, 'w'], [tHelm - 0.2, ancAt, 'e']]);
       } });
   }
 
@@ -905,8 +1149,8 @@ export function makeScenes(S) {
   if (location.search.includes('lineup')) {
     // every piece of the kit, stood in rows on the sea beside the ship at Lemnos, to judge their shapes
     const g = S.group(), base = S.ll(24.86, 39.84), size = 10 * U;
-    const pieces = [geo.hero, geo.jason, geo.heracles, geo.woman, S.fig('bull'), S.fig('boar'), S.fig('amazon'), S.fig('rock_a'), S.fig('crag'), S.fig('medea'), S.fig('jason_sword'), S.fig('dolion'), S.fig('aeetes'), S.fig('pelias'), S.fig('hypsipyle'), S.fig('prometheus'), S.fig('oak'), K.flame(), K.puff(), K.mound(), S.fig('furnace'), S.fig('anvil'), S.fig('stoker'), K.reed(),
-      S.fig('dragon_head'), K.fleece(), K.dais(), K.plough(), K.shield(), K.dart(), K.jar(), K.bolt(), K.skin(), S.fig('dragon_coil'), K.glint(), K.marker(), K.logs()];
+    const pieces = [geo.hero, geo.jason, geo.heracles, geo.woman, S.fig('bull'), S.fig('boar'), S.fig('amazon'), S.fig('rock_a'), S.fig('crag'), S.fig('medea'), S.fig('jason_sword'), S.fig('dolion'), S.fig('aeetes'), S.fig('pelias'), S.fig('hypsipyle'), S.fig('prometheus'), S.fig('oak'), K.flame(), K.puff(), BARROW.piece, S.fig('furnace'), S.fig('anvil'), S.fig('stoker'), K.reed(),
+      S.fig('dragon_head'), K.fleece(), K.dais(), K.plough(), K.shield(), K.dart(), K.jar(), K.bolt(), K.skin(), S.fig('dragon_coil'), K.glint(), K.logs(), K.oar(), K.spade(), K.bier(S.fig('bearer').userData.hands.right[2]), S.fig('bearer'), S.fig('digger')];
     const crowds = pieces.map(q => crowd(g, q));
     add({ key: 2, centre: base.clone().add(new V(0.03, 0, 0)), radius: 0.09, group: g, update({ p }) {
       crowds.forEach((c, i) => c.put(0, base.x - 0.055 + (i % 9) * 0.016, 0.0001, base.z + 0.028 + Math.floor(i / 9) * 0.02, -0.5, size * p));

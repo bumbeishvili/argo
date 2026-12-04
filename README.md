@@ -17,8 +17,8 @@ shadow on the water, and the whole sheet crossed by broad soft bands of light an
 |---|---|
 | `index.html` | the story: scroll to sail, move the mouse to lean the view, "Explore the map" to move and zoom the map by hand |
 | `story/scenes.js` | what is acted out at each stop, and which line of the text goes with it |
-| `story/kit.js` | the small props built in the page: fire, smoke, reeds, shields, the gangplank |
-| `tools/build_figures.py` | sculpts the people, animals, trees and rocks into `web/figures.bin` |
+| `story/kit.js` | the small props built in the page: fire, smoke, reeds, shields, the gangplank, the bier and the spades |
+| `tools/build_figures.py` | sculpts the people, animals, trees, rocks and grave barrows into `web/figures.bin` |
 | `tools/` | everything that builds the map, the ship and the figures (see Rebuilding) |
 | `web/` | what the page loads: the baked sheet, the heights, the ship, the figures, the fonts, three.js |
 
@@ -160,6 +160,13 @@ After any change to the sheet or the light, the page needs its bake redone (the 
   footing, its mouth and throat lit by the fire inside, two pot bellows, an anvil stone with the bloom
   on it, and a levelled yard that all of it stands on, so that nothing is half sunk in the rough land.
   One man works the bellows; the smith's hammer comes down on the bloom itself.
+- **The burials** at Cyzicus and Heraclea are acted out with tools. The dead man lies where he fell, or
+  is carried from the ship on a bier and set down. Two of the crew come with spades and throw earth on
+  him a spadeful at a time: the blade bites at the foot of the heap, the load flies and lands, and the
+  barrow is as high as the earth thrown so far. A body leaves the picture only once the heap has covered
+  it. The barrow is the one piece that is laid over the ground: the page adds the height of the terrain
+  under every point of it (`drape` in `story/scenes.js`), so it lies on a ridge or a slope as loose
+  earth does, with no rim in the air and none buried.
 - **How they move**: legs swing in step with the ground covered, and each arm turns at the shoulder, so
   a figure can point, greet, strike, carry, lift a shield or let a sword hang. Every movement in a scene
   is one of those and belongs to the line of the tale beside it; nothing hops, sways or shakes to look

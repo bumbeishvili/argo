@@ -215,6 +215,8 @@ def slab(outline, z0, z1):
 class Fig:
     def __init__(self):
         self.parts, self.extras, self.limbs = [], [], []
+        self.hands = {}                         # a person's hands as sculpted: {"right": (x, y, z), "left": ...}
+        self.shape = None                       # numbers the page sizes a piece by, which go with it in figures.json
 
     def part(self, f, colour, rough=0.85, glow=0.0, tint=0.0, moves=False, mottle=0.05):
         """A sculpted form in one material. `moves`: it is flesh, and follows the limbs."""
@@ -403,6 +405,10 @@ def arm_pose(name, s, sw):
         "hold": ((0.020, 0.650, s * (sw + 0.050)), (0.150, 0.665, s * (sw + 0.060))),
         "high": ((0.100, 0.860, s * (sw + 0.055)), (0.215, 0.990, s * (sw + 0.015))),
         "hip": ((-0.030, 0.660, s * (sw + 0.085)), (0.040, 0.575, s * (sw + 0.020))),
+        "carry": ((0.004, 0.655, s * (sw + 0.070)), (0.045, 0.545, s * (sw + 0.100))),
+        # both hands on one shaft held before the body, sloping forward and down: the right hand lower, the left above it
+        "dig_low": ((0.075, 0.665, s * (sw + 0.007)), (0.180, 0.575, s * (sw - 0.088))),
+        "dig_high": ((0.050, 0.665, s * (sw + 0.017)), (0.130, 0.670, s * (sw - 0.118))),
     }[name]
 
 
@@ -534,6 +540,7 @@ def person(robe=LINEN, skin=SKIN, hair=HAIR, long=False, tint=False, right=None,
         arc = [l + [0.012 + 0.07 * math.cos(a), 0.255 * math.sin(a), 0.0] for a in np.linspace(-1.35, 1.35, 9)]
         fig.extra(tube(arc, [0.004, 0.008, 0.010, 0.011, 0.012, 0.011, 0.010, 0.008, 0.004], 5), WOOD, limb=held["left"])
         fig.extra(tube([arc[0], arc[-1]], 0.0028, 3), LINEN, limb=held["left"])
+    fig.hands = hands
     return fig
 
 
@@ -700,6 +707,58 @@ def boulder(seed, wide=0.8):
         return np.maximum(d, -0.3 - p[:, 1])
     fig.part(f, (0.52, 0.49, 0.43), rough=0.95, mottle=0.14)
     return fig
+
+
+# A barrow, in its own lengths: it is 1 long (along x), so wide and so high. The page raises it over a body that
+# lies along x, and sizes it by the same numbers, which go with it in figures.json (story/scenes.js).
+BARROW = dict(wide=0.60, high=0.215)
+EARTH, STONE = (0.45, 0.39, 0.30), (0.52, 0.49, 0.43)
+
+
+def barrow():
+    """A grave mound of freshly dug earth: a long heap thrown up by the spadeful and not yet settled, lumpy with
+    clods, with a few stones turned up in the digging bedded in its flanks. Below the level (y = 0) it falls away
+    steeply, so it can be let into rough land."""
+    fig = Fig()
+    a, b, top = 0.5, BARROW["wide"] / 2, BARROW["high"]
+
+    def reach(q):
+        """How far out a point is: 0 over the middle, 1 at the foot of the heap, whose outline wanders."""
+        return np.hypot(q[:, 0] / a, q[:, 2] / b) * (1 + 0.16 * (noise(q * 4.3 + 5.0) - 0.5) + 0.07 * (noise(q * 11.0 + 2.0) - 0.5))
+
+    def height(q):
+        r = reach(q)
+        heap = top * np.clip(1 - r ** 2.4, 0, 1) ** 0.62                             # a loaf: nearly level on top, steep at the foot
+        loads = 0.050 * (noise(q * 9.0 + 7.0) - 0.5) + 0.028 * (noise(q * 21.0 + 1.0) - 0.5)   # the spadefuls, and the clods in them
+        return heap + loads * np.clip(heap / top * 3, 0, 1) - 0.5 * np.clip(r - 1, 0, None)
+
+    def f(p):
+        q = p * [1, 0, 1]
+        e = 0.006
+        h = height(q)
+        slope = np.hypot(height(q + [e, 0, 0]) - h, height(q + [0, 0, e]) - h) / e
+        d = (p[:, 1] - h) / np.sqrt(1 + np.minimum(slope, 4.0) ** 2) - 0.012 * (noise(p * 28.0 + 3.0) - 0.5)
+        return np.maximum(d, -0.12 - p[:, 1])
+    fig.part(f, EARTH, rough=0.97, mottle=0.30)
+    stones = []
+    for turn, out, size in ((0.4, 0.80, 0.030), (1.3, 0.93, 0.022), (2.2, 0.72, 0.026), (3.5, 0.88, 0.034), (4.4, 0.80, 0.020), (5.3, 0.95, 0.028), (0.95, 0.52, 0.018)):
+        x, z = a * out * math.cos(turn), b * out * math.sin(turn)
+        y = float(height(np.array([[x, 0.0, z]]))[0]) - 0.25 * size
+        stones.append(rough_up(ell((x, y, z), (size * 1.25, size * 0.8, size), yaw=turn * 1.7), 0.5 * size, 0.9 / size, turn))
+    fig.part(blend(stones, 0.0), STONE, rough=0.9, mottle=0.14)
+    fig.shape = dict(BARROW)
+    return fig
+
+
+def paint_barrow(m):
+    """Damp earth from deep in the ground lies dark between the spadefuls; the crests have dried paler."""
+    v, col = m["v"], m["col"]
+    earth = np.abs(col - np.asarray(EARTH)).max(1) < np.abs(col - np.asarray(STONE)).max(1)
+    q = v * [1, 0, 1]
+    lump = noise(q * 9.0 + 7.0) + 0.5 * (noise(q * 21.0 + 1.0) - 0.5)                # the same lumps the heap is shaped with
+    k = np.where(earth, 0.84 + 0.34 * np.clip(lump, 0, 1), 1.0)
+    col[:] = np.clip(col * k[:, None], 0, 1)
+    return m
 
 
 # ------------------------------------------------------------------ the forge of the Chalybes
@@ -877,6 +936,8 @@ def cast():
         "earthborn": dict(robe=(0.50, 0.44, 0.35), skin=(0.58, 0.50, 0.40), helmet=True, crest=DARK, spear=True, shield=(0.56, 0.47, 0.33), cuirass=True),
         "washer": dict(robe=LINEN, right="fwd", left="fwd", beard=True),
         "stoker": dict(robe=LEATHER, bare=True, right="fwd", left="fwd", skin=(0.66, 0.54, 0.44), hair=(0.20, 0.17, 0.15)),
+        "bearer": dict(tint=True, robe=WHITE, right="carry", left="carry"),         # one of the crew with his hands free for a load
+        "digger": dict(tint=True, robe=WHITE, right="dig_low", left="dig_high"),    # and one with both hands on a spade
     }
     out = {k: (person(**o), dict(h=0.019)) for k, o in people.items()}
     amazon = person(robe=RED, woman=True, bow=True, helmet=True, crest=WHITE, right="up", ride=True, belt=LEATHER)
@@ -895,6 +956,7 @@ def cast():
     out["furnace"] = (furnace(), dict(h=0.023, paint=paint_furnace))
     out["anvil"] = (anvil(), dict(h=0.04, paint=paint_anvil))
     out["yard"] = (yard(), dict(h=0.03, ground=False, paint=paint_yard))
+    out["barrow"] = (barrow(), dict(h=0.0125, paint=paint_barrow))
     return out
 
 
@@ -922,6 +984,10 @@ def main():
         rec["limb"] = m["limb"]
         tri = m["t"].astype("<u2").ravel()
         info[name] = dict(v=[len(blob), len(v)], lo=[round(float(x), 5) for x in lo], hi=[round(float(x), 5) for x in hi], limbs=[[round(float(a), 4), round(float(b), 4), int(k), round(float(g), 3)] for a, b, k, g in m["limbs"]])
+        if fig.hands:
+            info[name]["hands"] = {side: [round(float(x), 4) for x in at] for side, at in fig.hands.items()}
+        if fig.shape:
+            info[name]["shape"] = fig.shape
         blob += rec.tobytes()
         info[name]["i"] = [len(blob), len(tri)]
         blob += tri.tobytes() + b"\0" * (-len(tri) * 2 % 4)

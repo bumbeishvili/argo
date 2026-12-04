@@ -56,9 +56,10 @@ are drawn once more as the sun sees them, and the ground, the lettering and the 
 that picture up; a shadow is soft in proportion to its distance from what casts it, and as dark as the
 bake would have made it (the ground's colour is taken back through the bake's tone curve, relit, and
 brought forward again). A second picture, taken from straight above, gives the soft shade close round
-a hull, a foot or a furnace where the thing hides part of the sky. Both pictures keep to a fixed grid
-and are read with a smooth filter, so shadows do not flicker or crawl while figures walk or the view
-moves. While anything moves the page draws at about two-thirds size to stay smooth, and redraws
+a hull, a foot or a furnace where the thing hides part of the sky. Both pictures hold only what is on
+stage (a ship that waits out of sight for its scene is left out, or it would stretch them across the
+whole sea and leave the Argo a few dots). Both keep to a fixed grid and are read with a smooth filter,
+so shadows do not flicker or crawl while figures walk or the view moves. While anything moves the page draws at about two-thirds size to stay smooth, and redraws
 at full size the moment it rests. A machine that cannot hold the full-size picture while a scene plays
 keeps to the lighter one.
 

@@ -1998,7 +1998,9 @@ async function start() {
   const noteCopy = (x, y, z, top, wide) => { take(x, y, z, wide); take(x, top, z, wide); };
   const frame = (sc, dt) => {
     box.set([Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
-    for (const s of fleet.children) { take(s.position.x, s.position.y, s.position.z, len * 0.6); take(s.position.x, s.position.y + len * 0.42, s.position.z, len * 0.3); }
+    // only the ships on stage: one that waits out of sight for its scene would stretch both pictures all the way to
+    // where it waits, and leave the Argo a few dots of them
+    for (const s of fleet.children) if (s.visible) { take(s.position.x, s.position.y, s.position.z, len * 0.6); take(s.position.x, s.position.y + len * 0.42, s.position.z, len * 0.3); }
     if (sc) for (const k of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) k.reach(noteCopy, shipAt, -1);
     const k = sunFrame.r ? ease(dt || 1, 0.3) : 1, to = (key, v) => { sunFrame[key] += (v - sunFrame[key]) * k; };
     to('a', (box[0] + box[1]) / 2); to('b', (box[2] + box[3]) / 2); to('r', Math.max(box[1] - box[0], box[3] - box[2]) * 0.52 + len * 0.05);

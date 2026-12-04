@@ -183,7 +183,7 @@ const controls = { target: new THREE.Vector3() };   // what the camera looks at
 
 // How much of the map has come. Each file counts by its size (taken from the server where it says, otherwise from this
 // table of what the files weigh, in bytes); the downloads fill the first nine tenths and setting the map up the rest.
-const WEIGH = { 'web/lit.jpg': 28.4e6, 'web/terrain.bin': 7.8e6, 'web/figures.bin': 6.3e6, 'web/names.png': 1.8e6, 'web/names_far.png': 0.62e6, 'web/shade.png': 1.14e6,
+const WEIGH = { 'web/lit.jpg': 28.4e6, 'web/terrain.bin': 7.8e6, 'web/figures.bin': 6.3e6, 'web/names.png': 1.92e6, 'web/names_far.png': 0.66e6, 'web/shade.png': 1.14e6,
                 'web/ship.bin': 0.93e6, 'web/sheet.bin': 0.86e6, 'web/colchis.png': 9e3 };
 const coming = { got: {}, setUp: 0, shown: 0, t0: performance.now(), pct: document.getElementById('pct'), bar: document.getElementById('bar') };
 function progress(setUp) {

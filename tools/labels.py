@@ -55,12 +55,12 @@ TOWNS = [
     ("Novorossiysk", 37.77, 44.72, "sea", 215, 2.0, 175, 1.8),
     ("Sochi", 39.73, 43.59, "sea", 215, 2.2, 215, 2.2),
     ("Sinope", 35.15, 42.03, "nb", 205, 1.1, 90, 2.2, "sea"),
-    ("Samsun", 36.33, 41.29, "sea", 112, 2.0, 80, 3.6),
+    ("Samsun", 36.33, 41.29, "sea", 112, 2.0, 270, 1.2, "nb"),
     ("Trabzon", 39.72, 41.00, "nb", 292, 1.2, 75, 2.6, "sea"),
     # ---- inland neighbours
-    ("Sofia", 23.32, 42.70, "nb", 20, 1.0, 20, 1.0),
+    ("Sofia", 23.32, 42.70, "nb", 20, 1.0, 70, 1.3),
     ("Bucharest", 26.10, 44.43, "nb", 20, 1.0, 20, 1.0),
-    ("Skopje", 21.43, 42.00, "nb", 20, 1.0, 20, 1.0),
+    ("Skopje", 21.43, 42.00, "nb", 20, 1.0),
     ("Ankara", 32.85, 39.93, "nb", 20, 1.0, 20, 1.0),
     ("Sivas", 37.02, 39.75, "nb", 20, 1.0, 20, 1.0),
     ("Erzurum", 41.28, 39.91, "nb", 20, 1.0, 20, 1.0),
@@ -71,7 +71,7 @@ TOWNS = [
     ("Grozny", 45.70, 43.32, "nb", 20, 1.0, 30, 1.4),
     ("Krasnodar", 38.98, 45.04, "nb", 20, 1.0, 20, 1.0),
     ("Stavropol", 41.97, 45.04, "nb", 20, 1.0, 20, 1.0),
-    ("Simferopol", 34.10, 44.95, "nb", 20, 1.0, 20, 1.0),
+    ("Simferopol", 34.10, 44.95, "nb", 20, 1.0),
     # ---- the margins of the sheet, north and south of the road
     ("Odesa", 30.73, 46.48, "sea", 320, 1.6, 320, 1.6),
     ("Rostov", 39.72, 47.23, "nb", 200, 1.0, 340, 1.0),
@@ -84,7 +84,7 @@ TOWNS = [
     # ---- more of the towns round the road, away from where the story is acted out
     ("Plovdiv", 24.75, 42.14, "nb", 20, 1.0, 20, 1.0),
     ("Edirne", 26.56, 41.68, "nb", 20, 1.0),
-    ("Chisinau", 28.86, 47.01, "nb", 20, 1.0, 20, 1.0),
+    ("Chisinau", 28.86, 47.01, "nb", 20, 1.0, 290, 1.2),
     ("Kerch", 36.47, 45.36, "nb", 20, 1.0, 100, 1.6, "sea"),
     ("Elista", 44.27, 46.31, "nb", 20, 1.0, 20, 1.0),
     ("Rhodes", 28.22, 36.43, "sea", 200, 1.6, 200, 1.6),
@@ -104,7 +104,7 @@ TOWNS = [
 # (name, height text, lon, lat, class, direction, distance)   class: peak (black) | peak_nb (pale)
 # with a far direction and distance after it, the peak is also named in the wide views
 PEAKS = [
-    ("Olympus", "2,917 m", 22.358, 40.085, "peak", 352, 5.2, 352, 5.2),
+    ("Olympus", "2,917 m", 22.358, 40.085, "peak", 352, 5.2),
     ("Pelion", "1,624 m", 23.05, 39.44, "peak", 40, 6.0),
     ("Athos", "2,033 m", 24.33, 40.16, "peak", 0, 1.8),
     ("Ida", "1,774 m", 26.87, 39.70, "peak_nb", 20, 1.6),

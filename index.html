@@ -1,0 +1,1547 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Voyage of the Argo</title>
+<!--
+  A scroll story on a relief map. Scrolling sails the Argo from Greece to Colchis (Georgia); at each
+  stop the tale is acted out by small painted pieces on the map; moving the mouse leans the camera.
+
+  The ground and the lettering carry the light Cycles gave them (web/lit.jpg, web/names.png, made by
+  tools/build_scene.py -- --bake and tools/build_web.py). What is lit here, per frame, to match that
+  light: the ship, the pieces of the story (story/kit.js, story/scenes.js), the shadows they throw
+  on the sheet, the water the ship moves, the gold of Colchis, and the lens blur.
+
+  Open through a local server (browsers will not read the map files from a double-clicked page):
+      python3 -m http.server 8000      then  http://localhost:8000/
+-->
+<style>
+  /* The story is set in the Fell types, cut for the Oxford press in the 1670s (Igino Marini's revival; web/fonts, OFL). */
+  @font-face { font-family: "Fell"; src: url("web/fonts/IMFeENrm28P.ttf") format("truetype"); }
+  @font-face { font-family: "Fell"; font-style: italic; src: url("web/fonts/IMFeENit28P.ttf") format("truetype"); }
+  @font-face { font-family: "Fell SC"; src: url("web/fonts/IMFeENsc28P.ttf") format("truetype"); }
+  @font-face { font-family: "Fell Display"; src: url("web/fonts/IMFELLDoublePica-Regular.ttf") format("truetype"); }
+  @font-face { font-family: "Fell Display"; font-style: italic; src: url("web/fonts/IMFELLDoublePica-Italic.ttf") format("truetype"); }
+  :root { color-scheme: dark; --ink: #f1ede3; --dim: rgba(241, 237, 227, .74); --red: #e89a7e;
+          --text: "Fell", "Hoefler Text", Baskerville, serif; --caps: "Fell SC", "Hoefler Text", Baskerville, serif; --display: "Fell Display", "Fell", "Hoefler Text", Baskerville, serif; }
+  html { background: #141311; scrollbar-width: none; }
+  html::-webkit-scrollbar { display: none; }
+  body { margin: 0; font: 400 17px/1.4 var(--text); font-synthesis: none; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  .explore #c { pointer-events: auto; touch-action: none; cursor: grab; }
+  .explore #c.held { cursor: grabbing; }
+  #scroll { width: 1px; }                      /* its height is the length of the story */
+
+  /* the words: a heading over the place the story has reached, and the tale a line at a time beside whoever it is about */
+  #words { position: fixed; inset: 0; overflow: hidden; pointer-events: none; transition: opacity .35s; }
+  #head, #cap { position: absolute; left: 0; top: 0; margin: 0; will-change: transform; }
+  #head::before, #cap::before { content: ""; position: absolute; z-index: -1; inset: -4px -26px; border-radius: 60px; background: rgba(15, 13, 11, .13); filter: blur(16px); }
+  #head { padding: 8px 30px 10px; text-align: center; white-space: nowrap; opacity: 0; transition: opacity .3s ease;
+          text-shadow: 0 1px 2px rgba(0, 0, 0, .8), 0 0 4px rgba(0, 0, 0, .65), 0 0 22px rgba(0, 0, 0, .5); }
+  #head.on { opacity: 1; transition: opacity .5s ease; }
+  #head .n { font: 400 17px/1 var(--caps); letter-spacing: .14em; text-indent: .14em; color: var(--red); }
+  #head h1, #head h2 { margin: 7px 0 0; font: 400 clamp(36px, 4.3vw, 62px)/1.05 var(--display); }
+  #head h1 { margin-top: 12px; font-size: clamp(42px, 6.4vw, 96px); line-height: 1.0; }
+  #head hr { width: 64px; height: 1px; margin: 9px auto 7px; border: 0; background: rgba(241, 237, 227, .55); }
+  #head .today { font: italic 400 18px/1.2 var(--text); color: var(--dim); }
+  #head.on .n { animation: rise .6s ease both; }
+  #head.on h1, #head.on h2 { animation: name 1s cubic-bezier(.2, .7, .2, 1) .08s both; }
+  #head.on hr { animation: rule .8s cubic-bezier(.2, .7, .2, 1) .35s both; }
+  #head.on .today { animation: rise .7s ease .5s both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(7px); } }
+  @keyframes name { from { opacity: 0; transform: translateY(10px) scale(1.07); filter: blur(9px); } }
+  @keyframes rule { from { transform: scaleX(0); } }
+  #cap { width: max-content; max-width: min(340px, 80vw); padding: 2px 0; font: 400 20px/1.32 var(--text);
+         text-wrap: pretty; text-shadow: 0 1px 2px rgba(0, 0, 0, .7), 0 0 12px rgba(0, 0, 0, .5); opacity: 0; transition: opacity .25s; }
+  #cap.on { opacity: 1; }
+  #cap span { display: inline-block; opacity: 0; transform: translateY(6px); animation: word .5s cubic-bezier(.2, .7, .2, 1) forwards; animation-delay: calc(var(--k) * 45ms); }
+  @keyframes word { to { opacity: 1; transform: none; } }
+  #lead { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .3s; }
+  #lead.on { opacity: 1; }
+  #lead line { stroke: rgba(241, 237, 227, .9); stroke-width: 1.1; }
+  #lead line.under { stroke: rgba(0, 0, 0, .42); stroke-width: 3.2; stroke-linecap: round; }
+  #go { position: fixed; left: 50%; bottom: clamp(20px, 7vh, 70px); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px;
+        font: 400 16px/1 var(--caps); letter-spacing: .14em; text-indent: .14em; color: var(--ink); text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+        opacity: 0; transition: opacity .5s; pointer-events: none; }
+  #go.on { opacity: .92; }
+  #go i { order: 2; width: 1px; height: 30px; background: linear-gradient(var(--ink), transparent); animation: drip 1.8s ease-in-out infinite; transform-origin: top; }
+  @keyframes drip { 0%, 100% { transform: scaleY(.35); opacity: .5; } 50% { transform: scaleY(1); opacity: 1; } }
+  /* where you are: a rule down the right edge, with a tick for each stop */
+  #rail { position: fixed; right: clamp(14px, 2.4vw, 30px); top: 50%; height: min(64vh, 520px); width: 22px; transform: translateY(-50%);
+          opacity: 0; transition: opacity .6s .3s; }
+  .ready #rail { opacity: 1; }
+  #rail::before, #rail .fill { content: ""; position: absolute; left: 10px; top: 0; width: 2px; border-radius: 2px; }
+  #rail::before { height: 100%; background: rgba(241, 237, 227, .22); }
+  #rail .fill { height: 100%; background: var(--ink); transform-origin: top; transform: scaleY(0); }
+  #rail button { all: unset; position: absolute; left: 0; width: 22px; height: 22px; margin-top: -11px; cursor: pointer; }
+  #rail button::before { content: ""; position: absolute; left: 3px; top: 10px; width: 8px; height: 2px; background: rgba(241, 237, 227, .45); transition: background .25s, width .25s, left .25s; }
+  #rail button.past::before { background: var(--ink); }
+  #rail button.now::before { background: var(--red); left: -5px; width: 16px; }
+  #rail button span { position: absolute; right: 30px; top: 50%; transform: translateY(-50%); white-space: nowrap; padding: 4px 9px; border-radius: 6px; background: rgba(20, 18, 16, .82);
+          font: 400 14px/1.1 var(--caps); letter-spacing: .06em; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #rail button:hover span, #rail button:focus-visible span { opacity: 1; }
+  #rail button:focus-visible::before { background: #fff; left: -5px; width: 16px; }
+
+  #mode { all: unset; position: fixed; right: clamp(14px, 2.4vw, 30px); bottom: clamp(18px, 4vh, 34px); padding: 8px 15px; border-radius: 999px; cursor: pointer;
+          font: 400 15px/1 var(--caps); letter-spacing: .08em; color: #cfcabe; background: rgba(20, 18, 16, .80); box-shadow: 0 0 0 1px rgba(255, 255, 255, .09);
+          opacity: 0; transition: opacity .6s .3s, color .2s, background .2s; }
+  .ready #mode { opacity: 1; }
+  #mode:hover { color: #fff; background: rgba(40, 37, 33, .92); }
+  #mode:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
+  .explore #words, .explore #go, .explore #rail { opacity: 0 !important; pointer-events: none; }
+  .whole #rail { opacity: .0 !important; pointer-events: none; }      /* the closing view is all map: nothing stands over Georgia */
+  .hint { position: fixed; left: 50%; bottom: clamp(18px, 4vh, 34px); transform: translateX(-50%); padding: 8px 15px; border-radius: 999px; background: rgba(20, 18, 16, .80);
+          font: italic 400 15px/1 var(--text); color: var(--dim); opacity: 0; transition: opacity .4s; pointer-events: none; white-space: nowrap; }
+  .explore .hint { opacity: 1; }
+
+  #msg { position: fixed; inset: 0; display: grid; place-items: center; text-align: center;
+         font: italic 400 17px/1.6 var(--text); color: #9c978b; transition: opacity .5s; padding: 24px; line-height: 2; background: #141311; }
+  #msg code { text-transform: none; letter-spacing: 0; font: 12px ui-monospace, Menlo, monospace; color: #e9e5db; }
+  .ready #msg { opacity: 0; pointer-events: none; }
+  @media (max-width: 640px) {
+    body { font-size: 14px; }
+    #cap { font-size: 18px; max-width: 88vw; }
+    #rail { display: none; }
+    #mode { top: 12px; bottom: auto; right: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) { #head.on * , #cap span, #go i { animation: none !important; opacity: 1; transform: none; } #cap { max-width: min(420px, 88vw); font-size: 18px; } }
+</style>
+<script type="importmap">{ "imports": { "three": "./web/vendor/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<main id="words">
+  <svg id="lead" aria-hidden="true"><line class="under"/><line/></svg>
+  <header id="head"></header>
+  <p id="cap" aria-live="polite"></p>
+</main>
+<div id="go" aria-hidden="true"><i></i>Scroll to follow the voyage</div>
+<nav id="rail" aria-label="Stops of the voyage"><div class="fill"></div></nav>
+<button id="mode" type="button">Explore the map</button>
+<div class="hint">Drag to orbit, scroll to zoom, right-drag to move</div>
+<div id="scroll"></div>
+<div id="msg">Loading the map…</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from './web/vendor/OrbitControls.js';
+import * as K from './story/kit.js';
+import { makeScenes } from './story/scenes.js';
+
+const FOV = 30;                       // vertical field of view of the camera, degrees
+const MOVING_SCALE = 0.64;            // while the view moves, draw at this fraction of full size; draw sharp when it rests
+const MOVING_PIXELS = 2.3e6;          // ...and never more than this many pixels, however large the window
+const SETTLE_MS = 130;                // how long the view must rest before the sharp picture
+const FOLLOW_S = 0.26;                // how softly the story follows the scroll bar (seconds to close most of the gap)
+const LEAN = { yaw: 0.085, pitch: 0.04, soft: 0.45 };   // how far the mouse leans the camera (radians), and how softly
+const SCREENS_PER_LEG = 240;          // km of sailing per screen of scrolling, before the limits below
+const STROKE_KM = 13;                 // the oars make one stroke every this many km of map
+const TILT_MAX = 62;                  // the camera never looks flatter than this many degrees from straight down,
+                                      // and never further out than the sheet reaches: its edge is never in the picture
+const DRAFT = 0.010;                  // how deep the hull sits in the water, in ship lengths
+const BOB = { pitch: 0.75, roll: 1.6, heave: 0.0030, every: 5.5 };   // at rest: degrees, degrees, ship lengths, seconds a swell
+const GOLD_S = 3.4;                   // seconds for the gold to spread over Colchis
+const canvas = document.getElementById('c');
+const msg = document.getElementById('msg');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
+// Every colour in here is already a finished, display-ready colour. Nothing may convert it.
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setClearColor(0x141311, 0);  // alpha carries distance; 0 means "nothing there"
+renderer.autoClear = false;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(FOV, 1, 0.02, 40);
+camera.layers.enable(1);                // the pieces of the story are on layer 1
+const controls = new OrbitControls(camera, canvas);
+Object.assign(controls, { enabled: false, enableDamping: true, dampingFactor: 0.16, screenSpacePanning: false, zoomToCursor: true,
+  rotateSpeed: 0.5, zoomSpeed: 0.9, minDistance: 0.09, maxDistance: 6, minPolarAngle: 0.0005, maxPolarAngle: THREE.MathUtils.degToRad(TILT_MAX) });
+
+// ---------------------------------------------------------------- loading
+
+async function loadTexture(url, premultiplied) {
+  let tex = await new THREE.TextureLoader().loadAsync(url);
+  const max = renderer.capabilities.maxTextureSize;
+  if (tex.image.width > max || tex.image.height > max) {       // older GPUs: shrink to what they can hold
+    const k = max / Math.max(tex.image.width, tex.image.height);
+    const cv = document.createElement('canvas');
+    cv.width = Math.floor(tex.image.width * k); cv.height = Math.floor(tex.image.height * k);
+    cv.getContext('2d').drawImage(tex.image, 0, 0, cv.width, cv.height);
+    tex = new THREE.CanvasTexture(cv);
+  }
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.premultiplyAlpha = premultiplied;                         // so text edges filter cleanly, with no dark fringe
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  tex.needsUpdate = true;
+  return tex;
+}
+
+async function loadBytes(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ' ' + r.status);
+  return r.arrayBuffer();
+}
+
+/** A height field as a mesh. heights[row * nx + col], row 0 on the north edge. x east, y up, z south. */
+function gridGeometry(nx, ny, cell, heights, zScale, lift, W, H) {
+  const pos = new Float32Array(nx * ny * 3);
+  let p = 0;
+  for (let j = 0; j < ny; j++) {
+    const z = (j + 0.5) * cell - H / 2;
+    for (let i = 0; i < nx; i++) {
+      pos[p++] = (i + 0.5) * cell - W / 2;
+      pos[p++] = heights[j * nx + i] * zScale + lift;
+      pos[p++] = z;
+    }
+  }
+  const idx = new Uint32Array((nx - 1) * (ny - 1) * 6);
+  let q = 0;
+  for (let j = 0; j < ny - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+      idx[q++] = a; idx[q++] = c; idx[q++] = b;
+      idx[q++] = b; idx[q++] = c; idx[q++] = d;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  return g;
+}
+
+// ---------------------------------------------------------------- shaders: the sheet
+
+// The shadows the ship and the pieces throw: looked up in a depth picture of them taken from the sun.
+const SHADOW = /* glsl */`
+  uniform sampler2D uShadowMap;
+  uniform mat4 uShadowMat;
+  uniform float uShadowTexel, uShadowSoft;
+  float shipShadow(vec3 world, float bias) {
+    vec4 sc = uShadowMat * vec4(world, 1.0);
+    if (sc.x <= 0.0 || sc.x >= 1.0 || sc.y <= 0.0 || sc.y >= 1.0 || sc.z >= 1.0) return 0.0;
+    float gap = max(sc.z - texture2D(uShadowMap, sc.xy).r, 0.0);
+    float spread = 1.2 + min(gap * uShadowSoft, 7.0);            // further from what casts it, softer
+    float s = 0.0, a = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+    for (int i = 0; i < 12; i++) {
+      float r = sqrt((float(i) + 0.5) / 12.0);
+      vec2 o = vec2(cos(a), sin(a)) * r * spread * uShadowTexel;
+      s += step(texture2D(uShadowMap, sc.xy + o).r + bias, sc.z);
+      a += 2.39996323;
+    }
+    return s / 12.0;
+  }`;
+const NOISE = /* glsl */`
+  float sq(float x) { return x * x; }          // never sq(x): it has no answer for a negative x
+  float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+  }`;
+// Paint that works by multiplying what lies under it (foam lightens the paper, a pool darkens it), so it
+// keeps the paper's grain and whatever shade falls there. The blend is  under * (rgb + a).
+const FACTOR = /* glsl */`
+  vec4 factorOut(vec3 f) { float a = min(min(f.r, min(f.g, f.b)), 1.0); return vec4(f - a, a); }`;
+const FACTOR_BLEND = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+  blendSrc: THREE.DstColorFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+
+// The sheet is textured straight down, exactly as Blender projected it: u,v come from x,z.
+const VERT = /* glsl */`
+  uniform vec2 uSize;
+  varying vec2 vUv;
+  varying vec3 vWorld;
+  varying float vDist;
+  void main() {
+    vUv = vec2(position.x / uSize.x + 0.5, 0.5 - position.z / uSize.y);
+    vWorld = position;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vDist = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const GROUND_FRAG = /* glsl */`
+  uniform sampler2D uMap, uShade, uGoldMap;
+  uniform vec3 uShadeK, uTable;
+  uniform vec2 uSize, uGoldFrom;
+  uniform float uGold, uTime;
+  varying vec2 vUv;
+  varying vec3 vWorld;
+  varying float vDist;
+  ${SHADOW}
+  ${NOISE}
+  void main() {
+    vec2 e = max(-vUv, vUv - 1.0);
+    float past = max(max(e.x, e.y), 0.0);     // how far beyond the sheet's edge, in sheet widths
+    vec3 c = texture2D(uMap, clamp(vUv, 0.0, 1.0)).rgb;
+    if (past > 0.0) c = mix(c, uTable * (1.0 - 0.6 * exp(-past / 0.004)), smoothstep(0.0, 0.0006, past));
+
+    // Colchis turns to gold: it spreads from the river mouth like leaf being laid, keeps the relief's own
+    // light and shade, and glints as the eye moves over it.
+    if (uGold > 0.0) {
+      float m = texture2D(uGoldMap, vUv).r * smoothstep(0.0002, 0.0011, vWorld.y);
+      if (m > 0.004) {
+        vec2 d = (vUv - uGoldFrom) * vec2(uSize.x / uSize.y, 1.0);                    // in sheet heights
+        float far = length(d) + (vnoise(vUv * vec2(520.0, 232.0)) - 0.5) * 0.034 + (vnoise(vUv * vec2(1900.0, 850.0)) - 0.5) * 0.012;
+        float front = uGold * 0.275 - 0.02;
+        float g = m * smoothstep(front, front - 0.016, far);
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        vec3 gold = mix(vec3(0.150, 0.075, 0.018), vec3(0.80, 0.555, 0.135), smoothstep(0.02, 0.40, l));
+        gold = mix(gold, vec3(1.0, 0.87, 0.47), smoothstep(0.36, 0.84, l));
+        float sweep = fract(uTime * 0.085) * 1.5 - 0.45;                                 // a slow sheen crossing the leaf
+        gold *= 1.0 + 0.20 * exp(-sq((d.x * 0.8 + d.y * 0.6 - sweep) / 0.045));
+        vec2 q = vWorld.xz / 0.0011, id = floor(q);                                       // glints: a grain here and there, each in its own place, on its own beat
+        float r = hash21(id), seen = clamp(1.5 - fwidth(q.x) * 1.5, 0.0, 1.0);
+        vec3 eye = normalize(cameraPosition - vWorld);
+        float beat = sin(uTime * (0.9 + 2.2 * r) + r * 50.0 + dot(eye.xz, vec2(cos(r * 6.2832), sin(r * 6.2832))) * 26.0);
+        vec2 e = fract(q) - (0.5 + 0.6 * (vec2(hash21(id + 3.1), hash21(id + 5.9)) - 0.5));
+        e = mat2(cos(r * 3.1416), -sin(r * 3.1416), sin(r * 3.1416), cos(r * 3.1416)) * e;
+        float spark = max(0.0, 1.0 - abs(e.x * e.y) * 420.0 - dot(e, e) * 9.0);              // a small four-pointed spark, not a disc
+        float glint = smoothstep(0.93, 1.0, beat) * step(0.8, hash21(id + 7.7)) * spark * spark * seen;
+        gold += glint * vec3(1.0, 0.94, 0.72) * 0.85;
+        c = mix(c, gold, g * 0.95);
+        c += m * exp(-abs(far - front) / 0.007) * step(uGold, 0.998) * vec3(1.0, 0.82, 0.42) * 0.55;   // the bright edge of the leaf as it is laid
+      }
+    }
+    float s = shipShadow(vWorld, 0.0015);
+    if (s > 0.0) c *= mix(vec3(1.0), uShadeK, s * texture2D(uShade, vUv).r);   // no darker than the shade already there
+    gl_FragColor = vec4(c, vDist);            // alpha = distance from the lens
+  }`;
+const NAMES_FRAG = /* glsl */`
+  uniform sampler2D uMap;
+  varying vec2 vUv;
+  void main() { vec4 t = texture2D(uMap, vUv); if (t.a < 0.004) discard; gl_FragColor = t; }`;
+// The road sailed so far, as red ink: it multiplies what is under it, so it takes the paper's grain and shade.
+const ROAD_VERT = /* glsl */`
+  attribute vec2 aAlong;                      // km sailed, and -1..1 across the line
+  varying vec2 vAlong;
+  void main() { vAlong = aAlong; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const ROAD_FRAG = /* glsl */`
+  uniform float uSailed;
+  uniform vec3 uInk;
+  varying vec2 vAlong;
+  void main() {
+    float w = fwidth(vAlong.x) * 1.2;
+    float dash = abs(fract(vAlong.x / 15.0) - 0.5);                 // 9 km of ink, 6 km of paper
+    float cover = (1.0 - smoothstep(0.30 - w / 15.0, 0.30 + w / 15.0, dash))
+                * (1.0 - smoothstep(0.55, 1.0, abs(vAlong.y)))
+                * (1.0 - smoothstep(uSailed - 3.0, uSailed, vAlong.x));
+    gl_FragColor = vec4(mix(vec3(1.0), uInk, cover * 0.92), 1.0);
+  }`;
+
+// ---------------------------------------------------------------- shaders: the water she moves
+
+// Her wake: a ribbon laid along the way she has come. Foam stays where it was churned and fades with
+// age; each oar leaves a ring that widens behind her.
+const WAKE_VERT = /* glsl */`
+  attribute vec4 aWake;                       // km along the road where it was laid, -1..1 across, when, how hard she was going
+  varying vec4 vWake;
+  varying vec2 vKm;
+  void main() { vWake = aWake; vKm = position.xz * 1000.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const WAKE_FRAG = /* glsl */`
+  uniform float uTime, uKm, uHalf;
+  varying vec4 vWake;
+  varying vec2 vKm;
+  ${NOISE}
+  ${FACTOR}
+  void main() {
+    float age = max(uTime - vWake.z, 0.0), y = vWake.y * uHalf, astern = abs(uKm - vWake.x);
+    float life = vWake.w * exp(-age / 2.6) * (1.0 - smoothstep(170.0, 330.0, astern));
+    float n = vnoise(vKm * 0.5) * 0.6 + vnoise(vKm * 1.6 + 9.0) * 0.4;
+    float band = 1.0 - smoothstep(2.6 + age * 0.7, 4.4 + age * 1.5, abs(y));                        // the churned water astern
+    float foam = band * smoothstep(0.62 - 0.42 * life, 0.80 - 0.25 * life, n + 0.1);
+    float edge = exp(-sq((abs(y) - 4.0 - age * 1.4) / (0.7 + age * 0.35))) * 0.55;            // its two bright edges, drifting apart
+    vec2 o = vec2((fract(vWake.x / 6.5) - 0.5) * 6.5, abs(y) - 8.6);                                // oar puddles, a pair every half stroke
+    float ring = exp(-sq((length(o) - 0.7 - age * 1.0) / (0.32 + age * 0.14))) * exp(-age / 1.5);
+    float white = clamp(life * (foam + edge * smoothstep(0.3, 0.6, n)) + vWake.w * ring * 0.8, 0.0, 1.0);
+    white *= 1.0 - smoothstep(0.86, 1.0, abs(vWake.y));
+    gl_FragColor = factorOut(vec3(1.0 + 0.46 * white));
+  }`;
+// The water round the hull, drawn in the ship's own frame: rings lapping outwards while she lies still,
+// a bow wave and foam along her sides when she moves.
+const HULL_VERT = /* glsl */`
+  varying vec2 vL, vKm;
+  void main() {
+    vL = position.xz;                          // ship lengths: x towards the bow, z to starboard
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vKm = w.xz * 1000.0;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }`;
+const HULL_FRAG = /* glsl */`
+  uniform float uTime, uGo, uFast, uDir, uOpen, uRough;
+  varying vec2 vL, vKm;
+  ${NOISE}
+  ${FACTOR}
+  float halfBeam(float x) { return 0.074 * pow(max(sin(3.14159 * clamp((x + 0.44) / 0.84, 0.0, 1.0)), 0.0), 0.55); }
+  void main() {
+    float cx = clamp(vL.x, -0.44, 0.40);
+    float d = length(vec2(vL.x - cx, max(abs(vL.y) - halfBeam(cx), 0.0)));        // how far outside the hull
+    float n = vnoise(vKm * 0.55) * 0.6 + vnoise(vKm * 1.8 + 7.0) * 0.4;
+    float f = 1.0;
+    // lying still: slow rings spreading from the hull as she rocks
+    float calm = (1.0 - uGo) + uRough;
+    float ring = sin(d * 50.0 - uTime * (1.25 + 2.0 * uRough) + n * 1.8);
+    float lap = calm * exp(-d / (0.20 + 0.2 * uRough)) * smoothstep(0.0, 0.014, d);
+    f += lap * (0.36 * pow(max(ring, 0.0), 1.7) - 0.17 * max(-ring, 0.0)) * (1.0 - 0.7 * uRough);
+    // in a storm the sea round her is broken water, not rings
+    f += uRough * exp(-d / 0.55) * smoothstep(0.0, 0.02, d) * (0.30 * smoothstep(0.52, 0.80, vnoise(vKm * 0.9 + vec2(uTime * 1.1, uTime * 0.6))) - 0.10 * smoothstep(0.55, 0.2, vnoise(vKm * 0.6 - uTime * 0.5)));
+    // a line of foam along the hull, always
+    f += (0.30 + 0.30 * uGo + 0.3 * uRough) * exp(-d / 0.011) * smoothstep(0.22, 0.7, n + 0.25);
+    // under way: the bow wave, two arms opening from the stem, with a trough inside each
+    float x = vL.x * uDir, ax = 0.48 - x;      // ax: how far abaft the stem
+    float back = max(ax, 0.0), arm = 0.010 + back * 0.36, w = 0.011 + back * 0.045, side = abs(vL.y);
+    float e = (side - arm) / w, fade = uGo * exp(-back / (0.5 + 1.0 * uFast)) * smoothstep(-0.04, 0.02, ax);
+    f += fade * exp(-e * e) * (0.34 + 0.40 * smoothstep(0.3, 0.75, n));
+    f -= fade * 0.15 * exp(-sq((side - arm + w * 1.9) / (w * 1.2)));
+    float e2 = (side - arm * 0.55 - 0.03) / (w * 1.3);                             // a second, fainter crest inside the first
+    f += fade * 0.7 * exp(-e2 * e2) * (0.14 + 0.2 * smoothstep(0.45, 0.8, n)) * smoothstep(0.25, 0.5, back);
+    f += uGo * 0.42 * exp(-length(vec2(ax + 0.01, vL.y)) / 0.035) * smoothstep(0.2, 0.6, n + 0.2);   // the curl of foam at the stem itself
+    float gone = 1.0 - smoothstep(1.2, 1.6, length(vL));
+    gl_FragColor = factorOut(vec3(1.0 + (f - 1.0) * gone * uOpen));
+  }`;
+// Flat paint on the ground for the scenes: the glow of a fire, a pool of water, a ploughed furrow.
+const DECAL_VERT = /* glsl */`
+  varying vec2 vUv2;
+  void main() { vUv2 = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const DECAL_FRAG = /* glsl */`
+  uniform vec3 uColour;
+  uniform float uPower, uInner, uRipple, uTime, uSquare;
+  varying vec2 vUv2;
+  ${FACTOR}
+  void main() {
+    vec2 q = (vUv2 - 0.5) * 2.0;
+    float r = mix(length(q), max(abs(q.x), abs(q.y)), uSquare);
+    float cover = 1.0 - smoothstep(uInner, 1.0, r);
+    vec3 f = mix(vec3(1.0), uColour, cover * uPower);
+    f *= 1.0 + uRipple * 0.22 * sin(r * 16.0 - uTime * 3.2) * cover * smoothstep(0.0, 0.2, r);
+    gl_FragColor = factorOut(f);
+  }`;
+
+// ---------------------------------------------------------------- shaders: the ship and the pieces
+
+const SHIP_MOVES = /* glsl */`
+  attribute vec4 aOar;                         // the oar's pivot, and which side it is on (0 = not an oar)
+  attribute vec3 aSurface;                     // roughness, and how much sky the front and the back of the surface see
+  uniform float uPhase, uSweep, uLift, uRest, uTime, uFill, uFurl;
+  vec3 swing(vec3 q) {                         // the same stroke as pose() in tools/ship.py; at rest the blades are held level, clear of the water
+    float yaw = -aOar.w * uSweep * cos(uPhase) * (1.0 - uRest);
+    float roll = aOar.w * (uLift * max(0.0, -sin(uPhase)) * (1.0 - uRest) + uRest * (0.10 + 0.018 * sin(uTime * 0.9 + aOar.x * 21.0)));
+    float cy = cos(yaw), sy = sin(yaw), cr = cos(roll), sr = sin(roll);
+    q = vec3(q.x, q.y * cr - q.z * sr, q.z * cr + q.y * sr);
+    return vec3(q.x * cy + q.z * sy, q.y, q.z * cy - q.x * sy);
+  }
+  vec3 shipPoint(vec3 p) {
+    if (aOar.w != 0.0) return aOar.xyz + swing(p - aOar.xyz);
+    if (aSurface.x > 0.93) {                   // the sail: it fills, slackens, shivers, and can be gathered up to the yard
+      float v = clamp((0.378 - p.y) / 0.238, 0.0, 1.0), u = p.z / 0.172;
+      p.x += (0.024 * uFill * (1.0 - u * u) * sin(3.14159 * min(v * 1.05, 1.0)) + 0.0032 * (0.35 + abs(uFill)) * v * sin(uTime * 5.3 + u * 4.0 + v * 6.0)) * (1.0 - uFurl);
+      p.y = 0.378 - (0.378 - p.y) * (1.0 - 0.88 * uFurl);
+      p.x = mix(p.x, 0.050, uFurl * 0.9);
+    }
+    return p;
+  }`;
+const SHIP_VERT = /* glsl */`
+  attribute vec3 aColour;
+  varying vec3 vNormal, vColour, vSurface, vWorld;
+  varying float vDist, vGlow;
+  ${SHIP_MOVES}
+  void main() {
+    vec3 p = shipPoint(position), n = aOar.w != 0.0 ? swing(normal) : normal;
+    vec4 w = modelMatrix * vec4(p, 1.0);
+    vWorld = w.xyz;
+    vNormal = mat3(modelMatrix) * n;
+    vColour = aColour; vSurface = aSurface; vGlow = 0.0;
+    vec4 mv = viewMatrix * w;
+    vDist = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const SHIP_DEPTH_VERT = /* glsl */`
+  ${SHIP_MOVES}
+  void main() { gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(shipPoint(position), 1.0); }`;
+// A piece of the story. Many copies of one piece are drawn at once, each with its own place and, where
+// the piece allows it, its own colour; wings beat here.
+const PROP_MOVES = /* glsl */`
+  attribute vec3 aFx;                          // glow, tint, flap
+  attribute vec3 aLimb;                        // the pivot (x, y) of the limb this vertex belongs to, and how fully it follows it
+  attribute float aArm;                        // a figure's arms: how fully this vertex follows the right arm (+) or the left (-)
+  attribute vec4 aSeed;                        // per copy. A bird: where in its beat a wing is, and how fast it beats.
+                                               // A walker: where in its stride it is (radians), how far its limbs swing,
+                                               // and how far its right and its left arm are raised from the way they were sculpted
+  uniform float uTime;
+  vec2 swing(vec2 q) {
+    float a = aLimb.z * aSeed.y * sin(aSeed.x) + abs(aArm) * (aArm > 0.0 ? aSeed.z : aSeed.w), c = cos(a), s = sin(a);
+    return vec2(q.x * c - q.y * s, q.x * s + q.y * c);
+  }
+  vec3 propPoint(vec3 p) {
+    float s = abs(aFx.z);
+    if (s > 0.0) { float a = 0.80 * sin(uTime * 12.0 * aSeed.y + aSeed.x * 6.2832) - 0.12; p.y += s * sin(a); p.z -= sign(aFx.z) * s * (1.0 - cos(a)); }
+    else if (aLimb.z != 0.0 || aArm != 0.0) p.xy = aLimb.xy + swing(p.xy - aLimb.xy);
+    return p;
+  }
+  vec3 propNormal(vec3 n) { if ((aLimb.z != 0.0 || aArm != 0.0) && aFx.z == 0.0) n.xy = swing(n.xy); return n; }
+  mat4 propMatrix() {
+    #ifdef USE_INSTANCING
+      return modelMatrix * instanceMatrix;
+    #else
+      return modelMatrix;
+    #endif
+  }`;
+const PROP_VERT = /* glsl */`
+  attribute vec3 aColour, aSurface;
+  varying vec3 vNormal, vColour, vSurface, vWorld;
+  varying float vDist, vGlow;
+  ${PROP_MOVES}
+  void main() {
+    mat4 mm = propMatrix();
+    vec4 w = mm * vec4(propPoint(position), 1.0);
+    vWorld = w.xyz;
+    vNormal = mat3(mm) * propNormal(normal);
+    vColour = aColour;
+    #ifdef USE_INSTANCING_COLOR
+      vColour *= mix(vec3(1.0), instanceColor, aFx.y);
+    #endif
+    vSurface = aSurface; vGlow = aFx.x;
+    vec4 mv = viewMatrix * w;
+    vDist = -mv.z;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const PROP_DEPTH_VERT = /* glsl */`
+  ${PROP_MOVES}
+  void main() { gl_Position = projectionMatrix * viewMatrix * propMatrix() * vec4(propPoint(position), 1.0); }`;
+// One light for the ship and the pieces: the bake's own sun, fill and tone curve, in whatever shade the
+// sheet has where they stand.
+const LIT_FRAG = /* glsl */`
+  uniform vec3 uSun, uSunE, uSky, uPaper;
+  uniform sampler2D uTone, uShade;
+  uniform vec2 uToneStops, uSize;
+  uniform float uNight;
+  varying vec3 vNormal, vColour, vSurface, vWorld;
+  varying float vDist, vGlow;
+  ${SHADOW}
+  vec3 tone(vec3 lin) {                        // the baked picture's own tone curve, so everything lands on the same tones
+    vec3 t = clamp((log2(max(lin, 1e-6) / 0.18) - uToneStops.x) / (uToneStops.y - uToneStops.x), 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
+    return vec3(texture2D(uTone, vec2(t.r, 0.5)).r, texture2D(uTone, vec2(t.g, 0.5)).r, texture2D(uTone, vec2(t.b, 0.5)).r);
+  }
+  void main() {
+    vec3 n = normalize(vNormal);
+    #ifdef TWO_FACED
+      n *= gl_FrontFacing ? 1.0 : -1.0;
+      float seen = gl_FrontFacing ? vSurface.y : vSurface.z;
+    #else
+      float seen = vSurface.y;
+    #endif
+    float vis = texture2D(uShade, vec2(vWorld.x / uSize.x + 0.5, 0.5 - vWorld.z / uSize.y)).r;
+    float ndl = dot(n, uSun);
+    float sun = vis * (1.0 - shipShadow(vWorld + n * 0.00012, 0.0012));
+    vec3 albedo = pow(vColour, vec3(2.2));
+    vec3 bounce = uPaper * (uSunE * uSun.y * vis + uSky);
+    vec3 light = mix(bounce, uSky, n.y * 0.5 + 0.5) * (0.25 + 0.75 * seen) + uSunE * max(ndl, 0.0) * sun;
+    #ifdef TWO_FACED
+      if (vSurface.x > 0.9) light += uSunE * max(-ndl, 0.0) * sun * 0.30;      // linen lets some sun through
+    #endif
+    vec3 lin = albedo * light;
+    vec3 v = normalize(cameraPosition - vWorld);
+    float gloss = 1.0 - vSurface.x;
+    lin += uSunE * sun * step(0.0, ndl) * 0.5 * gloss * pow(max(dot(n, normalize(uSun + v)), 0.0), mix(12.0, 90.0, gloss));
+    vec3 c = tone(lin);
+    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.90);              // the tone curve also calms strong colours a little
+    c = mix(c, vColour * (1.15 + 2.0 * uNight), vGlow);                         // what glows keeps its own light, and shows the more in the dark
+    #ifdef SOFT
+      // smoke, cloud, spray and flame have no hard edge: they thin out towards their outline. The lens keeps
+      // the distance of what lies behind them
+      gl_FragColor = vec4(c, pow(abs(dot(n, v)), 1.5) * mix(0.72, 1.0, vGlow));
+    #else
+      gl_FragColor = vec4(c, vDist);
+    #endif
+  }`;
+
+// ---------------------------------------------------------------- lens (depth of field) and output
+
+const FULL_VERT = /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const LENS_COMMON = /* glsl */`
+  uniform sampler2D tScene;
+  uniform float uFocus, uAperture, uMaxCoc, uBand;
+  varying vec2 vUv;
+  float distOf(float a) { return a <= 0.0 ? 1000.0 : a; }
+  // radius of the blur disc, in pixels, for something this far from the lens. A band either side of the
+  // focus stays fully sharp, so the name printed just beyond the ship reads as clearly as she does.
+  float cocOf(float d) { return min(uAperture * max(0.0, abs(1.0 / uFocus - 1.0 / d) - uBand), uMaxCoc); }
+  vec3 toLin(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+  vec3 toDisp(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }`;
+// Gathers the blur on a half-size buffer: a golden-angle spiral outwards, taking each sample only if
+// its own blur disc is wide enough to reach this pixel, so sharp things never smear onto soft ones.
+const BLUR_FRAG = LENS_COMMON + /* glsl */`
+  uniform vec2 uTexel;
+  uniform float uStep;
+  void main() {
+    vec4 c0 = textureLod(tScene, vUv, 1.0);
+    float d0 = distOf(c0.a), size0 = cocOf(d0);
+    vec3 acc = toLin(c0.rgb);
+    float tot = 1.0, radius = uStep, ang = 0.0;
+    for (int i = 0; i < 220; i++) {
+      if (radius >= uMaxCoc) break;
+      vec4 s = textureLod(tScene, vUv + vec2(cos(ang), sin(ang)) * uTexel * radius, 1.6);
+      float ds = distOf(s.a), sz = cocOf(ds);
+      if (ds > d0) sz = min(sz, size0 * 2.0);
+      acc += mix(acc / tot, toLin(s.rgb), smoothstep(radius - 0.5, radius + 0.5, sz));
+      tot += 1.0; radius += uStep / radius; ang += 2.39996323;
+    }
+    gl_FragColor = vec4(toDisp(acc / tot), 1.0);
+  }`;
+const OUT_FRAG = LENS_COMMON + /* glsl */`
+  uniform sampler2D tBlur;
+  uniform vec2 uRes;
+  uniform float uVignette, uNight, uFlash;
+  uniform vec4 uSpot;                          // where the story is being acted out: centre (0..1), radius (in window heights), how much the rest dims
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main() {
+    vec4 s = textureLod(tScene, vUv, 0.0);
+    float coc = cocOf(distOf(s.a));
+    vec3 c = mix(s.rgb, texture2D(tBlur, vUv).rgb, smoothstep(0.8, 2.6, coc));
+    c = mix(c, c * vec3(0.27, 0.35, 0.56), uNight);              // night: everything but what glows goes blue and dim
+    c += uFlash * (0.10 + c) * vec3(0.80, 0.88, 1.10);           // lightning
+    vec2 q = (vUv - 0.5) * vec2(1.0, uRes.y / uRes.x) * 2.0;
+    c *= 1.0 - uVignette * smoothstep(0.35, 1.25, length(q));
+    c *= 1.0 - uSpot.w * smoothstep(uSpot.z, uSpot.z * 2.5, length((vUv - uSpot.xy) * vec2(uRes.x / uRes.y, 1.0)));
+    c += (hash(gl_FragCoord.xy) - 0.5) / 255.0;                  // breaks up banding in the soft gradients
+    gl_FragColor = vec4(c, 1.0);
+  }`;
+
+const lens = { focus: 1, amount: 1, band: 0.22, inv: 1, fresh: true };
+const fsGeo = new THREE.PlaneGeometry(2, 2);
+const fsCam = new THREE.Camera();
+let sharp = null, fast = null;        // two sets of buffers: full size, and the smaller one used while the view moves
+const blurMat = new THREE.ShaderMaterial({ vertexShader: FULL_VERT, fragmentShader: BLUR_FRAG, depthTest: false, depthWrite: false,
+  uniforms: { tScene: { value: null }, uFocus: { value: 1 }, uBand: { value: 0.22 }, uAperture: { value: 0 }, uMaxCoc: { value: 1 }, uTexel: { value: new THREE.Vector2() }, uStep: { value: 5 } } });
+const outMat = new THREE.ShaderMaterial({ vertexShader: FULL_VERT, fragmentShader: OUT_FRAG, depthTest: false, depthWrite: false,
+  uniforms: { tScene: { value: null }, tBlur: { value: null }, uFocus: { value: 1 }, uBand: { value: 0.22 }, uAperture: { value: 0 }, uMaxCoc: { value: 1 }, uRes: { value: new THREE.Vector2() },
+              uVignette: { value: 0.09 }, uNight: { value: 0 }, uFlash: { value: 0 }, uSpot: { value: new THREE.Vector4(0.5, 0.5, 0.45, 0) } } });
+const fsQuad = new THREE.Mesh(fsGeo, blurMat);
+fsQuad.frustumCulled = false;
+
+let shadowPass = null;                // set once the ship is loaded: draws her and the pieces as the sun sees them
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  const pw = Math.max(2, Math.floor(w * renderer.getPixelRatio())), ph = Math.max(2, Math.floor(h * renderer.getPixelRatio()));
+  for (const t of [sharp, fast]) { t?.scene.dispose(); t?.blur.dispose(); }
+  sharp = targets(pw, ph);
+  const k = Math.min(MOVING_SCALE, Math.sqrt(MOVING_PIXELS / (pw * ph)));
+  fast = targets(Math.round(pw * k), Math.round(ph * k));
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  changed = true;
+}
+
+function targets(pw, ph) {
+  return {
+    // Only this one target is multisampled; the passes after it are plain.
+    scene: new THREE.WebGLRenderTarget(pw, ph, { type: THREE.HalfFloatType, samples: 4, depthBuffer: true,
+      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: true }),
+    blur: new THREE.WebGLRenderTarget(pw >> 1, ph >> 1, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }),
+  };
+}
+
+function draw(moving) {
+  const { scene: rtScene, blur: rtBlur } = moving ? fast : sharp;
+  const h = rtScene.height;
+  const aperture = lens.amount * 0.02 * h, maxCoc = Math.max(1.0, 0.017 * h * Math.min(lens.amount, 1.5));
+  shadowPass?.();
+  renderer.setRenderTarget(rtScene);
+  renderer.clear();
+  renderer.render(scene, camera);
+  for (const m of [blurMat, outMat]) {
+    m.uniforms.tScene.value = rtScene.texture;
+    m.uniforms.uFocus.value = lens.focus;
+    m.uniforms.uBand.value = lens.band;
+    m.uniforms.uAperture.value = aperture;
+    m.uniforms.uMaxCoc.value = maxCoc;
+  }
+  blurMat.uniforms.uTexel.value.set(1 / rtScene.width, 1 / rtScene.height);
+  blurMat.uniforms.uStep.value = Math.max(2.5, maxCoc * maxCoc / (moving ? 100 : 150));   // about 50 samples moving, 75 at rest
+  fsQuad.material = blurMat;
+  renderer.setRenderTarget(rtBlur);
+  renderer.render(fsQuad, fsCam);
+  outMat.uniforms.tBlur.value = rtBlur.texture;
+  outMat.uniforms.uRes.value.set(rtScene.width, rtScene.height);
+  fsQuad.material = outMat;
+  renderer.setRenderTarget(null);
+  renderer.render(fsQuad, fsCam);
+}
+
+// ---------------------------------------------------------------- the story
+
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = t => Math.min(1, Math.max(0, t));
+const smooth = t => t * t * (3 - 2 * t);
+const smoother = t => t * t * t * (t * (t * 6 - 15) + 10);       // rests at both ends: the ship lies still at a stop
+const rad = THREE.MathUtils.degToRad;
+const ease = (dt, s) => 1 - Math.exp(-dt / s);                    // how much of a gap to close this frame
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV'];
+
+let world = null;                     // everything start() builds: road, keys, ship, uniforms
+let u = 0;                            // where the story is (0 = the opening view, 1 = the first stop, ...)
+let time = 0, lastT = 0;              // seconds of animation so far (it stands still for people who ask for less motion)
+let changed = true, lastMove = 0;     // whether the view itself moved this frame, and when it last did
+const mouse = { x: 0, y: 0 }, lean = { x: 0, y: 0 };
+let exploring = false, comeBack = null, held = null;
+const fx = {};                        // what the scene on stage asks of the engine this frame: night, flash, shake, furl, wind, rough, calm
+const sail = { km: 0, v: 0, go: 0, fast: 0, rest: 1, dir: 1, yaw: 0, bank: 0, ph1: 0, ph2: 1.7, fill: -0.45, lastKm: -1e9, first: true };
+const gold = { now: 0 };
+
+/** A point on the road after `km`: position (x east, y up, z south). */
+function onRoad(km, out) {
+  const r = world.road, n = r.km.length;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (r.km[mid] <= km) lo = mid; else hi = mid; }
+  const t = clamp01((km - r.km[lo]) / (r.km[hi] - r.km[lo] || 1));
+  out.set(lerp(r.x[lo], r.x[hi], t), lerp(r.z[lo], r.z[hi], t), -lerp(r.y[lo], r.y[hi], t));
+  return out;
+}
+
+/** At a stop where the crew go ashore she lies close in: over the last of the way she is eased off the drawn road to her berth. */
+function toBerth(km, out) {
+  for (const b of world.berths) {
+    const w = 1 - THREE.MathUtils.smoothstep(Math.abs(km - b.km), 0, 60);
+    if (w > 0) { out.x += b.x * w; out.z += b.z * w; }
+  }
+  return out;
+}
+/** How far to move her from the end of the road towards the landing a scene names (sc.berth = { to, gap, rock }, in km):
+    until her side is `gap` off dry ground, or off the rock of radius `rock` that stands at `to`. */
+function berthOf(sc) {
+  const S = world.stage, len = world.len, b = sc.berth, key = world.keys[sc.key];
+  const rest = onRoad(key.km, new THREE.Vector3()), fore = onRoad(key.km + 7, new THREE.Vector3()), aft = onRoad(Math.max(0, key.km - 7), new THREE.Vector3());
+  const yaw = Math.atan2(-(fore.z - aft.z), fore.x - aft.x), c = Math.cos(yaw), sn = Math.sin(yaw), gap = (b.gap ?? 4) * 0.001, rock = (b.rock || 0) * 0.001;
+  const hull = [[0.5 * len + gap, 0], [-0.5 * len - gap, 0]];          // her outline, pushed out by the gap
+  for (let x = -0.5; x < 0.51; x += 0.1) for (const side of [1, -1]) hull.push([x * len, side * (S.beam(x) * len + gap)]);
+  const dx = b.to.x - rest.x, dz = b.to.z - rest.z, far = Math.hypot(dx, dz) || 1;
+  const touches = m => hull.some(([lx, lz]) => {
+    const x = rest.x + dx / far * m + lx * c + lz * sn, z = rest.z + dz / far * m - lx * sn + lz * c;
+    return S.groundY(x, z) >= 0.0008 || (rock && Math.hypot(x - b.to.x, z - b.to.z) < rock);
+  });
+  let m = 0;
+  while (m < far && !touches(m)) m += 0.0004;
+  return { km: key.km, x: dx / far * m, z: dz / far * m };
+}
+
+// ---- the camera never shows the edge of the sheet
+const fp = { c: new THREE.Vector3(), f: new THREE.Vector3(), r: new THREE.Vector3(), up: new THREE.Vector3(), d: new THREE.Vector3(), box: [0, 0, 0, 0] };
+function footprint(p) {               // the patch of sheet the picture covers: [west, east, north, south]
+  const { c, f, r, up, d, box } = fp;
+  c.setFromSphericalCoords(p.radius, p.phi, p.theta).add(p.target);
+  f.copy(p.target).sub(c).normalize();
+  r.set(0, 1, 0); r.crossVectors(f, r).normalize();
+  up.crossVectors(r, f);
+  const tv = Math.tan(rad(FOV / 2)), th = tv * camera.aspect;
+  box[0] = box[2] = Infinity; box[1] = box[3] = -Infinity;
+  for (let k = 0; k < 4; k++) {
+    d.copy(f).addScaledVector(r, (k & 1 ? 1 : -1) * th).addScaledVector(up, (k & 2 ? 1 : -1) * tv);
+    const t = c.y / Math.max(-d.y, 1e-4), x = c.x + d.x * t, z = c.z + d.z * t;
+    box[0] = Math.min(box[0], x); box[1] = Math.max(box[1], x); box[2] = Math.min(box[2], z); box[3] = Math.max(box[3], z);
+  }
+  return box;
+}
+function confine(p) {                 // tilt, pull in and slide a view until all of it lies on the sheet
+  const W = world.size.x * 0.994, H = world.size.y * 0.990;
+  p.phi = Math.min(p.phi, rad(TILT_MAX));
+  for (let pass = 0; pass < 4; pass++) {
+    const b = footprint(p), k = Math.min(1, W / (b[1] - b[0]), H / (b[3] - b[2]));
+    if (k > 0.9995) break;
+    p.radius *= k;
+  }
+  const b = footprint(p);
+  if (b[0] < -W / 2) p.target.x += -W / 2 - b[0]; else if (b[1] > W / 2) p.target.x -= b[1] - W / 2;
+  if (b[2] < -H / 2) p.target.z += -H / 2 - b[2]; else if (b[3] > H / 2) p.target.z -= b[3] - H / 2;
+  return p;
+}
+
+/** Where the camera stands for a key of the story, given where the ship is right now. */
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), shipAt = new THREE.Vector3();
+function keyPose(k, out) {
+  if (k.wide) return Object.assign(out, widePose(k.wide));
+  out.target = k.look ? tmpB.copy(k.look) : tmpB.copy(shipAt).setY(shipAt.y + 0.004);
+  const tall = Math.max(1, 1.5 / camera.aspect);                // narrow windows stand further back, to keep the same breadth
+  out.radius = k.cam[2] * tall; out.phi = rad(90 - k.cam[1]); out.theta = rad(-k.cam[0]);
+  return out;
+}
+
+const wide = { for: 0 }, probe = new THREE.PerspectiveCamera(FOV, 1, 0.02, 40);
+function widePose(side) {             // the whole voyage in one picture: all of the road, and all of Georgia
+  if (wide.for !== camera.aspect) { wide.for = camera.aspect; wide[-1] = wide[1] = null; }
+  if (wide[side]) return wide[side];
+  const [x0, x1, z0, z1] = world.voyage, corners = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]];
+  const p = { target: new THREE.Vector3((x0 + x1) / 2, 0, (z0 + z1) / 2), radius: 1, phi: rad(90 - 78), theta: 0 };
+  probe.aspect = camera.aspect; probe.updateProjectionMatrix();
+  const fits = () => {
+    probe.position.setFromSphericalCoords(p.radius, p.phi, p.theta).add(p.target); probe.lookAt(p.target); probe.updateMatrixWorld();
+    return corners.every(([x, z]) => { tmpC.set(x, 0, z).project(probe); return tmpC.x > -0.95 && tmpC.x < 0.90 && Math.abs(tmpC.y) < 0.86; });      // (the rail of stops stands at the right edge)
+  };
+  let lo = 0.1, hi = 14;
+  for (let i = 0; i < 30; i++) { p.radius = (lo + hi) / 2; if (fits()) hi = p.radius; else lo = p.radius; }
+  p.radius = hi;
+  confine(p);
+  // a window too narrow for all of it keeps the end the story is at: Greece at the start, Georgia at the close
+  const b = footprint(p), W = world.size.x * 0.994;
+  if (b[1] - b[0] < x1 - x0) { p.target.x += side > 0 ? Math.min(W / 2, x1 + 0.02) - b[1] : Math.max(-W / 2, x0 - 0.02) - b[0]; confine(p); }
+  return wide[side] = p;
+}
+
+const poseA = {}, poseB = {}, poseNow = { target: new THREE.Vector3() };
+function tell(uNow, dt) {
+  const keys = world.keys, last = keys.length - 1;
+  const i = Math.min(last - 1, Math.max(0, Math.floor(uNow))), t = clamp01(uNow - i), a = keys[i], b = keys[i + 1];
+  const { ship, shipU, len } = world;
+
+  // ---- the ship: still at a stop, quickest between two
+  const km = lerp(a.km, b.km, smoother(clamp01((t - 0.2) / 0.6)));      // she sails in the middle of the way between two stops, and lies still near each
+  toBerth(km, onRoad(km, shipAt));
+  onRoad(Math.max(0, km - 7), tmpA); onRoad(Math.min(world.road.km.at(-1), km + 7), tmpB);
+  const yaw = Math.atan2(-(tmpB.z - tmpA.z), tmpB.x - tmpA.x);
+  // how she is going: speed (km of map a second), whether ahead or astern, how hard she turns
+  const vNow = sail.first || dt <= 0 ? 0 : THREE.MathUtils.clamp((km - sail.km) / dt, -700, 700);
+  sail.v += (vNow - sail.v) * ease(dt, 0.09);
+  const speed = Math.abs(sail.v), turn = sail.first || dt <= 0 ? 0 : Math.atan2(Math.sin(yaw - sail.yaw), Math.cos(yaw - sail.yaw)) / dt;
+  if (speed > 4) sail.dir = Math.sign(sail.v);
+  sail.go += (clamp01(speed / 50) - sail.go) * ease(dt, 0.22);
+  sail.fast += (clamp01(speed / 280) - sail.fast) * ease(dt, 0.3);
+  sail.rest += ((speed < 5 ? 1 : 0) - sail.rest) * ease(dt, 0.5);
+  sail.bank += (THREE.MathUtils.clamp(-turn * 0.10, -0.10, 0.10) * sail.go - sail.bank) * ease(dt, 0.35);
+  sail.km = km; sail.yaw = yaw; sail.first = false;
+  // she rides the swell: slowly at rest, quicker and harder under way, wildly in a storm
+  const rough = fx.rough || 0, calm = 1 - (fx.calm || 0), w = Math.PI * 2 / BOB.every;
+  sail.ph1 += dt * w * (1 + 2.6 * sail.go + 1.6 * rough); sail.ph2 += dt * w * 0.73 * (1 + 2.2 * sail.go + 1.4 * rough);
+  const pitch = rad(BOB.pitch * calm + 0.8 * sail.go + 4.5 * rough) * Math.sin(sail.ph1) + rad(1.0) * sail.fast * sail.dir;
+  const roll = rad(BOB.roll * calm + 0.8 * sail.go + 8 * rough) * Math.sin(sail.ph2) * (0.75 + 0.25 * Math.sin(sail.ph1 * 0.37)) + sail.bank;
+  const heave = len * (BOB.heave * calm + 0.003 * sail.go + 0.014 * rough) * Math.sin(sail.ph1 + 1.2);
+  ship.position.set(shipAt.x, shipAt.y - len * DRAFT + heave, shipAt.z);
+  ship.rotation.set(roll, yaw, pitch);
+  ship.updateMatrixWorld();
+  sail.fill += ((-0.45 + 1.4 * sail.go + (fx.wind || 0) + 0.12 * Math.sin(time * 0.7)) - sail.fill) * ease(dt, 0.6);
+  shipU.uPhase.value = km / STROKE_KM * Math.PI * 2;
+  shipU.uRest.value = sail.rest;
+  shipU.uFill.value = sail.fill;
+  shipU.uFurl.value = fx.furl || 0;
+  world.roadU.uSailed.value = km - world.shipKm * 0.30;         // the ink stops under her stern
+  world.water(km, yaw, dt);
+
+  // ---- the camera: from one key's stand to the next, pulling back a little in the middle of a long leg
+  const A = keyPose(a, poseA); A.target = tmpA.copy(A.target);
+  const B = keyPose(b, poseB), e = smooth(t), leg = Math.abs(b.km - a.km), far = 1 + 0.26 * Math.sin(Math.PI * t) * THREE.MathUtils.clamp(leg / 320, leg > 30 ? 0.45 : 0, 1);
+  const swing = Math.atan2(Math.sin(B.theta - A.theta), Math.cos(B.theta - A.theta));
+  const p = poseNow;
+  p.target.copy(tmpA).lerp(B.target, e); p.radius = A.radius * Math.pow(B.radius / A.radius, e) * far;
+  p.phi = lerp(A.phi, B.phi, e) - 0.05 * (far - 1) / 0.26; p.theta = A.theta + swing * e;
+  // under way the camera goes with her, and comes to each stop's own stand as she comes in
+  if (leg > 30 && !a.wide && !b.wide) p.target.lerp(tmpC.copy(shipAt).setY(shipAt.y + 0.004), 0.8 * smooth(clamp01(Math.min(t, 1 - t) / 0.3)));
+  if (comeBack) {                     // returning from a free look: ease from where the camera was left
+    const c = smooth(clamp01((performance.now() - comeBack.t0) / 900)), f = comeBack.from;
+    p.target.lerpVectors(f.target, p.target, c); p.radius = f.radius * Math.pow(p.radius / f.radius, c);
+    p.phi = lerp(f.phi, p.phi, c); p.theta = f.theta + Math.atan2(Math.sin(p.theta - f.theta), Math.cos(p.theta - f.theta)) * c;
+    if (c >= 1) comeBack = null;
+  }
+  // a scene may draw the camera towards where its action has moved to
+  aim.k += ((fx.aim ? 1 : 0) - aim.k) * ease(dt, 0.8);
+  if (fx.aim) { if (aim.k < 0.03) aim.at.copy(fx.aim); else aim.at.lerp(fx.aim, ease(dt, 0.9)); }
+  if (aim.k > 0.002) p.target.lerp(aim.at, 0.5 * aim.k);
+  const close = clamp01(1.6 - p.radius);                         // the lean is for the close views; from far off it would swing the whole sheet
+  p.theta += lean.x * LEAN.yaw * (0.35 + 0.65 * close);
+  p.phi = THREE.MathUtils.clamp(p.phi + lean.y * LEAN.pitch * (0.35 + 0.65 * close), 0.02, 1.37);
+  confine(p);
+  controls.target.copy(p.target);
+  camera.position.setFromSphericalCoords(p.radius, p.phi, p.theta).add(p.target);
+  camera.lookAt(p.target);
+
+  // ---- the rail
+  const near = Math.round(uNow), on = Math.abs(uNow - near) < 0.30 ? near : -1;
+  world.fill.style.transform = `scaleY(${world.scrollOf(uNow)})`;
+  world.dots.forEach((d, k) => { d.classList.toggle('past', k < uNow - 0.02); d.classList.toggle('now', k === on); });
+}
+
+/** Play the scenes: each is on stage while the story is near its stop, and its clock runs from the moment its card shows. */
+function play(dt) {
+  for (const k of ['night', 'flash', 'shake', 'furl', 'wind', 'rough', 'calm', 'gold']) fx[k] = 0;
+  fx.aim = null;
+  let lead = null;
+  for (const sc of world.scenes) {
+    const local = u - sc.key, [lo, hi] = sc.span || [-0.56, 0.56];
+    const p = smooth(clamp01(Math.min(local - lo, hi - local) / 0.14));
+    sc.p = p;
+    if (p <= 0) { if (sc.group.visible) { sc.group.visible = false; sc.t = 0; sc.live = false; sc.also?.forEach(m => { m.visible = false; }); sc.leave?.(); } continue; }
+    if (!sc.live && Math.abs(local) < 0.34 && Math.abs(sail.km - world.keys[Math.min(Math.max(sc.key, 0), world.keys.length - 1)].km) < 4) sc.live = true;   // its clock starts once she has come in
+    if (sc.live) sc.t += dt;
+    if (!sc.group.visible) { sc.group.visible = true; sc.also?.forEach(m => { m.visible = true; }); }
+    if (!sc.reach) reachOf(sc);
+    sc.update({ t: held ?? (still ? sc.rest ?? 30 : sc.t), local, p, dt, fx, time });
+    if (!lead || p > lead.p) lead = { p, sc };
+  }
+  world.lead = lead ? lead.sc : null;
+  world.frame(lead && lead.sc.radius ? lead.sc : null, dt);
+}
+
+// ---------------------------------------------------------------- the words, and where the eye is led
+
+const headEl = document.getElementById('head'), capEl = document.getElementById('cap'), leadEl = document.getElementById('lead'), goEl = document.getElementById('go');
+const leadLines = leadEl.querySelectorAll('line');
+const SIDES = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0], ne: [1, -1], nw: [-1, -1], se: [1, 1], sw: [-1, 1] };
+const ROUND = ['e', 'ne', 'n', 'nw', 'w', 'sw', 's', 'se'];
+const told = { key: -2, text: '', x: 0, y: 0, w: 0, h: 0, hw: 0, hh: 0, hx: 0, hy: 0, fresh: true, headFresh: true, headAt: -1, capAt: -1 };
+const spot = { x: 0.5, y: 0.5, r: 0.45, k: 0 }, aim = { at: new THREE.Vector3(), k: 0 };
+const scr = new THREE.Vector3(), pt = { x: 0, y: 0 };
+const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const within = THREE.MathUtils.clamp;
+function toScreen(p, out) {
+  scr.copy(p).project(camera);
+  out.x = (scr.x + 1) / 2 * window.innerWidth; out.y = (1 - scr.y) / 2 * window.innerHeight;
+  return out;
+}
+
+/**
+ * Where on the sheet a scene's figures stand and walk while it plays. The scene is run through once, unseen,
+ * with the ship where she lies at that stop, and every place a figure touches is noted (feet and heads).
+ * The words are then set only where none of that will come: they never cover the action, from its first moment.
+ */
+function reachOf(sc) {
+  const cells = new Map(), note = (x, y, z, top) => {
+    const k = Math.round(x / 0.003) + ',' + Math.round(z / 0.003), c = cells.get(k);
+    if (c) { c[1] = Math.min(c[1], y); c[3] = Math.max(c[3], top); } else cells.set(k, [x, y, z, top]);
+  };
+  const S = world.stage, ship = world.ship, len = world.len, at = world.shipAt;
+  const key = world.keys[Math.min(Math.max(sc.key, 0), world.keys.length - 1)], rest = toBerth(key.km, onRoad(key.km, new THREE.Vector3())), fore = onRoad(key.km + 7, new THREE.Vector3()), aft = onRoad(Math.max(0, key.km - 7), new THREE.Vector3());
+  const yaw = Math.atan2(-(fore.z - aft.z), fore.x - aft.x), dx = Math.cos(yaw), dz = -Math.sin(yaw);
+  for (const f of [-0.52, -0.3, -0.1, 0.1, 0.3, 0.52]) note(rest.x + dx * len * f, 0, rest.z + dz * len * f, f > 0.05 && f < 0.2 ? len * 0.42 : len * 0.13);   // the ship herself
+  if (sc.act) {
+    const was = { p: ship.position.clone(), r: ship.rotation.clone(), at: at.clone(), say: sc.say, km: sail.km, rest: sail.rest };
+    sail.km = key.km; sail.rest = 1;
+    ship.position.copy(rest); ship.rotation.set(0, yaw, 0); ship.updateMatrixWorld(); at.copy(rest);
+    for (let t = 0; t <= 46; t += 0.5) {
+      sc.act.call(sc, { t, local: 0, p: 1, dt: 0.5, time: t, dry: true, fx: { night: 0, flash: 0, shake: 0, furl: 0, wind: 0, rough: 0, calm: 0, gold: 0, aim: null } });
+      for (const c of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) c.reach(note, at, len * 0.6);
+    }
+    ship.position.copy(was.p); ship.rotation.copy(was.r); ship.updateMatrixWorld(); at.copy(was.at); sc.say = was.say; sail.km = was.km; sail.rest = was.rest;
+  }
+  const pts = new Float32Array(cells.size * 6);
+  let k = 0;
+  for (const [x, y, z, top] of cells.values()) { pts.set([x, y, z, x, top, z], k); k += 6; }
+  return sc.reach = pts;
+}
+// the action as the window sees it: its points, and the box they fill
+const act = { xy: new Float32Array(0), n: 0, x0: 0, y0: 0, x1: 0, y1: 0 };
+function seeAction(sc) {
+  const pts = sc && sc.reach, n = pts ? pts.length / 3 : 0, at = world.shipAt, len = world.len, vw = window.innerWidth, vh = window.innerHeight;
+  if (act.xy.length < (n + 3) * 2) act.xy = new Float32Array((n + 3) * 2 + 64);
+  act.n = 0; act.x0 = act.y0 = Infinity; act.x1 = act.y1 = -Infinity;
+  const put = (x, y, z) => {
+    scr.set(x, y, z).project(camera);
+    if (scr.z > 1) return;
+    const px = (scr.x + 1) / 2 * vw, py = (1 - scr.y) / 2 * vh;
+    act.xy[act.n * 2] = px; act.xy[act.n * 2 + 1] = py; act.n++;
+    act.x0 = Math.min(act.x0, px); act.x1 = Math.max(act.x1, px); act.y0 = Math.min(act.y0, py); act.y1 = Math.max(act.y1, py);
+  };
+  for (let k = 0; k < n; k++) put(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2]);
+  const c = Math.cos(sail.yaw || 0), s = -Math.sin(sail.yaw || 0);                 // and the ship where she is now
+  put(at.x + c * len * 0.5, at.y, at.z + s * len * 0.5); put(at.x - c * len * 0.5, at.y, at.z - s * len * 0.5); put(at.x + c * len * 0.13, at.y + len * 0.42, at.z + s * len * 0.13);
+}
+/** How badly a box of words would sit at x, y: the action under it, other words under it, and how far it had to be pushed back into the window. */
+function clash(x, y, w, h, other, pad = 16) {
+  let hits = 0;
+  const x0 = x - pad, y0 = y - pad, x1 = x + w + pad, y1 = y + h + pad, xy = act.xy;
+  for (let k = 0; k < act.n; k++) { const px = xy[k * 2], py = xy[k * 2 + 1]; if (px > x0 && px < x1 && py > y0 && py < y1) hits++; }
+  if (other) hits += Math.max(0, Math.min(x1, other.x + other.w) - Math.max(x0, other.x)) * Math.max(0, Math.min(y1, other.y + other.h) - Math.max(y0, other.y)) / 40;
+  return hits;
+}
+
+/** The heading over the place the story has reached, and the line of the tale the scene is at, beside the piece it is about. */
+function words(dtReal) {
+  const keys = world.keys, vw = window.innerWidth, vh = window.innerHeight, narrow = vw < 640;
+  camera.updateMatrixWorld();
+  let on = -1;
+  if (!exploring) for (const c of [Math.floor(u), Math.floor(u) + 1]) {
+    const k = keys[c], [lo, hi] = k?.headSpan || [-0.30, 0.30];
+    if (k && u - c > lo && u - c < hi) on = c;
+  }
+  if (on !== told.key) {
+    told.key = on;
+    headEl.classList.remove('on');
+    if (on >= 0) {
+      const k = keys[on];
+      headEl.innerHTML = k.title ? `<div class="n">${esc(k.label)}</div><h1>${esc(k.name)}</h1>`
+        : `<div class="n">${esc(k.label)}</div><h2>${esc(k.name)}</h2><hr><div class="today">${esc(k.today)}</div>`;
+      told.hw = headEl.offsetWidth; told.hh = headEl.offsetHeight; told.headFresh = true; told.headAt = -1;
+      headEl.classList.add('on');
+    }
+    goEl.classList.toggle('on', on === 0);
+    document.body.classList.toggle('whole', on === keys.length - 1);
+  }
+  // the scene whose tale is being told, and what its figures and the ship cover of the window
+  let sc = null;
+  if (!exploring) for (const s of world.scenes) if (s.group.visible && s.p > 0.5 && (!sc || s.p > sc.p)) sc = s;
+  seeAction(sc);
+  const head = on >= 0 ? { x: told.hx, y: told.hy, w: told.hw, h: told.hh } : null;
+  if (on >= 0) {
+    const k = keys[on], w = told.hw, h = told.hh, fit = (x, y) => [within(x, 12, vw - w - 58), within(y, 12, vh - h - 80)];
+    // where it may stand, best first: where the scene asks, then over the action, beside it, under it
+    const mid = act.n ? (act.x0 + act.x1) / 2 : vw / 2, spots = [];
+    if (k.title || narrow || !act.n) spots.push(fit(vw / 2 - w / 2, Math.max(18, vh * (k.title ? 0.40 : 0.22) - h)));
+    if (k.head && !narrow) { toScreen(k.head, pt); spots.push(fit(pt.x - w / 2, pt.y - h)); }
+    if (act.n) spots.push(fit(mid - w / 2, act.y0 - h - 26), fit(act.x0 - w * 0.3, act.y0 - h - 26), fit(act.x1 - w * 0.7, act.y0 - h - 26), fit(act.x0 - w - 30, act.y0 - h * 0.2), fit(act.x1 + 30, act.y0 - h * 0.2),
+      fit(vw / 2 - w / 2, 18), fit(24, 18), fit(vw - w - 70, 18), fit(mid - w / 2, act.y1 + 30));
+    let pick = told.headAt;
+    if (!(pick >= 0 && pick < spots.length && clash(spots[pick][0], spots[pick][1], w, h, null, 6) === 0)) {
+      let best = Infinity;
+      spots.forEach(([x, y], i) => { const c = clash(x, y, w, h, null, 6) + i * 0.01; if (c < best) { best = c; pick = i; } });
+      told.headAt = pick;
+    }
+    const e = told.headFresh ? 1 : ease(dtReal, 0.22);
+    told.hx += (spots[pick][0] - told.hx) * e; told.hy += (spots[pick][1] - told.hy) * e; told.headFresh = false;
+    head.x = told.hx; head.y = told.hy;
+    headEl.style.transform = `translate3d(${told.hx.toFixed(1)}px, ${told.hy.toFixed(1)}px, 0)`;
+  }
+
+  // the tale: one line at a time (all of it at once for people who ask for less motion)
+  if (sc && !sc.say) sc = null;
+  const lines = sc && keys[sc.key].lines;
+  const text = !lines ? '' : still ? lines.join(' ') : lines[Math.min(sc.say.i, lines.length - 1)] || '';
+  if (text !== told.text) {
+    told.text = text;
+    if (text) {
+      capEl.innerHTML = text.split(' ').map((w, k) => `<span style="--k:${k}">${esc(w)}</span>`).join(' ');
+      capEl.classList.add('on');
+      told.w = capEl.offsetWidth; told.h = capEl.offsetHeight; told.fresh = true; told.capAt = -1;
+    } else { capEl.classList.remove('on'); leadEl.classList.remove('on'); }
+  }
+  if (text) {
+    const a = toScreen(sc.say.at, pt), w = told.w, h = told.h, first = Math.max(0, ROUND.indexOf(sc.say.side || 'ne'));
+    // it stands off the piece it is about, on the side the scene chose if that is free: else on the nearest side that is,
+    // further out if it must, and never over the action, the heading, or the window's edge
+    const spotOf = i => {
+      const ring = Math.floor(i / 8), turn = i % 8, [ox, oy] = SIDES[ROUND[(first + (turn % 2 ? (turn + 1) / 2 : -turn / 2) + 8) % 8]], gap = (sc.say.gap ?? 40) + ring * 46;
+      const x = a.x + ox * gap - (ox < 0 ? w : ox === 0 ? w / 2 : 0), y = a.y + oy * gap - (oy < 0 ? h : oy === 0 ? h / 2 : 0);
+      const fx = within(x, 22, vw - w - 62), fy = within(y, 18, vh - h - 22);
+      return [fx, fy, clash(fx, fy, w, h, head) + (Math.abs(fx - x) + Math.abs(fy - y)) / 30 + i * 0.02];
+    };
+    let pick = told.capAt, at = pick >= 0 ? spotOf(pick) : null;
+    if (!at || at[2] >= 1) {
+      let best = Infinity;
+      for (let i = 0; i < 48; i++) { const q = spotOf(i); if (q[2] < best) { best = q[2]; pick = i; at = q; if (best < 1 - 1e-9 && i % 8 === 7) break; } }
+      told.capAt = pick;
+    }
+    let [bx, by] = at;
+    if (narrow) { bx = (vw - w) / 2; by = vh - h - 30; }
+    const e = told.fresh ? 1 : ease(dtReal, 0.2);
+    told.x += (bx - told.x) * e; told.y += (by - told.y) * e; told.fresh = false;
+    capEl.style.transform = `translate3d(${told.x.toFixed(1)}px, ${told.y.toFixed(1)}px, 0)`;
+    // a fine line leads from the piece to its words
+    const nx = within(a.x, told.x - 8, told.x + told.w + 8), ny = within(a.y, told.y - 4, told.y + told.h + 4), dx = nx - a.x, dy = ny - a.y, d = Math.hypot(dx, dy);
+    const show = !narrow && d > 22;
+    leadEl.classList.toggle('on', show);
+    if (show) {
+      for (const l of leadLines) { l.setAttribute('x1', a.x.toFixed(1)); l.setAttribute('y1', a.y.toFixed(1)); l.setAttribute('x2', nx.toFixed(1)); l.setAttribute('y2', ny.toFixed(1)); }
+    }
+  }
+}
+
+/**
+ * The lens. What the story is about just now is sharp, all of it: the ship from stem to stern and every figure on stage,
+ * from the nearest to the farthest. The focus sits between them and the sharp band is as deep as they need, so the eye
+ * always finds the action in focus while the sheet before and behind it falls soft.
+ */
+const fwd = new THREE.Vector3();
+function focusOn(dtReal) {
+  camera.updateMatrixWorld();
+  camera.getWorldDirection(fwd);
+  const eye = camera.position, at = world.shipAt, len = world.len, c = Math.cos(sail.yaw || 0) * len * 0.5, s = -Math.sin(sail.yaw || 0) * len * 0.5;
+  let near = Infinity, far = 0;
+  const see = (x, y, z) => { const d = (x - eye.x) * fwd.x + (y - eye.y) * fwd.y + (z - eye.z) * fwd.z; if (d > 0.02) { near = Math.min(near, d); far = Math.max(far, d); } };
+  see(at.x + c, at.y, at.z + s); see(at.x - c, at.y, at.z - s); see(at.x, at.y + len * 0.4, at.z);
+  const sc = world.lead;
+  if (sc && sc.p > 0.5) for (const k of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) k.reach((x, y, z, top) => { see(x, y, z); see(x, top, z); }, at, 0);
+  if (!(far > 0)) return;
+  const inv = (1 / near + 1 / far) / 2, band = Math.min(1.1, Math.max(0.2, (1 / near - 1 / far) / 2 + 0.07)), e = lens.fresh || still ? 1 : ease(dtReal, 0.3);
+  lens.inv += (inv - lens.inv) * e; lens.band += (band - lens.band) * e; lens.fresh = false;
+  lens.focus = 1 / lens.inv;
+}
+
+/** Where the story is being acted out the light holds, and the rest of the sheet dims a little; the place itself is marked by rings. */
+function attend(dtReal) {
+  const sc = exploring ? null : world.lead;
+  if (sc) {
+    const f = sc.focus || sc.centre, d = camera.position.distanceTo(f);
+    toScreen(f, pt);
+    const r = within(sc.radius * 1.2 / d / Math.tan(rad(FOV / 2)) * 0.5 + 0.11, 0.25, 0.5), e = spot.k < 0.02 ? 1 : ease(dtReal, 0.5);
+    spot.x += (pt.x / window.innerWidth - spot.x) * e; spot.y += (1 - pt.y / window.innerHeight - spot.y) * e; spot.r += (r - spot.r) * e;
+  }
+  spot.k += ((sc ? sc.p * (sc.dim ?? 0.10) : 0) - spot.k) * (still ? 1 : ease(dtReal, 0.5));
+  outMat.uniforms.uSpot.value.set(spot.x, spot.y, spot.r, spot.k);
+}
+
+let slow = 0, sharpOk = true;         // a machine that cannot hold the full-size picture while things move on stage keeps to the lighter one
+function step(now) {
+  const dtReal = Math.min(0.1, (now - lastT) / 1000 || 0.016), dt = still ? 0 : dtReal;
+  lastT = now;
+  time += dt;
+  if (exploring) {
+    controls.target.y = Math.max(0, Math.min(controls.target.y, 0.03));
+    controls.update();
+    // the same rule as the story's camera: never out past the sheet's edge
+    const s = new THREE.Spherical().setFromVector3(tmpC.copy(camera.position).sub(controls.target));
+    const p = confine({ target: controls.target, radius: s.radius, phi: s.phi, theta: s.theta });
+    camera.position.setFromSphericalCoords(p.radius, p.phi, p.theta).add(p.target);
+    camera.lookAt(p.target);
+    lens.focus = camera.position.distanceTo(controls.target); lens.band = 0.22; lens.fresh = true;
+    tellShipOnly(dt);
+  } else {
+    const want = world.uOf(window.scrollY);
+    const uWas = u;
+    u = still || Math.abs(want - u) < 2e-4 ? want : u + (want - u) * ease(dtReal, FOLLOW_S);
+    // the view answers the cursor a little late: it follows a point that itself follows the cursor, so it sets off
+    // softly and arrives softly
+    const k = still ? 1 : ease(dtReal, LEAN.soft);
+    lean.tx = (lean.tx ?? 0) + (mouse.x - (lean.tx ?? 0)) * k; lean.ty = (lean.ty ?? 0) + (mouse.y - (lean.ty ?? 0)) * k;
+    const lx = lean.x + (lean.tx - lean.x) * k, ly = lean.y + (lean.ty - lean.y) * k;
+    const leaned = Math.abs(lx - lean.x) + Math.abs(ly - lean.y) > 2e-4;
+    if (leaned) { lean.x = lx; lean.y = ly; }
+    if (u !== uWas || leaned || comeBack) changed = true;
+    tell(u, dt);
+  }
+  play(dt);
+  if (!exploring) focusOn(dtReal);
+  attend(dtReal); words(dtReal);
+  // Colchis turns to gold when she reaches the Phasis, and back if the story is scrolled away again
+  const goldWant = u > world.goldKey - 0.16 ? 1 : 0;
+  gold.now = THREE.MathUtils.clamp(gold.now + (goldWant ? dtReal / GOLD_S : -dtReal / 1.1), 0, 1);
+  if (still) gold.now = goldWant;
+  world.groundU.uGold.value = Math.max(smooth(gold.now), fx.gold || 0);
+  world.shared.uTime.value = time;
+  world.shared.uNight.value = outMat.uniforms.uNight.value = fx.night;
+  outMat.uniforms.uFlash.value = fx.flash;
+  if (fx.shake > 0) camera.position.addScaledVector(tmpC.set(Math.sin(time * 71), Math.sin(time * 83 + 1), Math.sin(time * 67 + 2)), fx.shake * 0.0011);
+
+  if (changed) lastMove = now;
+  const moving = now - lastMove < SETTLE_MS;
+  if (!still || changed) {
+    const full = !moving && sharpOk;
+    draw(!full);
+    if (full && !still) {             // judge the full-size picture by the pace it keeps
+      slow = dtReal > 0.026 ? slow + 1 : Math.max(0, slow - 0.25);
+      if (slow > 40) sharpOk = false;
+    }
+  } else if (still && !moving && world.coarse) draw(false);
+  world.coarse = still && moving;
+  changed = false;
+  requestAnimationFrame(step);
+}
+
+/** While the map is being explored the ship stays where the story left her, still riding the swell. */
+function tellShipOnly(dt) {
+  const cam = { pos: camera.position.clone(), quat: camera.quaternion.clone(), target: controls.target.clone(), focus: lens.focus };
+  tell(u, dt);
+  camera.position.copy(cam.pos); camera.quaternion.copy(cam.quat); controls.target.copy(cam.target); lens.focus = cam.focus;
+}
+
+// ---------------------------------------------------------------- start
+
+async function start() {
+  const map = await (await fetch('web/map.json')).json();
+  const [W, H] = map.size;
+  await Promise.all(['400 20px Fell', 'italic 400 18px Fell', '400 17px "Fell SC"', '400 60px "Fell Display"'].map(f => document.fonts.load(f))).catch(() => {});
+  const [lit, names, goldMap, ground, sheet, shipInfo, shipBytes, shadeImg, figInfo, figBytes] = await Promise.all([
+    loadTexture('web/lit.jpg', false), loadTexture('web/names.png', true), loadTexture('web/colchis.png', false),
+    loadBytes('web/terrain.bin').then(b => new Uint16Array(b)), loadBytes('web/sheet.bin').then(b => new Uint16Array(b)),
+    fetch('web/ship.json').then(r => r.json()), loadBytes('web/ship.bin'), new THREE.ImageLoader().loadAsync('web/shade.png'),
+    fetch('web/figures.json').then(r => r.json()), loadBytes('web/figures.bin'),
+  ]);
+  const uSize = { value: new THREE.Vector2(W, H) };
+  const shared = { uTime: { value: 0 }, uNight: { value: 0 } };
+  const L = map.light, len = map.ship.length;
+
+  // ---- places: longitude and latitude to the sheet, and the height of the ground there
+  const G = map.geo, { nx, ny, cell } = map.terrain;
+  const xy = (lon, lat) => [((lon + 180) / 360 * G.n - G.ox - G.dw / 2) * G.upp,
+                            (G.dh / 2 - ((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * G.n - G.oy)) * G.upp];   // x east, y north
+  const groundY = (x, z) => {                 // the sheet's height at a point, between the four cells round it
+    const fx = THREE.MathUtils.clamp((x + W / 2) / cell - 0.5, 0, nx - 1.001), fz = THREE.MathUtils.clamp((z + H / 2) / cell - 0.5, 0, ny - 1.001);
+    const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j, at = (a, b) => ground[b * nx + a];
+    return lerp(lerp(at(i, j), at(i + 1, j), tx), lerp(at(i, j + 1), at(i + 1, j + 1), tx), tz) * map.z_per_dm;
+  };
+  const ll = (lon, lat, out = new THREE.Vector3()) => { const [x, y] = xy(lon, lat); return out.set(x, groundY(x, -y), -y); };
+
+  // ---- how much sun reaches each part of the sea: a small picture the shaders read
+  const sc = document.createElement('canvas');
+  sc.width = shadeImg.width; sc.height = shadeImg.height;
+  sc.getContext('2d').drawImage(shadeImg, 0, 0);
+  const shadeTex = new THREE.CanvasTexture(sc);
+  shadeTex.colorSpace = THREE.NoColorSpace; shadeTex.flipY = true; shadeTex.minFilter = shadeTex.magFilter = THREE.LinearFilter; shadeTex.generateMipmaps = false;
+
+  // ---- shadows: a depth picture of the ship and the pieces from the sun, shared by the ground and by themselves
+  const SHADOW_PX = 2048;
+  const shadowRT = new THREE.WebGLRenderTarget(SHADOW_PX, SHADOW_PX, { depthBuffer: true, depthTexture: new THREE.DepthTexture(SHADOW_PX, SHADOW_PX) });
+  shadowRT.texture.minFilter = shadowRT.texture.magFilter = THREE.NearestFilter;
+  shadowRT.depthTexture.minFilter = shadowRT.depthTexture.magFilter = THREE.NearestFilter;
+  const sunCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 1);
+  const sunDir = new THREE.Vector3(L.sun[0], L.sun[2], -L.sun[1]);
+  const shadowU = { uShadowMap: { value: shadowRT.depthTexture }, uShadowMat: { value: new THREE.Matrix4() },
+    uShadowTexel: { value: 1 / SHADOW_PX }, uShadowSoft: { value: 1 } };
+  const toUv = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+
+  // ---- the sheet
+  const goldFrom = xy(...map.story.stops.find(s => s.name === 'Phasis').place);
+  const groundU = { uSize, uMap: { value: lit }, uShade: { value: shadeTex }, uShadeK: { value: new THREE.Vector3(...L.shade_k) },
+    uTable: { value: new THREE.Vector3(0.105, 0.098, 0.09) }, uGoldMap: { value: goldMap }, uGold: { value: 0 }, uTime: shared.uTime,
+    uGoldFrom: { value: new THREE.Vector2(goldFrom[0] / W + 0.5, goldFrom[1] / H + 0.5) }, ...shadowU };
+  const groundMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: GROUND_FRAG, uniforms: groundU });
+  const terrain = new THREE.Mesh(gridGeometry(nx, ny, cell, ground, map.z_per_dm, 0, W, H), groundMat);
+  terrain.frustumCulled = false;
+  scene.add(terrain);
+  const table = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2).translate(0, -0.0005, 0), groundMat);
+  table.frustumCulled = false;
+  scene.add(table);
+
+  // Lettering: blended over the ground by its own coverage, but leaving the stored distance alone.
+  const namesMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: NAMES_FRAG, uniforms: { uSize, uMap: { value: names } },
+    transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const lettering = new THREE.Mesh(gridGeometry(map.sheet.nx, map.sheet.ny, map.sheet.cell, sheet, map.z_per_dm, map.label_lift, W, H), namesMat);
+  lettering.frustumCulled = false;
+  lettering.renderOrder = 3;
+  scene.add(lettering);
+
+  // ---- the road, as a ribbon lying on the sheet
+  const road = map.route, n = road.km.length;
+  const groundAt = (x, y) => {                 // the sheet's height under a point of the road (the highest of the cells around it)
+    const i = THREE.MathUtils.clamp(Math.floor((x + W / 2) / cell - 0.5), 0, nx - 2), j = THREE.MathUtils.clamp(Math.floor((H / 2 - y) / cell - 0.5), 0, ny - 2);
+    return Math.max(ground[j * nx + i], ground[j * nx + i + 1], ground[(j + 1) * nx + i], ground[(j + 1) * nx + i + 1]) * map.z_per_dm;
+  };
+  const rp = new Float32Array(n * 6), ra = new Float32Array(n * 4), ri = new Uint32Array((n - 1) * 6), half = len * 0.032;
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    let dx = road.x[b] - road.x[a], dy = road.y[b] - road.y[a];
+    const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
+    const h = groundAt(road.x[i], road.y[i]) + 0.0004;
+    for (const s of [0, 1]) {
+      const side = s ? 1 : -1;
+      rp.set([road.x[i] - dy * half * side, h, -(road.y[i] + dx * half * side)], (i * 2 + s) * 3);
+      ra.set([road.km[i], side], (i * 2 + s) * 2);
+    }
+    if (i < n - 1) ri.set([i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2], i * 6);
+  }
+  const roadGeo = new THREE.BufferGeometry();
+  roadGeo.setAttribute('position', new THREE.BufferAttribute(rp, 3));
+  roadGeo.setAttribute('aAlong', new THREE.BufferAttribute(ra, 2));
+  roadGeo.setIndex(new THREE.BufferAttribute(ri, 1));
+  const roadU = { uSailed: { value: 0 }, uInk: { value: new THREE.Vector3(0.60, 0.20, 0.15) } };
+  const roadMat = new THREE.ShaderMaterial({ vertexShader: ROAD_VERT, fragmentShader: ROAD_FRAG, uniforms: roadU, side: THREE.DoubleSide,
+    transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+    blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+  roadMesh.frustumCulled = false;
+  roadMesh.renderOrder = 1;
+  scene.add(roadMesh);
+
+  // ---- the ship
+  const F = shipInfo.floats_per_vertex, vb = new Float32Array(shipBytes, 0, shipInfo.vertices * F);
+  const inter = new THREE.InterleavedBuffer(vb, F), shipGeo = new THREE.BufferGeometry();
+  shipGeo.setAttribute('position', new THREE.InterleavedBufferAttribute(inter, 3, 0));
+  shipGeo.setAttribute('normal', new THREE.InterleavedBufferAttribute(inter, 3, 3));
+  shipGeo.setAttribute('aColour', new THREE.InterleavedBufferAttribute(inter, 3, 6));
+  shipGeo.setAttribute('aSurface', new THREE.InterleavedBufferAttribute(inter, 3, 9));
+  shipGeo.setAttribute('aOar', new THREE.InterleavedBufferAttribute(inter, 4, 12));
+  shipGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(shipBytes, shipInfo.vertices * F * 4, shipInfo.triangles * 3), 1));
+  const tone = new Uint8Array(L.tone.length * 4);
+  L.tone.forEach((v, i) => tone.fill(Math.round(v * 255), i * 4, i * 4 + 4));
+  const toneTex = new THREE.DataTexture(tone, L.tone.length, 1, THREE.RGBAFormat);
+  toneTex.minFilter = toneTex.magFilter = THREE.LinearFilter; toneTex.needsUpdate = true;
+  const litU = { uSun: { value: sunDir }, uSunE: { value: new THREE.Vector3(...L.sun_e) }, uSky: { value: new THREE.Vector3(...L.sky) },
+    uPaper: { value: new THREE.Vector3(...L.paper) }, uTone: { value: toneTex }, uToneStops: { value: new THREE.Vector2(...L.tone_stops) },
+    uShade: { value: shadeTex }, uSize, uNight: shared.uNight, uTime: shared.uTime, ...shadowU };
+  const shipU = { ...litU, uPhase: { value: 0 }, uSweep: { value: shipInfo.sweep }, uLift: { value: shipInfo.lift },
+    uRest: { value: 1 }, uFill: { value: 0 }, uFurl: { value: 0 } };
+  const shipMat = new THREE.ShaderMaterial({ vertexShader: SHIP_VERT, fragmentShader: LIT_FRAG, uniforms: shipU, side: THREE.DoubleSide, defines: { TWO_FACED: 1 } });
+  const shipDepth = new THREE.ShaderMaterial({ vertexShader: SHIP_DEPTH_VERT, fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }', uniforms: shipU, side: THREE.DoubleSide });
+  const ship = new THREE.Mesh(shipGeo, shipMat);
+  ship.scale.setScalar(len);
+  ship.rotation.order = 'YZX';                // heading, then pitch, then roll
+  ship.frustumCulled = false;
+  const fleet = new THREE.Group();            // the Argo, and any other ship a scene brings on
+  fleet.add(ship);
+  scene.add(fleet);
+
+  // ---- the pieces of the story
+  const propMat = new THREE.ShaderMaterial({ vertexShader: PROP_VERT, fragmentShader: LIT_FRAG, uniforms: litU, side: THREE.DoubleSide });
+  const propSoft = new THREE.ShaderMaterial({ vertexShader: PROP_VERT, fragmentShader: LIT_FRAG, uniforms: litU, defines: { SOFT: 1 }, transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+  const propDepth = new THREE.ShaderMaterial({ vertexShader: PROP_DEPTH_VERT, fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }', uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide });
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), COL = new THREE.Color();
+  /** Copies of one piece, each put where the scene wants it every frame. */
+  class Crowd {
+    constructor(piece, count, o = {}) {
+      const geo = new THREE.BufferGeometry();   // the piece's own vertices, shared; what differs per copy is added here
+      for (const k in piece.attributes) geo.setAttribute(k, piece.attributes[k]);
+      geo.setIndex(piece.index);
+      this.seed = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('aSeed', this.seed);
+      const soft = piece.userData.soft;         // smoke and flame: drawn last, thinning at the edges, casting nothing
+      this.mesh = new THREE.InstancedMesh(geo, soft ? propSoft : propMat, count);
+      this.mesh.frustumCulled = false;
+      this.mesh.layers.set(1);                  // layer 1: what the eye sees of the pieces; layer 2: those that cast a shadow
+      if (soft) this.mesh.renderOrder = 4; else if (o.cast !== false) this.mesh.layers.enable(2);
+      this.solid = !soft && o.cast !== false && o.parent !== ship;      // a figure on the sheet, which words must keep clear of
+      if (!piece.boundingBox) piece.computeBoundingBox();
+      this.high = piece.boundingBox.max.y;
+      this.count = count;
+      for (let i = 0; i < count; i++) { this.hide(i); if (o.tints) this.mesh.setColorAt(i, COL.setRGB(...o.tints[i % o.tints.length])); }
+      (o.parent || null)?.add(this.mesh);
+    }
+    /** Copy i: at x, y, z; facing `yaw`; `size` large; tipped forward by `pitch`, sideways by `roll`; `tall` times as tall. */
+    put(i, x, y, z, yaw = 0, size = 1, pitch = 0, roll = 0, tall = 1) {
+      this.mesh.setMatrixAt(i, M.compose(P.set(x, y, z), Q.setFromEuler(E.set(roll, yaw, pitch)), S.set(size, size * tall, size)));
+    }
+    hide(i) { this.mesh.setMatrixAt(i, M.makeScale(0, 0, 0)); }
+    tint(i, r, g, b) { this.mesh.setColorAt(i, COL.setRGB(r, g, b)); this.mesh.instanceColor.needsUpdate = true; }
+    wing(i, moment, speed) { this.seed.setXY(i, moment, speed); this.seed.needsUpdate = true; }
+    /** Copy i in mid-stride: `phase` in radians along its walk, its limbs swinging `swing` radians either way. */
+    gait(i, phase, swing) { this.seed.setXY(i, phase, swing); this.seed.needsUpdate = true; }
+    /** Copy i's arms: each turned at the shoulder by so many radians from the way it was sculpted (+ forwards and up). */
+    arms(i, right = 0, left = right) { this.seed.setZ(i, right); this.seed.setW(i, left); this.seed.needsUpdate = true; }
+    done() { this.mesh.instanceMatrix.needsUpdate = true; }
+    /** Tell `note` where each copy now stands (x, foot, z, head), leaving out those within r of `near`. */
+    reach(note, near, r) {
+      if (!this.solid) return;
+      const m = this.mesh.instanceMatrix.array;
+      for (let i = 0, o = 0; i < this.count; i++, o += 16) {
+        const tall = Math.hypot(m[o + 4], m[o + 5], m[o + 6]);
+        if (tall > 1e-7 && Math.hypot(m[o + 12] - near.x, m[o + 14] - near.z) > r) note(m[o + 12], m[o + 13], m[o + 14], m[o + 13] + tall * this.high);
+      }
+    }
+  }
+  /** A sculpted figure from web/figures.bin (tools/build_figures.py), by name. */
+  const figures = new Map();
+  const fig = name => {
+    if (figures.has(name)) return figures.get(name);
+    const f = figInfo.figures[name];
+    if (!f) throw new Error('no figure called ' + name);
+    const n = f.v[1], N = figInfo.stride, d = new DataView(figBytes, f.v[0], n * N), g = new THREE.BufferGeometry();
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), surf = new Float32Array(n * 3), fx = new Float32Array(n * 3), limb = new Float32Array(n * 3), arm = new Float32Array(n);
+    for (let k = 0, o = 0; k < n; k++, o += N) {
+      for (let c = 0; c < 3; c++) {
+        pos[k * 3 + c] = f.lo[c] + d.getUint16(o + c * 2, true) / 65535 * (f.hi[c] - f.lo[c]);
+        nor[k * 3 + c] = d.getInt8(o + 8 + c) / 127; col[k * 3 + c] = d.getUint8(o + 12 + c) / 255;
+      }
+      surf[k * 3] = d.getUint8(o + 15) / 255; surf[k * 3 + 1] = surf[k * 3 + 2] = d.getUint8(o + 16) / 255;
+      fx[k * 3] = d.getUint8(o + 17) / 255; fx[k * 3 + 1] = d.getUint8(o + 18) / 255;
+      const which = d.getUint8(o + 19);
+      if (which) {                              // its limb: the pivot, how far it swings with the stride, and whether it is an arm the scene can raise
+        const [px, py, kind, stride] = f.limbs[which - 1], w = d.getInt8(o + 11) / 127;
+        limb[k * 3] = px; limb[k * 3 + 1] = py; limb[k * 3 + 2] = w * stride; arm[k] = kind === 1 ? w : kind === 2 ? -w : 0;
+      }
+    }
+    for (const [key, arr] of [['position', pos], ['normal', nor], ['aColour', col], ['aSurface', surf], ['aFx', fx], ['aLimb', limb]]) g.setAttribute(key, new THREE.BufferAttribute(arr, 3));
+    g.setAttribute('aArm', new THREE.BufferAttribute(arm, 1));
+    g.setIndex(new THREE.BufferAttribute(new Uint16Array(figBytes, f.i[0], f.i[1]), 1));
+    figures.set(name, g);
+    return g;
+  };
+  const decalGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const stage = {
+    THREE, K, W, H, len, km: 0.001, ll, xy, groundY, sun: sunDir, rivers: map.rivers, stops: map.story.stops,
+    // the Argo's rail at a point along her (in ship lengths, as tools/ship.py shapes her): half her breadth there, and its height
+    beam: x => 0.074 * Math.sin(Math.PI * THREE.MathUtils.clamp((x + 0.44) / 0.84, 0, 1)) ** 0.55,
+    rail: x => { const xi = 2 * THREE.MathUtils.clamp((x + 0.44) / 0.84, 0, 1) - 1; return 0.047 + 0.026 * Math.abs(xi) ** 2.2 + 0.022 * Math.max(0, -xi) ** 3; },
+    shipAt, ship, sail, road, fig, onRoad: (km, out) => onRoad(km, out), keyOf: name => 1 + map.story.stops.findIndex(s => s.name === name), end: map.story.stops.at(-1).km,
+    group() { const g = new THREE.Group(); g.visible = false; scene.add(g); return g; },
+    crowd(geo, count, o) { return new Crowd(geo, count, o); },
+    /** Flat paint on the ground: colour is what it multiplies the sheet by at full strength (above 1 lightens). */
+    decal(o = {}) {
+      const mat = new THREE.ShaderMaterial({ vertexShader: DECAL_VERT, fragmentShader: DECAL_FRAG, ...FACTOR_BLEND, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5,
+        uniforms: { uColour: { value: new THREE.Vector3(...(o.colour || [1.4, 1.2, 0.9])) }, uPower: { value: o.power ?? 1 }, uInner: { value: o.inner ?? 0 },
+                    uRipple: { value: o.ripple ?? 0 }, uSquare: { value: o.square ? 1 : 0 }, uTime: shared.uTime } });
+      const m = new THREE.Mesh(decalGeo, mat);
+      m.renderOrder = 1; m.frustumCulled = false;
+      return m;
+    },
+    /** Another ship of the same build, `size` times the Argo. */
+    /** A point of the Argo (in ship lengths: x towards the bow, y up) as a place on the map. */
+    aboard(x, y, z, out = new THREE.Vector3()) { return out.set(x, y, z).applyMatrix4(ship.matrixWorld); },
+    vessel(size = 0.5) { const s = new THREE.Mesh(shipGeo, shipMat); s.scale.setScalar(len * size); s.rotation.order = 'YZX'; s.frustumCulled = false; s.visible = false; fleet.add(s); return s; },
+  };
+
+  // ---- the water she moves: the wake laid behind her, and the rings and bow wave round her hull
+  const WAKE_N = 320, WAKE_HALF = 13;           // points kept, and half the ribbon's width in km
+  const wakeGeo = new THREE.BufferGeometry(), wp = new Float32Array(WAKE_N * 6), wa = new Float32Array(WAKE_N * 8), wi = new Uint16Array((WAKE_N - 1) * 6);
+  wakeGeo.setAttribute('position', new THREE.BufferAttribute(wp, 3).setUsage(THREE.DynamicDrawUsage));
+  wakeGeo.setAttribute('aWake', new THREE.BufferAttribute(wa, 4).setUsage(THREE.DynamicDrawUsage));
+  wakeGeo.setIndex(new THREE.BufferAttribute(wi, 1).setUsage(THREE.DynamicDrawUsage));
+  const wakeU = { uTime: shared.uTime, uKm: { value: 0 }, uHalf: { value: WAKE_HALF } };
+  const wake = new THREE.Mesh(wakeGeo, new THREE.ShaderMaterial({ vertexShader: WAKE_VERT, fragmentShader: WAKE_FRAG, uniforms: wakeU, side: THREE.DoubleSide, ...FACTOR_BLEND,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  wake.frustumCulled = false; wake.renderOrder = 2;
+  scene.add(wake);
+  const hullU = { uTime: shared.uTime, uGo: { value: 0 }, uFast: { value: 0 }, uDir: { value: 1 }, uOpen: { value: 1 }, uRough: { value: 0 } };
+  const hullWater = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ vertexShader: HULL_VERT, fragmentShader: HULL_FRAG,
+    uniforms: hullU, ...FACTOR_BLEND, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  hullWater.scale.setScalar(len); hullWater.frustumCulled = false; hullWater.renderOrder = 2;
+  scene.add(hullWater);
+  const laid = [];                             // the wake's points, oldest first: where, which way she headed, when, how hard
+  const water = (km, yaw, dt) => {
+    const open = 1 - 0.7 * THREE.MathUtils.smoothstep(shipAt.y, 0.0003, 0.0018);   // where she is carried over a strait's shores there is little water to move
+    if (Math.abs(km - sail.lastKm) > 1.3) {
+      const jump = Math.abs(km - sail.lastKm) > 40;
+      laid.push({ x: shipAt.x, y: shipAt.y, z: shipAt.z, nx: Math.sin(yaw), nz: Math.cos(yaw), km, t: time, go: jump ? 0 : Math.min(1, 0.25 + sail.go) * open, cut: jump });
+      sail.lastKm = km;
+      if (laid.length > WAKE_N) laid.shift();
+    }
+    while (laid.length && time - laid[0].t > 14) laid.shift();
+    let q = 0;
+    for (let i = 0; i < laid.length; i++) {
+      const s = laid[i], h = WAKE_HALF * 0.001;
+      for (const side of [-1, 1]) {
+        const o = (i * 2 + (side > 0 ? 1 : 0));
+        wp[o * 3] = s.x + s.nx * h * side; wp[o * 3 + 1] = s.y + 0.00022; wp[o * 3 + 2] = s.z + s.nz * h * side;
+        wa[o * 4] = s.km; wa[o * 4 + 1] = side; wa[o * 4 + 2] = s.t; wa[o * 4 + 3] = s.go;
+      }
+      if (i && !s.cut) { const a = (i - 1) * 2; wi[q++] = a; wi[q++] = a + 1; wi[q++] = a + 2; wi[q++] = a + 1; wi[q++] = a + 3; wi[q++] = a + 2; }
+    }
+    wakeGeo.attributes.position.needsUpdate = wakeGeo.attributes.aWake.needsUpdate = wakeGeo.index.needsUpdate = true;
+    wakeGeo.setDrawRange(0, q);
+    wakeU.uKm.value = km;
+    hullWater.position.set(shipAt.x, shipAt.y + 0.00026, shipAt.z);
+    hullWater.rotation.y = yaw;
+    hullU.uGo.value = sail.go; hullU.uFast.value = sail.fast; hullU.uDir.value = sail.dir; hullU.uOpen.value = open; hullU.uRough.value = fx.rough || 0;
+  };
+
+  // ---- where the sun's camera stands: over the ship, and wide enough to take in the scene on stage
+  const sunFrame = { c: new THREE.Vector3(), r: 0 };
+  const frame = (sc, dt) => {
+    const mid = tmpA.copy(shipAt), own = len * 0.66;
+    let r = own;
+    if (sc) { const d = tmpB.copy(sc.centre).sub(shipAt); r = Math.max(own, d.length() / 2 + Math.max(sc.radius, own)); mid.addScaledVector(d, 0.5); }
+    mid.y += len * 0.2;
+    const k = sunFrame.r ? ease(dt || 1, 0.3) : 1;
+    sunFrame.c.lerp(mid, k); sunFrame.r += (r - sunFrame.r) * k;
+    const R = sunFrame.r;
+    sunCam.left = -R; sunCam.right = R; sunCam.top = R; sunCam.bottom = -R; sunCam.far = R * 2 + len * 5;
+    sunCam.updateProjectionMatrix();
+    sunCam.position.copy(sunFrame.c).addScaledVector(sunDir, R * 2);
+    sunCam.lookAt(sunFrame.c);
+    sunCam.updateMatrixWorld();
+    shadowU.uShadowMat.value.multiplyMatrices(toUv, sunCam.projectionMatrix).multiply(sunCam.matrixWorldInverse);
+    shadowU.uShadowSoft.value = (sunCam.far - sunCam.near) * 0.028 / (2 * R / SHADOW_PX);
+  };
+  shadowPass = () => {
+    renderer.setRenderTarget(shadowRT);
+    renderer.clear();
+    sunCam.layers.set(0);
+    for (const s of fleet.children) s.material = shipDepth;
+    renderer.render(fleet, sunCam);
+    for (const s of fleet.children) s.material = shipMat;
+    sunCam.layers.set(2);                     // the pieces
+    scene.overrideMaterial = propDepth;
+    renderer.render(scene, sunCam);
+    scene.overrideMaterial = null;
+  };
+
+  // ---- the story: keys (opening view, each stop, the afterword, the closing view) and how much scrolling lies between them
+  const St = map.story, at = v => new THREE.Vector3(v[0], v[2], -v[1]);
+  const end = St.stops.at(-1).km;
+  const place = v => { const [x, y] = xy(v[0], v[1]); return new THREE.Vector3(x, groundY(x, -y) + 0.0005, -y); };
+  const keys = [{ wide: -1, km: 0, title: true, label: St.kicker, name: St.title, lines: St.intro, place: place(St.stops[0].place) },
+    ...St.stops.map((s, i) => ({ km: s.km, cam: s.cam, look: s.look && at(s.look), label: 'Stop ' + ROMAN[i], name: s.name, today: 'today ' + s.today, lines: s.lines, place: place(s.place) })),
+    { km: end, cam: St.outro.cam, look: at(St.outro.look), label: 'Afterword', name: St.outro.name, today: St.outro.today, lines: St.outro.lines, after: true },
+    { wide: 1, km: end, head: place([33.4, 38.0]), label: 'The voyage', name: 'The road to Colchis', today: `about ${Math.round(end / 50) * 50} km by sea, from Iolcus to the Phasis` }];
+  // what the widest view must hold: the whole road and all of Georgia (west, east, north, south on the sheet)
+  const gSW = xy(St.georgia[0], St.georgia[1]), gNE = xy(St.georgia[2], St.georgia[3]);
+  const voyage = [Math.min(...road.x) - len * 0.7, gNE[0] + 0.014, -Math.max(gNE[1], ...road.y) - 0.014, -Math.min(gSW[1], ...road.y) + len * 0.7];
+  const legs = keys.slice(1).map((k, i) => THREE.MathUtils.clamp(Math.abs(k.km - keys[i].km) / SCREENS_PER_LEG, 1.0, 1.9));
+  const marks = [0]; legs.forEach(l => marks.push(marks.at(-1) + l));
+  const total = marks.at(-1);
+  const scrollOf = v => { const i = Math.min(legs.length - 1, Math.max(0, Math.floor(v))); return (marks[i] + legs[i] * clamp01(v - i)) / total; };
+  const scrollMax = () => document.documentElement.scrollHeight - window.innerHeight;
+  const uOf = y => {
+    const f = clamp01(y / Math.max(1, scrollMax())) * total;
+    let i = 0; while (i < legs.length - 1 && f > marks[i + 1]) i++;
+    return i + clamp01((f - marks[i]) / legs[i]);
+  };
+  document.getElementById('scroll').style.height = `${(total + 1) * 100}vh`;
+
+  // ---- the rail
+  const rail = document.getElementById('rail');
+  const dots = keys.map((k, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.style.top = `${scrollOf(i) * 100}%`;
+    b.innerHTML = `<span>${esc(k.title ? 'The start' : k.name)}</span>`;
+    b.setAttribute('aria-label', k.title ? 'The start' : k.name);
+    b.addEventListener('click', () => window.scrollTo({ top: scrollOf(i) * scrollMax(), behavior: still ? 'auto' : 'smooth' }));
+    rail.appendChild(b);
+    return b;
+  });
+
+  world = { size: new THREE.Vector2(W, H), stage, shipAt, road, keys, ship, shipU, roadU, groundU, shared, len, shipKm: len * 1e6 / 1000, water, frame, scenes: [], berths: [], lead: null, voyage,
+            goldKey: 1 + St.stops.findIndex(s => s.name === 'Phasis'), dots, fill: rail.querySelector('.fill'), uOf, scrollOf, coarse: false };
+  world.hullWater = hullWater; world.wake = wake;
+  world.scenes = makeScenes(stage);
+  world.berths = world.scenes.filter(sc => sc.berth).map(berthOf);
+  for (const s of world.scenes) { s.t = 0; s.live = false; s.p = 0; const k = keys[s.key]; if (k && s.head) k.head ||= s.head; if (k && s.headSpan) k.headSpan = s.headSpan; }
+  for (const s of world.scenes) reachOf(s);       // where each scene's figures will go, so that its words can be set clear of them
+
+  // ---- a free look round: the same map, orbited by hand
+  const mode = document.getElementById('mode');
+  mode.addEventListener('click', () => {
+    exploring = !exploring;
+    document.body.classList.toggle('explore', exploring);
+    document.documentElement.style.overflow = exploring ? 'hidden' : '';
+    mode.textContent = exploring ? 'Back to the story' : 'Explore the map';
+    controls.enabled = exploring;
+    if (!exploring) {
+      const s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+      comeBack = { t0: performance.now(), from: { target: controls.target.clone(), radius: s.radius, phi: s.phi, theta: s.theta } };
+    }
+    changed = true;
+  });
+  controls.addEventListener('change', () => { if (exploring) changed = true; });
+  controls.addEventListener('start', () => canvas.classList.add('held'));
+  controls.addEventListener('end', () => canvas.classList.remove('held'));
+  window.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch') return;
+    mouse.x = (e.clientX / window.innerWidth) * 2 - 1; mouse.y = (e.clientY / window.innerHeight) * 2 - 1;
+  }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', () => { mouse.x = 0; mouse.y = 0; });
+  window.addEventListener('resize', resize);
+
+  resize();
+  u = uOf(window.scrollY);
+  tell(u, 0);
+  frame(null, 0);
+  const show = on => { for (const s of world.scenes) { s.group.visible = on; s.also?.forEach(m => { m.visible = on; }); } };
+  show(true);                                                  // so every shader is ready before the first scene comes on
+  renderer.compile(scene, camera);
+  show(false);
+  document.body.classList.add('ready');
+  window.__map = { world, stage, camera, controls, lens, renderer, draw, keys, scrollOf, scrollMax, sail, fx, gold,
+    seek: v => { window.scrollTo(0, scrollOf(v) * scrollMax()); u = v; changed = true; sail.first = true; },
+    hold: t => { held = t; },                                    // freeze the scenes' clocks at t seconds (null lets them run)
+    clock: () => time, now: () => u,
+    /** Which longitude and latitude a point of the window shows (on the sea's level). */
+    pick: (px, py) => {
+      const d = new THREE.Vector3(px / window.innerWidth * 2 - 1, 1 - py / window.innerHeight * 2, 0.5).unproject(camera).sub(camera.position), t = -camera.position.y / d.y;
+      const x = camera.position.x + d.x * t, z = camera.position.z + d.z * t, my = G.dh / 2 - (-z) / G.upp + G.oy;
+      return [+(((x / G.upp + G.dw / 2 + G.ox) / G.n) * 360 - 180).toFixed(3), +(Math.atan(Math.sinh(Math.PI * (1 - 2 * my / G.n))) * 180 / Math.PI).toFixed(3)];
+    } };
+  requestAnimationFrame(step);
+}
+
+start().catch(err => {
+  console.error(err);
+  msg.innerHTML = location.protocol === 'file:'
+    ? 'This page needs a local server to read the map.<br>In this folder run <code>python3 -m http.server 8000</code><br>then open <code>http://localhost:8000/</code>'
+    : 'The map could not be loaded.<br><code>' + String(err.message || err).replace(/</g, '&lt;') + '</code>';
+});
+</script>
+</body>
+</html>

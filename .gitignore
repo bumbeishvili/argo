@@ -1,0 +1,8 @@
+# downloaded source data and intermediate build products: both can be regenerated with the tools
+/data/
+/build/
+# stills and screenshots, and the reference picture the look was matched to
+/renders/
+/image.png
+__pycache__/
+.DS_Store

@@ -1,0 +1,8 @@
+{
+ "vertices": 11768,
+ "triangles": 14748,
+ "floats_per_vertex": 16,
+ "layout": "position 3, normal 3, colour 3 (sRGB), roughness 1, sky seen front/back 2, oar pivot 3 + side 1",
+ "sweep": 0.4,
+ "lift": 0.16
+}

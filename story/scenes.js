@@ -1,0 +1,887 @@
+// The scenes of the story: what is acted out on the map at each stop, and which line of the tale goes with it.
+//
+// A scene is { key, centre, radius, group, update(...) } and may add:
+//   span      how far either side of its key it stays on stage, in keys (default -0.56 .. 0.56)
+//   rest      the moment shown to people who ask for less motion (seconds on its clock)
+//   head      where on the map the stop's heading stands; headSpan: when it shows (default -0.30 .. 0.30)
+//   focus     where the light holds while the rest of the sheet dims (default: centre); dim: by how much
+//   also      meshes outside its group (things aboard the ship) that come and go with it
+// update({ t, local, p, dt, fx, time }) is called every frame the scene is on stage:
+//   t      seconds since its heading came up        local   how far the story is from its key (-1 .. 1)
+//   p      how much of it is on stage (0..1)         time    the page's clock
+//   fx     what it asks of the engine this frame: night, flash, shake, furl, wind, rough, calm, gold, aim
+// It sets this.say = { i, at, side } to have line i of the stop's text shown beside the place `at`.
+//
+// Places are longitude and latitude (P), sizes are kilometres of map (U). The pieces come from kit.js.
+export function makeScenes(S) {
+  const { K, THREE } = S, C = K.C, U = S.km, V = THREE.Vector3;
+  const F = 7.5 * U;                                  // how tall a figure stands on this map: larger than life, as heroes are drawn, but near the Argo's own crew
+  const TAU = Math.PI * 2, clamp01 = v => Math.min(1, Math.max(0, v)), lerp = (a, b, t) => a + (b - a) * t;
+  const sm = v => v * v * (3 - 2 * v), seg = (t, a, b) => clamp01((t - a) / (b - a)), ss = (t, a, b) => sm(seg(t, a, b));
+  const bump = (t, a, b) => Math.sin(Math.PI * seg(t, a, b));                 // up and down again between a and b
+  const gy = (x, z) => S.groundY(x, z);
+  const P = (lon, lat) => S.ll(lon, lat);
+  const facing = (a, b) => Math.atan2(-(b.z - a.z), b.x - a.x);
+  const turnTo = (a, b, f) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * f;
+  const rnd = K.rnd;
+  const scenes = [];
+
+  /** Copies of a piece, in a scene's group. */
+  const crowd = (g, geo, n = 1, o = {}) => { const c = S.crowd(geo, n, { parent: g, ...o }); (g.userData.crowds ||= []).push(c); return c; };
+  const add = sc => {
+    const act = sc.update;
+    sc.act = act;                                     // the scene's own acting, which the page runs through once to learn where it goes
+    sc.update = a => { act.call(sc, a); for (const c of sc.group.userData.crowds || []) c.done(); for (const c of sc.crowds || []) c.done(); };
+    sc.say = null;
+    sc.group.userData.km = sc.key >= 1 && sc.key <= S.stops.length ? S.stops[sc.key - 1].km : undefined;
+    scenes.push(sc);
+    return sc;
+  };
+
+  /** Where a walker is at a moment. Marks are [time, place] in order; it stands at a place until the next one's turn comes. */
+  function along(marks, t, out) {
+    let k = 0;
+    while (k < marks.length - 2 && t >= marks[k + 1][0]) k++;
+    const [t0, a] = marks[k], [t1, b] = marks[k + 1], f = clamp01((t - t0) / Math.max(t1 - t0, 1e-6)), far = Math.hypot(b.x - a.x, b.z - a.z);
+    out.x = lerp(a.x, b.x, f); out.z = lerp(a.z, b.z, f);
+    out.go = far > 0 && f > 0 && f < 1;
+    out.v = far / Math.max(t1 - t0, 1e-6);            // how fast, and how far from where this stretch starts or ends
+    out.near = Math.min(f, 1 - f) * far;
+    out.d = f * far;
+    for (let j = 0; j < k; j++) out.d += Math.hypot(marks[j + 1][1].x - marks[j][1].x, marks[j + 1][1].z - marks[j][1].z);
+    let j = k;                                        // it faces along the stretch it is on, or the last one it walked
+    while (j > 0 && marks[j][1].x === marks[j + 1][1].x && marks[j][1].z === marks[j + 1][1].z) j--;
+    const c = marks[j][1], d = marks[j + 1][1];
+    out.yaw = c.x !== d.x || c.z !== d.z ? facing(c, d) : 0;
+    let i = j - 1;                                    // it turns into a new stretch over a moment, and does not snap round
+    while (i >= 0 && marks[i][1].x === marks[i + 1][1].x && marks[i][1].z === marks[i + 1][1].z) i--;
+    if (i >= 0 && j === k) out.yaw = turnTo(facing(marks[i][1], marks[i + 1][1]), out.yaw, ss(t, marks[j][0], marks[j][0] + 0.45));
+    return out;
+  }
+  /** A figure on its feet at w (from along, or a Path): it walks, legs and arms swinging in step with the ground it covers,
+      and breaks into a run when it has far to go. */
+  function walk(c, i, w, size, t, o = {}) {
+    const v = w.go ? (w.v ?? 8 * U) / Math.max(size, 1e-9) : 0;                               // body heights a second
+    const stride = Math.min(2.0, 0.8 + 0.3 * v), swing = w.go ? Math.min(0.75, 0.42 + 0.12 * v) * clamp01((w.near ?? size) / (0.3 * size)) : 0;
+    c.gait(i, (w.d || 0) / Math.max(stride * size, 1e-9) * TAU + i * 1.3, swing);
+    c.arms(i, o.arms ? o.arms[0] : 0, o.arms ? o.arms[1] : 0);
+    const yaw = o.yaw === undefined ? w.yaw : o.turn === undefined ? o.yaw : turnTo(w.yaw, o.yaw, o.turn);
+    c.put(i, w.x, gy(w.x, w.z) + size * (o.lift || 0), w.z, yaw, size, (o.pitch || 0) - (w.go ? Math.min(0.16, 0.05 * v) : 0), o.roll || 0, o.tall || 1);
+  }
+  const stand = (c, i, q, yaw, size, o = {}) => {
+    c.gait(i, 0, 0); c.arms(i, o.arms ? o.arms[0] : 0, o.arms ? o.arms[1] : 0);
+    c.put(i, q.x, gy(q.x, q.z) + size * (o.lift || 0), q.z, yaw, size, o.pitch || 0, o.roll || 0, o.tall || 1);
+  };
+
+  // ---- how the figures act. Nothing hops, sways or shakes: a figure stands, walks, turns, raises an arm, strikes,
+  // bows or falls, and each of those is one plain movement. Arms turn at the shoulder from the way they are sculpted.
+  const HAIL = 2.5, LOW = -2.5;                       // a hanging arm raised in greeting; a raised sword arm let down
+  const wave = (time, k) => 0.2 * Math.sin(time * 2.3 + k * 1.7);                      // the slow to and fro of a raised hand
+  const blow = f => f < 0.45 ? 0 : f < 0.6 ? sm((f - 0.45) / 0.15) : 1 - sm((f - 0.6) / 0.4);   // a stroke: held back, brought down fast, drawn back
+  const beat = (t, every, shift = 0) => (((t / every + shift) % 1) + 1) % 1;
+  /** A figure trading blows. at: where it stands; yaw: towards its enemy; mine, theirs 0..1: where each is in a stroke;
+      on: how far it has taken guard. Swords are sculpted raised and come down; o.thrust: a spear, levelled and pushed home. */
+  function fight(c, i, at, yaw, size, mine, theirs, on = 1, o = {}) {
+    const hit = blow(mine) * on, ward = blow(theirs) * on, step = (o.thrust ? 0.15 : 0.10) * hit * size - 0.04 * ward * size;
+    c.gait(i, 0, 0);
+    c.arms(i, o.thrust ? -(1.25 + 0.2 * hit) * on : lerp(LOW, -1.55 * hit, on), 0.5 * ward);
+    c.put(i, at.x + Math.cos(yaw) * step, gy(at.x, at.z), at.z - Math.sin(yaw) * step, yaw, size, -0.16 * hit + 0.07 * ward);
+  }
+  /** A figure struck down: it goes over backwards, faster as it goes, and lies where it fell. f 0..1. */
+  function fallen(c, i, at, yaw, size, f, o = {}) {
+    const d = f * f, back = 0.25 * size * d;
+    c.gait(i, 0, 0); c.arms(i, o.arm ?? 0, 0);
+    c.put(i, at.x - Math.cos(yaw) * back, gy(at.x, at.z) + 0.12 * size * d, at.z + Math.sin(yaw) * back, yaw, size, 1.5 * d);
+  }
+
+  // ---- between ship and shore: a short gangplank from her rail to dry ground, which the crew walk.
+  // It is laid only while she lies still in her berth at that stop, and only if the shore is within its reach.
+  const LAND = 0.0008, REACH = 15 * U, G = { foot: new V(), top: new V(), seat: new V(), on: false, rock: false }, railP = new V(), railM = new V();
+  /** Lay the plank from her rail, about x (ship lengths along her), to the nearest dry ground towards `shore`; `out` 0..1
+      runs it out. rock = { r, y }: `shore` is a rock standing in the sea, and the plank goes to its edge, r from its middle. */
+  function gangway(g, x, shore, out = 1, rock) {
+    const plank = g.userData.plank ||= crowd(g, K.plank()), c = g.userData.lay ||= { x: NaN, z: NaN, yaw: NaN, ok: false };
+    const at = S.shipAt, berthed = Math.abs(S.sail.km - (g.userData.km ?? S.sail.km)) < 3;
+    G.on = false; G.rock = !!rock;
+    if (!berthed) { plank.hide(0); return; }
+    // where it goes is worked out once for the place she lies: the shortest way to the ground from the rail hereabouts
+    if (!(Math.hypot(at.x - c.x, at.z - c.z) < 0.3 * U && Math.abs(S.sail.yaw - c.yaw) < 0.02)) {
+      c.x = at.x; c.z = at.z; c.yaw = S.sail.yaw;
+      let best = Infinity;
+      for (const clear of [true, false]) {                                    // first away from her side; failing that, any way
+        for (const sx of [0, -0.07, 0.07, -0.14, 0.14]) for (const side of [1, -1]) {
+          const rx = Math.min(0.42, Math.max(-0.42, x + sx)), hb = S.beam(rx);
+          S.aboard(rx, S.rail(rx), side * hb, railP); S.aboard(rx, S.rail(rx), 0, railM);
+          const ox = railP.x - railM.x, oz = railP.z - railM.z, ol = Math.hypot(ox, oz) || 1;
+          if (rock) {
+            const dx = railP.x - shore.x, dz = railP.z - shore.z, far = Math.hypot(dx, dz) || 1, d = far - rock.r;
+            if (d < best && (!clear || -(dx * ox + dz * oz) > 0.25 * far * ol)) { best = d; c.rx = rx; c.side = side; c.fx = shore.x + dx / far * rock.r; c.fy = rock.y; c.fz = shore.z + dz / far * rock.r; }
+            continue;
+          }
+          const to = Math.atan2(shore.z - railP.z, shore.x - railP.x);
+          for (let k = -6; k <= 6; k++) {
+            const ca = Math.cos(to + k * 0.17), sa = Math.sin(to + k * 0.17);
+            if (clear && ca * ox + sa * oz < 0.25 * ol) continue;
+            let d = 1.2 * U;
+            while (d < best && d < REACH && gy(railP.x + ca * d, railP.z + sa * d) < LAND) d += 0.4 * U;
+            if (d < best && d < REACH) { best = d; c.rx = rx; c.side = side; c.fx = railP.x + ca * (d + 1.2 * U); c.fz = railP.z + sa * (d + 1.2 * U); c.fy = Math.max(gy(c.fx, c.fz), 0.0002); }
+          }
+        }
+        if (best < Infinity) break;
+      }
+      c.ok = best < Infinity;
+    }
+    if (!c.ok) { plank.hide(0); return; }
+    const hb = S.beam(c.rx), rail = S.rail(c.rx);
+    S.aboard(c.rx, rail, c.side * hb, G.top); S.aboard(c.rx, rail * 0.42, c.side * hb * 0.3, G.seat);
+    G.foot.set(c.fx, c.fy, c.fz);
+    const len = G.foot.distanceTo(G.top), lay = len < REACH ? ss(S.sail.rest, 0.5, 0.95) : 0;          // run out from her rail once she is still
+    G.on = lay > 0.85;
+    g.userData.plankLen = len / U;
+    plank.put(0, G.top.x, G.top.y, G.top.z, facing(G.top, G.foot), len * out * lay, -Math.atan2(G.top.y - G.foot.y, Math.hypot(G.top.x - G.foot.x, G.top.z - G.foot.z)));
+  }
+  /** A figure goes aboard from a (o.to given), or comes ashore to b (o.from given): over the ground to the foot of the
+      plank, up it, and down among the benches, where it is lost among the rowers. f: 0..1. Call gangway() first.
+      With no plank laid (she is not in her berth) nobody crosses: a figure is ashore, or aboard and unseen. */
+  function leap(c, i, a, b, f, size, o = {}) {
+    const aboard = o.to !== undefined, shore = aboard ? a : b, pts = [shore, G.foot, G.top, G.seat];
+    c.arms(i, o.arms ? o.arms[0] : 0, o.arms ? o.arms[1] : 0);
+    if (!G.on) {
+      if ((aboard ? f < 0.5 : f >= 0.5) && size > 0) { c.gait(i, 0, 0); c.put(i, shore.x, G.rock ? shore.y : gy(shore.x, shore.z), shore.z, facing(shore, S.shipAt), size); } else c.hide(i);
+      return;
+    }
+    const l = [Math.hypot(G.foot.x - shore.x, G.foot.z - shore.z), G.foot.distanceTo(G.top), G.top.distanceTo(G.seat)], all = l[0] + l[1] + l[2];
+    const gone = (aboard ? f : 1 - f) * all;
+    let d = gone, k = 0;
+    while (k < 2 && d > l[k]) { d -= l[k]; k++; }
+    const u = clamp01(d / Math.max(l[k], 1e-9)), A = pts[k], B = pts[k + 1], x = lerp(A.x, B.x, u), z = lerp(A.z, B.z, u);
+    const y = k === 0 && !G.rock ? lerp(gy(x, z), G.foot.y, u * u * u) : lerp(A.y, B.y, u), down = k === 2 ? sm(u) : 0;
+    c.gait(i, gone / Math.max(0.95 * size, 1e-9) * TAU + i * 1.3, 0.5 * (1 - down) * clamp01(Math.min(f, 1 - f) * 12));
+    c.put(i, x, y, z, aboard ? facing(A, B) : facing(B, A), size, 0, 0, 1 - 0.5 * down);
+  }
+  const SMALL = 1;                                    // (marks which way a figure crosses the plank)
+  /** Smoke, or spray: puffs that rise from a point, swelling and thinning as they go. */
+  function smoke(c, first, n, x, y, z, time, o = {}) {
+    const rise = o.rise ?? 16 * U, size = o.size ?? 2.4 * U, every = o.every ?? 5.5, on = o.on ?? 1, wx = o.wx ?? 0.5, wz = o.wz ?? -0.15;
+    for (let k = 0; k < n; k++) {
+      const f = (time / every + k / n + (o.seed || 0)) % 1, s = size * (0.5 + 1.2 * f) * Math.min(1, f * 6) * (1 - f * f) * on;
+      c.put(first + k, x + rise * wx * f * f + size * 0.25 * Math.sin(k * 2.4), y + rise * f, z + rise * wz * f * f, k * 2.1 + time * 0.15, s);
+    }
+  }
+  const fire = (c, i, x, y, z, size, time) => c.put(i, x, y, z, time * 1.3 + i, size * (0.94 + 0.06 * Math.sin(time * 23 + i * 3)), 0, 0, 1 + 0.2 * Math.sin(time * 17 + i * 2.3) + 0.1 * Math.sin(time * 31 + i));
+  /** Which line of the stop's text is being told, and beside what. Beats are [from second, place, side]. */
+  function tell(sc, t, local, beats) {
+    if (Math.abs(local) > 0.34) { sc.say = null; return -1; }
+    let i = 0;
+    while (i < beats.length - 1 && t >= beats[i + 1][0]) i++;
+    const s = sc.said ||= {};
+    s.i = i; s.at = beats[i][1]; s.side = beats[i][2]; s.gap = beats[i][3];
+    sc.say = s;
+    return i;
+  }
+  const above = (out, q, h) => out.set(q.x, (q.y ?? gy(q.x, q.z)) + h, q.z);   // a point over a place, for words to hang on
+
+  // ---- the pieces several scenes share
+  // cloth: thin washes of madder, woad, weld and walnut over undyed linen, no stronger than the inks of the sheet
+  const TINTS = [[0.88, 0.70, 0.64], [0.76, 0.78, 0.82], [0.82, 0.82, 0.70], [0.97, 0.94, 0.87], [0.92, 0.82, 0.66], [0.84, 0.75, 0.75], [0.79, 0.83, 0.79], [0.94, 0.88, 0.73]];
+  const geo = {
+    hero: S.fig('hero'),
+    jason: S.fig('jason'),
+    heracles: S.fig('heracles'),
+    woman: S.fig('woman'),
+    smoke: K.puff([0.80, 0.78, 0.74]),
+    spray: K.puff([0.97, 0.97, 0.96], 3),
+  };
+  const keyOf = S.keyOf, last = S.stops.length;
+
+  // ---- the opening view: where she lies, and where she is bound
+  {
+    const g = S.group(), ship = new V(), colchis = P(42.25, 42.30), at = new V();
+    add({ key: 0, centre: colchis, radius: 0, group: g, focus: new V(), dim: 0.08, rest: 20,
+      update({ t, local, p, fx }) {
+        above(ship, S.shipAt, 12 * U);
+        const east = ss(t, 5.2, 7.2);
+        this.focus.copy(S.shipAt).lerp(colchis, east);
+        fx.gold = Math.max(fx.gold || 0, p * (0.06 + 0.16 * east + 0.035 * Math.sin(t * 1.7)));      // a glimmer of what lies at the far end
+        tell(this, t, local, [[0, ship, 'ne', 30], [5.6, above(at, colchis, 6 * U), 'nw', 30]]);
+      } });
+  }
+
+  // ---- I. Iolcus: the usurper's errand, and the crew goes aboard
+  {
+    const g = S.group(), size = F;
+    const D = P(22.74, 39.47), J1 = P(22.805, 39.44), W0 = P(22.50, 39.455), B = P(22.905, 39.385), Hd = P(22.70, 39.405), Wst = P(22.20, 39.40);
+    const dais = crowd(g, K.dais()), king = crowd(g, S.fig('pelias'));
+    const jason = crowd(g, geo.jason), heracles = crowd(g, geo.heracles), orpheus = crowd(g, S.fig('orpheus'));
+    const heroes = crowd(g, geo.hero, 5, { tints: TINTS }), folk = crowd(g, geo.woman, 7, { tints: TINTS.slice(1) });
+    const vision = crowd(g, K.fleece(), 1, { cast: false });
+    const folkAt = [[22.86, 39.475], [22.90, 39.445], [22.975, 39.415], [22.66, 39.50], [22.60, 39.475], [22.83, 39.51], [22.955, 39.455]].map(q => P(...q));
+    const path = new K.Path([Wst, Hd, B]), gap = 6.5 * U, pace = 11 * U, T0 = 10.8, BOARD = 1.5;
+    const file = [[heracles, 0, 1.2], [orpheus, 0, 1], ...[0, 1, 2, 3, 4].map(k => [heroes, k, 1])];
+    const tEnd = T0 + (path.length - (path.s[1] - (file.length - 1) * gap)) / pace + BOARD;
+    const kingAt = new V(), jasonAt = new V(), fileAt = new V(), deck = new V(), w = {};
+    add({ key: keyOf('Iolcus'), centre: P(22.74, 39.43), radius: 0.075, group: g, head: P(22.93, 39.72), rest: 60, focus: new V(),
+      update({ t, local, p, fx, time }) {
+        const s = size * p, sea = facing(D, S.shipAt), high = 6 * U * p * 0.44;
+        S.aboard(-0.36, 0.10, 0, deck); gangway(g, -0.33, B, p);
+        // the king on his high seat: he turns to Jason, then stretches out his arm towards the sea and the east
+        const hears = ss(t, 3.6, 4.6) - ss(t, 5.6, 6.4), points = ss(t, 5.8, 6.6) - ss(t, 9.4, 10.2);
+        dais.put(0, D.x, D.y, D.z, sea, 6 * U * p);
+        king.arms(0, -0.95 * (1 - points), 0);
+        king.put(0, D.x, D.y + high, D.z, turnTo(sea, facing(D, J1), hears), s * 1.08);
+        above(kingAt, D, high + s * 1.0);
+        // the townsfolk bow to him; when the crew goes down to the ship they turn to watch, and wave it off
+        folkAt.forEach((q, i) => {
+          const turn = ss(t, T0 + 0.2 * i, T0 + 1.0 + 0.2 * i), hail = ss(t, T0 + 1.4 + 0.35 * i, T0 + 2.3 + 0.35 * i);
+          stand(folk, i, q, turnTo(facing(q, D), facing(q, S.shipAt), turn), s * 0.92, { pitch: -0.42 * bump(t, 0.9 + 0.1 * i, 2.9 + 0.1 * i), arms: [hail * (HAIL + wave(time, i)), 0] });
+        });
+        // Jason before him; then the Fleece he is sent for, shown in the air
+        along([[3.2, W0], [5.0, J1], [10.0, J1], [11.2, B]], t, w);
+        const f = seg(t, 11.2, 12.7);
+        if (f > 0) leap(jason, 0, B, deck, f, s * (f < 1 ? 1 : 0), { to: SMALL });
+        else walk(jason, 0, w, s, t, { yaw: t > 5 && t < 10 ? facing(J1, D) : undefined, turn: ss(t, 5, 5.6) });
+        above(jasonAt, w, s * 0.9);
+        vision.put(0, lerp(D.x, B.x, 0.55), D.y + 13 * U, lerp(D.z, B.z, 0.55), sea + Math.PI / 2, 8 * U * p * ss(t, 6.3, 7.2) * (1 - ss(t, 9.1, 9.9)));
+        // the crew files down to the shore and goes aboard over the stern
+        file.forEach(([c, i, big], m) => {
+          const d = path.s[1] - m * gap + pace * Math.max(0, t - T0);
+          if (d < path.length) { path.at(d, w); w.go = t > T0; w.v = pace; walk(c, i, w, s * big, t + m); if (m === 0 || d > path.s[1]) above(fileAt, w, s); }
+          else { const h = (d - path.length) / (pace * BOARD); leap(c, i, B, deck, Math.min(h, 1), h < 1 ? s * big : 0, { to: SMALL }); }
+        });
+        if (t > tEnd) above(fileAt, S.shipAt, 9 * U);
+        fx.furl = Math.max(fx.furl, p * (1 - ss(t, tEnd, tEnd + 2.4)));          // the sail is shaken out when the last is aboard
+        this.focus.copy(D).lerp(B, 0.35 + 0.4 * ss(t, 9.5, 12));
+        tell(this, t, local, [[0, kingAt, 'ne'], [3.4, jasonAt, 'e'], [10.2, fileAt, 'sw']]);
+      } });
+  }
+
+  // ---- II. Lemnos: the round dance, and Heracles' reminder
+  {
+    const g = S.group(), size = F * 0.92;
+    const FC = P(25.165, 39.905), R = 6.3 * U, TURN = 0.5, SP = P(25.075, 39.90), QE = P(25.335, 39.92), HP = P(25.09, 39.955);
+    const women = crowd(g, geo.woman, 6, { tints: TINTS }), men = crowd(g, S.fig('dancer'), 3, { tints: TINTS.slice(3) });
+    const queen = crowd(g, S.fig('hypsipyle')), heracles = crowd(g, geo.heracles);
+    const logs = crowd(g, K.logs()), flame = crowd(g, K.flame(), 1, { cast: false }), puffs = crowd(g, geo.smoke, 8, { cast: false });
+    const eastAt = [P(25.32, 39.865), P(25.345, 39.965), P(25.335, 39.815)], shoreAt = [P(25.085, 39.925), P(25.10, 39.87), P(25.08, 39.965)];
+    const ringAt = new V(), queenAt = new V(), herAt = new V(), deck = new V(), q = { x: 0, y: 0, z: 0 };
+    // a place in the ring round the fire, which turns slowly: they walk it, one behind another, arms raised
+    const slot = (k, t) => { const an = TURN * t + k * TAU / 6; q.x = FC.x + R * Math.cos(an); q.z = FC.z + R * Math.sin(an); q.yaw = Math.atan2(-Math.cos(an), -Math.sin(an)); return q; };
+    const UP = 1.9, step = (t, size) => R * TURN * t / Math.max(0.8 * size, 1e-9) * TAU;
+    add({ key: keyOf('Lemnos'), centre: FC, radius: 0.045, group: g, head: P(25.22, 40.13), rest: 60, focus: FC,
+      update({ t, local, p, fx, time }) {
+        const s = size * p;
+        S.aboard(0.30, 0.10, 0, deck); gangway(g, 0.26, SP, p);
+        const blaze = 1 - 0.45 * ss(t, 16, 18);
+        logs.put(0, FC.x, FC.y, FC.z, 0.4, 3.2 * U * p);
+        fire(flame, 0, FC.x, FC.y + 0.3 * U, FC.z, 6.5 * U * p * blaze, time);
+        smoke(puffs, 0, 8, FC.x, FC.y + 6 * U, FC.z, time, { on: p * blaze, rise: 17 * U, size: 2.9 * U });
+        // three women walk the ring from the first; when the men have gone they come down to the shore and wave
+        for (let k = 0; k < 3; k++) {
+          slot(k * 2, t);
+          const go = ss(t, 17.4 + 0.3 * k, 19.8 + 0.3 * k), to = shoreAt[k], x = lerp(q.x, to.x, go), z = lerp(q.z, to.z, go), far = Math.hypot(to.x - q.x, to.z - q.z);
+          const up = UP * (1 - ss(go, 0, 0.2)), hail = ss(t, 20.2 + 0.3 * k, 21.0 + 0.3 * k);
+          women.gait(k, go > 0 ? go * far / Math.max(0.8 * s, 1e-9) * TAU + k : step(t, s) + k, go < 1 ? 0.36 : 0);
+          women.arms(k, up + hail * (HAIL + wave(time, k)), up);
+          women.put(k, x, gy(x, z), z, turnTo(turnTo(q.yaw, facing(q, to), ss(go, 0, 0.15)), facing(to, S.shipAt), ss(go, 0.85, 1)), s);
+        }
+        // three more watch from the higher ground: they greet the ship as she comes in, then turn to the fire
+        eastAt.forEach((e, k) => {
+          const greet = 1 - ss(t, 2.4 + 0.3 * k, 3.4 + 0.3 * k);
+          stand(women, 3 + k, e, turnTo(facing(e, FC), facing(e, S.shipAt), greet), s * 0.94, { arms: [greet * (HAIL + wave(time, k + 3)), 0] });
+        });
+        const welcome = ss(t, 3.6, 4.6) - ss(t, 8.6, 9.6);                 // the queen opens her arms to them
+        stand(queen, 0, QE, facing(QE, FC), s * 1.06, { arms: [-1.3 * (1 - welcome), -1.3 * (1 - welcome)] });
+        above(queenAt, QE, s * 1.05);
+        // the crew come ashore and into the ring; they leave it one by one when Heracles has spoken
+        for (let j = 0; j < 3; j++) {
+          const t0 = 1.0 + 0.6 * j, tl = 11.8 + 1.3 * j, f0 = seg(t, t0, t0 + 1.4), f1 = seg(t, tl + 1.7, tl + 3.1);
+          if (f0 < 1) { leap(men, j, deck, SP, f0, f0 > 0 ? s : 0, { from: SMALL }); continue; }
+          if (f1 > 0) { leap(men, j, SP, deck, f1, f1 < 1 ? s : 0, { to: SMALL }); continue; }
+          slot(j * 2 + 1, t);
+          const k = ss(t, t0 + 1.4, t0 + 3.4) * (1 - ss(t, tl, tl + 1.7)), x = lerp(SP.x, q.x, k), z = lerp(SP.z, q.z, k), far = Math.hypot(q.x - SP.x, q.z - SP.z);
+          men.gait(j, (k < 1 ? k * far / Math.max(0.8 * s, 1e-9) * TAU : step(t, s)) + j, 0.36);
+          men.arms(j, UP * ss(k, 0.8, 1), UP * ss(k, 0.8, 1));
+          men.put(j, x, gy(x, z), z, turnTo(t > tl ? facing(q, SP) : facing(SP, q), q.yaw, ss(k, 0.75, 1)), s);
+        }
+        // Heracles comes ashore, points them back to the ship, and goes aboard after them
+        const h0 = seg(t, 9.6, 11.0), h1 = seg(t, 16.4, 17.8), scold = ss(t, 11.0, 11.7) - ss(t, 15.6, 16.3), toShip = ss(t, 12.2, 13.2);
+        if (h0 < 1) leap(heracles, 0, deck, HP, h0, h0 > 0 ? s * 1.2 : 0, { from: SMALL });
+        else if (h1 > 0) leap(heracles, 0, HP, deck, h1, h1 < 1 ? s * 1.2 : 0, { to: SMALL });
+        else stand(heracles, 0, HP, turnTo(facing(HP, FC), facing(HP, S.shipAt), toShip), s * 1.2, { arms: [0, 1.45 * scold] });
+        above(herAt, HP, s * 1.2); above(ringAt, FC, s * 1.1);
+        tell(this, t, local, [[0, ringAt, 'se'], [3.6, queenAt, 'e'], [9.6, herAt, 'nw']]);
+      } });
+  }
+
+  // ---- III. Cyzicus: the feast, the storm, the fight in the dark
+  {
+    const g = S.group(), size = F * 0.95;
+    const dolAt = [[27.735, 40.505], [27.725, 40.462], [27.675, 40.50], [27.665, 40.458]].map(q => P(...q)), argAt = [[27.865, 40.505], [27.875, 40.462], [27.925, 40.50], [27.935, 40.46]].map(q => P(...q));
+    const kingHome = P(27.705, 40.482), jasonHome = P(27.848, 40.484), FC = P(27.79, 40.487), sky = P(27.80, 40.99), duel = P(27.80, 40.466);
+    // where they meet in the dark: the king's men to the west of each place, the crew to the east, a sword's length between
+    const meet = [[-7.5, -4.6], [-6.5, 4.4], [7.0, -5.0], [8.0, 4.0]].map(([dx, dz]) => new V(duel.x + dx * U, 0, duel.z + dz * U)), ARM = 1.75 * U;   // four pairs, well apart, round the two leaders
+    const west = q => new V(q.x - ARM, 0, q.z), east = q => new V(q.x + ARM, 0, q.z);
+    const dolFight = meet.map(west), argFight = meet.map(east), kingFight = west(duel), jasonFight = east(duel);
+    const mournAt = [[3.4, -4.0], [5.4, -0.8], [4.4, 2.8], [1.4, 4.6]].map(([dx, dz]) => new V(duel.x + dx * U, 0, duel.z + dz * U));    // the crew round the dead king
+    const griefAt = [new V(duel.x - 9.5 * U, 0, duel.z - 3 * U), null, new V(duel.x - 10 * U, 0, duel.z + 2.5 * U), null];                 // his own men at his head
+    const felled = [null, 14.2, null, 15.0];                                 // when two of the king's men go down
+    const dol = crowd(g, S.fig('dolion'), 4, { tints: TINTS.slice(2) }), arg = crowd(g, S.fig('argonaut_sword'), 4, { tints: TINTS });
+    const king = crowd(g, S.fig('cyzicus')), jason = crowd(g, S.fig('jason_sword'));
+    const logs = crowd(g, K.logs()), flame = crowd(g, K.flame(), 1, { cast: false }), mound = crowd(g, K.mound());
+    const clouds = crowd(g, K.puff([0.36, 0.37, 0.42], 7), 7), rain = crowd(g, K.streak([0.84, 0.88, 0.95], 0.35), 80, { cast: false }), bolt = crowd(g, K.bolt(), 1, { cast: false });
+    const strikes = [7.2, 8.5, 9.7, 12.4, 14.3], kingAt = new V(), shipAt = new V(), fightAt = new V(), deck = new V(), body = new V(), w = {};
+    const E = 0, Wd = Math.PI, EVERY = 1.5;                                   // facing east, facing west; how long one exchange of blows takes
+    add({ key: keyOf('Cyzicus'), centre: FC, radius: 0.055, group: g, head: P(27.82, 40.88), rest: 60, focus: new V(),
+      update({ t, local, p, fx, time }) {
+        const s = size * p, dark = ss(t, 5.5, 7.6) - ss(t, 16.5, 19.2), wet = ss(t, 6.3, 7.4) - ss(t, 16.4, 17.6);
+        const guard = ss(t, 12.3, 13.0) * (1 - ss(t, 16.0, 16.5)), bowed = ss(t, 18.2, 19.2), seeOff = ss(t, 3.2, 4) - ss(t, 10.4, 11);
+        S.aboard(0.05, 0.10, 0, deck); gangway(g, 0.05, jasonHome, p);
+        fx.night = Math.max(fx.night, 0.6 * dark * p); fx.rough = Math.max(fx.rough, (ss(t, 6, 7.5) - ss(t, 15.5, 18)) * p);
+        let flash = 0, lit = -1;
+        strikes.forEach((at, k) => { if (t >= at) { flash = Math.max(flash, Math.exp(-(t - at) * 7)); if (t - at < 0.22) lit = k; } });
+        fx.flash = Math.max(fx.flash, flash * p);
+        if (lit < 0) bolt.hide(0); else bolt.put(0, sky.x + (lit % 3 - 1) * 30 * U, 0, sky.z + (lit % 2) * 12 * U - 30 * U, lit * 1.7, 34 * U * p);
+        for (let k = 0; k < 7; k++) {
+          const back = (1 - ss(t, 5.0 + 0.15 * k, 7.6)) * 130 * U + ss(t, 16.6, 19.5) * 150 * U;
+          clouds.put(k, sky.x + (k - 3) * 15 * U + back * 0.8, 31 * U + 3 * U * Math.sin(k * 2.2), sky.z - 26 * U + (k % 3) * 11 * U - back * 0.5, k * 0.9, (13 + 4 * rnd(k, 3)) * U * p, 0, 0, 0.55);
+        }
+        for (let k = 0; k < 80; k++) {
+          const f = (time * 1.7 + rnd(k, 1)) % 1;
+          rain.put(k, FC.x + (rnd(k, 2) - 0.5) * 100 * U + 3 * U * f, 30 * U * (1 - f), FC.z - 8 * U + (rnd(k, 3) - 0.5) * 66 * U, 0, 4.2 * U * wet * p, -1.35);
+        }
+        // the feast on the shore: they stand round the fire, swords down; the crew go back aboard, and the king's men watch them go
+        logs.put(0, FC.x, gy(FC.x, FC.z), FC.z, 0.2, 2.8 * U * p * (1 - ss(t, 17, 19)));
+        fire(flame, 0, FC.x, gy(FC.x, FC.z) + 0.3 * U, FC.z, 5.5 * U * p * (1 - 0.75 * ss(t, 4.6, 6.4)) * (1 - ss(t, 6.6, 7.2)), time);
+        const kingDown = seg(t, 15.4, 16.1);
+        body.set(kingFight.x - 3.4 * U, 0, kingFight.z);                    // where the king lies
+        // the king's men: they come to meet the landing in the dark, fight, and two of them fall; the others stand at their king's head
+        dolAt.forEach((q, k) => {
+          const mine = beat(t - 12.9, EVERY, 0.5 + 0.37 * k), down = felled[k] ? seg(t, felled[k], felled[k] + 0.65) : 0;
+          if (down > 0) { fallen(dol, k, dolFight[k], E, s, down, { arm: LOW }); return; }
+          if (t >= 12.9 && t < 16.6) { fight(dol, k, dolFight[k], E, s, mine, (mine + 0.5) % 1, guard); return; }
+          const marks = [[11.9 + 0.1 * k, q], [12.9, dolFight[k]]];
+          if (griefAt[k]) marks.push([17.0 + 0.3 * k, dolFight[k]], [18.6 + 0.3 * k, griefAt[k]]);
+          along(marks, t, w);
+          const there = griefAt[k] ? ss(t, 18.6 + 0.3 * k, 19.2 + 0.3 * k) : 0;
+          walk(dol, k, w, s, t + k, { arms: [lerp(LOW, 0, ss(t, 12.2, 12.9) * (1 - ss(t, 16, 16.5))), 0], pitch: -0.26 * there,
+            yaw: t < 11.9 ? turnTo(facing(q, FC), facing(q, S.shipAt), seeOff) : there > 0 ? facing(griefAt[k], body) : undefined, turn: t < 11.9 ? 1 : there });
+        });
+        // the crew: at the feast, aboard, driven back, ashore again, in the fight, and round the man they have killed
+        argAt.forEach((q, k) => {
+          const off = seg(t, 2.4 + 0.3 * k, 3.8 + 0.3 * k), on = seg(t, 10.4 + 0.3 * k, 11.8 + 0.3 * k);
+          if (off > 0 && on < 1) { leap(arg, k, off < 1 ? q : deck, off < 1 ? deck : q, off < 1 ? off : on, off < 1 || on > 0 ? s : 0, { ...(off < 1 ? { to: SMALL } : { from: SMALL }), arms: [LOW, 0] }); return; }
+          const mine = beat(t - 12.9, EVERY, 0.37 * k), won = felled[k] ? ss(t, felled[k], felled[k] + 0.5) : 0;
+          if (t >= 12.9 && t < 16.6) { fight(arg, k, argFight[k], Wd, s, mine, (mine + 0.5) % 1, guard * (1 - won)); return; }
+          along([[11.9 + 0.1 * k, q], [12.9, argFight[k]], [16.8 + 0.25 * k, argFight[k]], [18.4 + 0.25 * k, mournAt[k]]], t, w);
+          const there = ss(t, 18.4 + 0.25 * k, 19.0 + 0.25 * k);
+          walk(arg, k, w, s, t + k, { arms: [lerp(LOW, 0, ss(t, 12.2, 12.9) * (1 - ss(t, 16, 16.5))), 0], pitch: -0.26 * there,
+            yaw: t < 11.9 ? facing(q, FC) : there > 0 ? facing(mournAt[k], body) : undefined, turn: t < 11.9 ? 1 : there });
+        });
+        // Jason, and the king: guest and host by day, and in the dark each the other's enemy
+        const jOff = seg(t, 3.6, 5.0), jOn = seg(t, 10.4, 11.8), jBeat = beat(t - 15.4, EVERY, 0.6);            // his stroke lands as the king goes down
+        if (jOff > 0 && jOn < 1) leap(jason, 0, jOff < 1 ? jasonHome : deck, jOff < 1 ? deck : jasonHome, jOff < 1 ? jOff : jOn, jOff < 1 || jOn > 0 ? s : 0, { ...(jOff < 1 ? { to: SMALL } : { from: SMALL }), arms: [LOW, 0] });
+        else if (t >= 12.9 && t < 16.6) fight(jason, 0, jasonFight, Wd, s, jBeat, (jBeat + 0.5) % 1, guard * (1 - ss(t, 15.5, 16.0)));
+        else {
+          along([[11.9, jasonHome], [12.9, jasonFight]], t, w);
+          walk(jason, 0, w, s, t, { arms: [lerp(LOW, 0, ss(t, 12.2, 12.9) * (1 - ss(t, 16, 16.5))), 0], pitch: -0.3 * bowed, yaw: t < 11.9 ? facing(jasonHome, FC) : undefined, turn: 1 });
+        }
+        const under = ss(t, 19.6, 20.8);
+        if (kingDown > 0) fallen(king, 0, kingFight, E, s * 1.06 * (1 - under), kingDown, { arm: LOW });
+        else if (t >= 12.9) fight(king, 0, kingFight, E, s * 1.06, (jBeat + 0.5) % 1, jBeat, guard);
+        else {
+          along([[11.9, kingHome], [12.9, kingFight]], t, w);
+          walk(king, 0, w, s * 1.06, t, { arms: [lerp(LOW, 0, ss(t, 12.2, 12.9)), 1.2 * (ss(t, 0.4, 1.2) - ss(t, 2.4, 3.2))], yaw: t < 11.9 ? turnTo(facing(kingHome, FC), facing(kingHome, S.shipAt), seeOff) : undefined, turn: 1 });
+        }
+        mound.put(0, body.x, gy(body.x, body.z) - 0.2 * U, body.z, 0, 5.6 * U * p * ss(t, 19.2, 21.2));
+        above(kingAt, t < 12 ? kingHome : body, s * 1.1); above(shipAt, S.shipAt, 14 * U); above(fightAt, duel, s);
+        this.focus.copy(FC).lerp(S.shipAt, 0.6 * (ss(t, 5.5, 7) - ss(t, 10.5, 11.5)));
+        tell(this, t, local, [[0, kingAt, 'sw'], [5.6, shipAt, 'ne'], [10.6, fightAt, 's', 60], [16.6, kingAt, 'sw']]);
+      } });
+  }
+
+  // ---- IV. Cius: Hylas at the spring, and Heracles left behind
+  {
+    const g = S.group(), size = F;
+    const shore = P(29.135, 40.435), mid = P(29.27, 40.44), edge = P(29.365, 40.452), pool = P(29.415, 40.456);
+    const hylas = crowd(g, S.fig('hylas')), nymph = crowd(g, S.fig('nymph'));
+    const heracles = crowd(g, geo.heracles), jar = crowd(g, K.jar()), oaks = crowd(g, S.fig('oak'), 5), drops = crowd(g, geo.spray, 10, { cast: false });
+    const water = S.decal({ colour: [0.60, 0.74, 0.90], power: 0.95, inner: 0.35, ripple: 1 });
+    water.position.set(pool.x, pool.y + 0.25 * U, pool.z); water.scale.setScalar(19 * U); g.add(water);
+    const oakAt = [[29.50, 40.495], [29.53, 40.425], [29.33, 40.505], [29.60, 40.462], [29.44, 40.40]].map(q => P(...q));
+    const search = new K.Path([edge, P(29.47, 40.47), P(29.56, 40.445), P(29.50, 40.405), P(29.39, 40.41), P(29.31, 40.475), edge]);
+    const bow = new V(), hylasAt = new V(), poolAt = new V(), herAt = new V(), shipAt = new V(), w = {};
+    add({ key: keyOf('Cius'), centre: P(29.36, 40.45), radius: 0.05, group: g, head: P(29.02, 40.74), rest: 60, focus: new V(),
+      update({ t, local, p, fx, time }) {
+        const s = size * p;
+        S.aboard(0.40, 0.10, 0, bow); gangway(g, 0.30, shore, p);
+        oakAt.forEach((q, k) => stand(oaks, k, q, k * 1.3, (9 + 2 * rnd(k, 2)) * U * p));
+        water.material.uniforms.uRipple.value = 0.25 + 1.0 * bump(t, 5.4, 9);
+        water.material.uniforms.uPower.value = 0.95 * p;
+        // the boy with his jar; the nymph in the pool; down he goes
+        const f0 = seg(t, 0.3, 1.7), pull = ss(t, 5.8, 7.0);
+        if (f0 < 1) leap(hylas, 0, bow, shore, f0, f0 > 0 ? s * 0.86 : 0, { from: SMALL });
+        else {
+          along([[1.7, shore], [2.8, mid], [4.0, edge], [5.8, edge], [6.6, pool]], t, w);
+          walk(hylas, 0, w, s * 0.86 * (1 - ss(t, 6.9, 7.3)), t, { pitch: -0.5 * ss(t, 4.0, 4.6) * (1 - pull), lift: -1.1 * pull });
+        }
+        above(hylasAt, f0 < 1 ? shore : w, s * 0.8);
+        stand(nymph, 0, pool, facing(pool, edge), s * 0.95 * ss(t, 4.5, 4.8), { lift: lerp(-1.05, -0.42, ss(t, 4.6, 5.6)) - 0.75 * ss(t, 6.2, 7.3), arms: [1.5 * ss(t, 5.0, 5.8), 1.5 * ss(t, 5.0, 5.8)] });   // she rises, and reaches for him
+        jar.put(0, edge.x - 1.5 * U, edge.y + 0.9 * U, edge.z + 2 * U, 0.6, 3.2 * U * p * ss(t, 6.4, 6.8), 0, 1.35);
+        for (let k = 0; k < 10; k++) {
+          const f = seg(t, 6.5 + 0.03 * k, 7.5 + 0.03 * k), an = k * 0.63;
+          drops.put(k, pool.x + Math.cos(an) * 7 * U * f, pool.y + (9 + 5 * rnd(k, 1)) * U * 4 * f * (1 - f), pool.z + Math.sin(an) * 7 * U * f, an, 1.5 * U * p * (f > 0 && f < 1 ? 1 - f : 0));
+        }
+        above(poolAt, pool, 5 * U);
+        // Heracles comes after him, and will not give up the search
+        const h0 = seg(t, 8.5, 9.9);
+        if (h0 < 1) leap(heracles, 0, bow, shore, h0, h0 > 0 ? s * 1.2 : 0, { from: SMALL });
+        else if (t < 11.6) { along([[9.9, shore], [10.7, mid], [11.6, edge]], t, w); walk(heracles, 0, w, s * 1.2, t); }
+        else {
+          // he strides on, stops, looks slowly to one side and back, and strides on again
+          const c = (t - 11.6) % 4.2, laps = Math.floor((t - 11.6) / 4.2), look = c > 2.8 ? Math.sin(Math.PI * (c - 2.8) / 1.4) : 0;
+          search.at((laps * 2.8 + Math.min(c, 2.8)) * 11 * U % search.length, w);
+          w.go = c < 2.8; w.v = 11 * U; w.near = Math.min(c, 2.8 - c) * 11 * U;
+          walk(heracles, 0, w, s * 1.2, t, { yaw: w.yaw + 0.9 * look * (laps % 2 ? 1 : -1) });
+        }
+        above(herAt, h0 < 1 ? shore : w, s * 1.2); above(shipAt, S.shipAt, 13 * U);
+        this.focus.copy(pool).lerp(S.shipAt, 0.55 * ss(t, 15, 17));
+        tell(this, t, local, [[0, hylasAt, 'n'], [4.7, poolAt, 'ne'], [8.6, herAt, 'se'], [15.2, shipAt, 'n']]);
+      } });
+  }
+
+  // ---- V. The Clashing Rocks: this one is played by the ship herself, as the scroll rows her through
+  {
+    const g = S.group(), RS = 20 * U, want = P(29.40, 41.52), road = S.road;
+    let kmR = 0, best = 1e9;
+    for (let i = 0; i < road.km.length; i++) { const d = Math.hypot(road.x[i] - want.x, -road.y[i] - want.z); if (d < best) { best = d; kmR = road.km[i]; } }
+    const mid = S.onRoad(kmR, new V()), a0 = S.onRoad(kmR - 6, new V()), b0 = S.onRoad(kmR + 6, new V());
+    const dir = new V(b0.x - a0.x, 0, b0.z - a0.z).normalize(), nor = new V(-dir.z, 0, dir.x), yaw = Math.atan2(-dir.z, dir.x);
+    const kmStop = S.stops[keyOf('Clashing Rocks') - 1].km, dEnd = kmStop - kmR;
+    const OPEN = 25 * U, SHUT = 11.5 * U, REST = 21.5 * U;
+    const rocks = [crowd(g, S.fig('rock_a')), crowd(g, S.fig('rock_b'))];
+    const dove = crowd(g, K.bird({ colour: C.white, wing: [0.86, 0.85, 0.82], beak: [0.9, 0.6, 0.3] }), 1, { wings: true }), feather = crowd(g, K.sliver(C.white), 1, { cast: false });
+    const spray = crowd(g, geo.spray, 16, { cast: false }), chips = crowd(g, K.sliver(C.wood), 3, { cast: false });
+    const foam = S.decal({ colour: [1.4, 1.4, 1.4], power: 0.5, inner: 0.1, ripple: 0.35 });
+    foam.position.set(mid.x, 0.3 * U, mid.z); foam.scale.setScalar(52 * U); g.add(foam);
+    const rockAt = new V(), doveAt = new V(), shipAt = new V(), q = new V(), bow = new V();
+    const state = { d: null, burst: -99, stern: -99 };
+    add({ key: keyOf('Clashing Rocks'), centre: mid, radius: 0.05, group: g, head: P(29.62, 42.05), headSpan: [-0.72, 0.30], span: [-0.92, 0.56], rest: 60, focus: mid,
+      leave() { state.d = null; state.burst = state.stern = -99; },
+      update({ local, p, fx, time }) {
+        const d = S.sail.km - kmR, beat = 1 - ss(d, -68, -60), clap = Math.abs(Math.sin(time * 1.25));
+        // how far apart they stand: beating while the sea is empty, open for the dove, shut behind it, open for the ship, shut on her stern, then still
+        let gap = lerp(OPEN, lerp(SHUT, OPEN, Math.pow(clap, 0.55)), beat);
+        gap = lerp(gap, SHUT, ss(d, -45, -42.5)); gap = lerp(gap, OPEN, ss(d, -42.5, -33));
+        gap = lerp(gap, SHUT, ss(d, 29, 33.5)); gap = lerp(gap, REST, ss(d, 33.5, 41));
+        if (state.d !== null) { if ((state.d < -42.5 && d >= -42.5) || (state.d < 33.5 && d >= 33.5)) state.burst = time; if (state.d < 33.5 && d >= 33.5) state.stern = time; }
+        state.d = d;
+        const since = Math.min(time - state.burst, beat > 0.5 ? (time * 1.25 % Math.PI) / 1.25 : 99), hit = clamp01(1 - since / 0.5);
+        fx.shake = Math.max(fx.shake, hit * p * (beat > 0.5 ? 0.35 : 1));
+        const jolt = 0.4 * U * hit * Math.sin(time * 40);
+        rocks.forEach((r, k) => { const side = k ? 1 : -1; r.put(0, mid.x + nor.x * side * gap, -1.2 * U + jolt, mid.z + nor.z * side * gap, yaw + (k ? 2.4 : 0.3), RS * p); });
+        foam.material.uniforms.uPower.value = (0.12 + 0.5 * hit) * p;
+        for (let k = 0; k < 16; k++) {
+          const f = since / (0.9 + 0.5 * rnd(k, 1)), on = f < 1 ? 1 - f : 0, along0 = (rnd(k, 2) - 0.5) * 26 * U, across = (rnd(k, 3) - 0.5) * 7 * U;
+          spray.put(k, mid.x + dir.x * along0 + nor.x * across, (16 + 16 * rnd(k, 4)) * U * 4 * f * (1 - f) * 0.5 + U, mid.z + dir.z * along0 + nor.z * across, k, (1.8 + 1.6 * rnd(k, 5)) * U * on * p);
+        }
+        // the dove: on the bow, then through the gap ahead of her, a tail feather the poorer
+        S.aboard(0.47, 0.21, 0, bow);
+        const fly = ss(d, -64, -40), rel = lerp(-42, 34, fly) + (dEnd - 22) * ss(d, -40, 12), ring = ss(d, -40, -24);
+        S.onRoad(kmR + rel, q);
+        const perch = 1 - ss(d, -66, -62), dx = q.x + Math.cos(time * 1.3) * 9 * U * ring, dz = q.z + Math.sin(time * 1.3) * 9 * U * ring, dy = (6 + 5 * Math.sin(Math.PI * fly) + 6 * ring) * U;
+        doveAt.set(lerp(dx, bow.x, perch), lerp(dy, bow.y, perch), lerp(dz, bow.z, perch));
+        dove.put(0, doveAt.x, doveAt.y, doveAt.z, lerp(yaw, time * 1.3 + Math.PI / 2 + Math.PI, 0) - ring * (time * 1.3 % TAU) + ring * Math.PI * 0.5, 5.2 * U * p * (0.55 + 0.45 * (1 - perch)), 0, -0.3 * ring);
+        dove.wing(0, 0.1, 1.5 * (1 - perch));
+        const drop = seg(d, -43, -27);
+        feather.put(0, mid.x + dir.x * 13 * U + 3 * U * Math.sin(time * 2.2), 8 * U * (1 - drop), mid.z + dir.z * 13 * U + 2 * U * Math.cos(time * 1.7), time * 2, 2.4 * U * p * (drop > 0 && drop < 1 ? 1 : 0), 0.5 * Math.sin(time * 3));
+        // the tip of her stern
+        const lost = (time - state.stern) / 1.1;
+        for (let k = 0; k < 3; k++) chips.put(k, mid.x + dir.x * (12 + 5 * k) * U * lost + nor.x * (k - 1) * 5 * U * lost, (10 + 4 * k) * U * 4 * lost * (1 - lost) + U, mid.z + dir.z * (12 + 5 * k) * U * lost + nor.z * (k - 1) * 5 * U * lost, k + time * 9, 2.2 * U * p * (lost > 0 && lost < 1 ? 1 : 0), time * 7);
+        above(rockAt, mid, 20 * U); above(shipAt, S.shipAt, 13 * U); doveAt.y += 3 * U;
+        const i = d < -64 ? 0 : d < -37 ? 1 : d < 37 ? 2 : 3, s = this.said ||= {};
+        s.i = i; s.at = [rockAt, doveAt, shipAt, rockAt][i]; s.side = ['ne', 'ne', 'se', 'nw'][i]; s.gap = 40;
+        this.say = local > -0.86 && local < 0.34 ? s : null;
+      } });
+  }
+
+  // ---- VI. Heraclea: the boar, and two graves
+  {
+    const g = S.group(), size = F;
+    const L0 = P(31.455, 41.315), M1 = P(31.50, 41.277), M2 = P(31.565, 41.267), RD = P(31.675, 41.262), T1 = P(31.512, 41.288), H1 = P(31.475, 41.30), H2 = P(31.49, 41.33);
+    const idmon = crowd(g, S.fig('idmon')), tiphys = crowd(g, S.fig('tiphys'));
+    const heroes = crowd(g, geo.hero, 2, { tints: TINTS.slice(1) }), boar = crowd(g, S.fig('boar')), reeds = crowd(g, K.reed(), 7), mounds = crowd(g, K.mound(), 2), oar = crowd(g, K.marker());
+    const dust = crowd(g, K.puff([0.62, 0.56, 0.46], 2), 5, { cast: false }), puffs = crowd(g, geo.smoke, 7, { cast: false });
+    const reedAt = [[31.64, 41.272], [31.665, 41.25], [31.69, 41.275], [31.705, 41.252], [31.63, 41.247], [31.72, 41.268], [31.67, 41.285]].map(q => P(...q));
+    const deck = new V(), stern = new V(), shipAt = new V(), boarAt = new V(), tipAt = new V(), ancAt = new V(), w = {}, v = {};
+    add({ key: keyOf('Heraclea'), centre: P(31.55, 41.28), radius: 0.05, group: g, berth: { to: L0, gap: 4 }, head: P(31.42, 41.80), rest: 60, focus: new V(),
+      update({ t, local, p, fx, time }) {
+        const s = size * p;
+        S.aboard(0.12, 0.10, 0, deck); S.aboard(-0.40, 0.11, 0, stern); gangway(g, 0.12, L0, p);
+        reedAt.forEach((q, k) => stand(reeds, k, q, k * 1.1, (7 + 2 * rnd(k, 1)) * U * p, { roll: 0.04 * Math.sin(time * 1.2 + k) + 0.15 * bump(t, 3.2, 4.3) * Math.sin(t * 7 + k) }));    // they stir in the wind, and shake as the boar breaks out of them
+        // the seer walks the meadow; the boar out of the reeds
+        const i0 = seg(t, 0.2, 1.6), down = seg(t, 4.5, 5.1) ** 2;
+        if (i0 < 1) leap(idmon, 0, deck, L0, i0, i0 > 0 ? s : 0, { from: SMALL });
+        else { along([[1.6, L0], [2.4, M1], [3.4, M2], [4.5, M2], [5.0, M1]], t, w); if (t > 4.5) { w.go = false; w.yaw = facing(M1, M2); } walk(idmon, 0, w, s * (1 - ss(t, 7.6, 8.6)), t, { pitch: 1.45 * down, lift: 0.13 * down }); }
+        along([[3.6, RD], [4.5, M2], [5.3, P(31.53, 41.255)], [5.9, P(31.555, 41.262)]], t, v);
+        const dead = ss(t, 6.0, 6.5);
+        boar.gait(0, (v.d || 0) / (6.5 * U) * TAU, v.go ? 0.6 : 0);                    // it runs on its own legs
+        boar.put(0, v.x, gy(v.x, v.z) + 7 * U * p * 0.2 * dead, v.z, v.yaw, 7 * U * p * ss(t, 3.5, 3.8) * (1 - ss(t, 8.2, 9.2)), 0, 1.5 * dead);
+        for (let k = 0; k < 5; k++) { const f = ((t - 3.6) * 2.2 + k / 5) % 1; dust.put(k, v.x - Math.cos(v.yaw) * (4 + 6 * f) * U, gy(v.x, v.z) + (1 + 3 * f) * U, v.z + Math.sin(v.yaw) * (4 + 6 * f) * U, k, 2 * U * p * (t > 3.6 && t < 5.4 ? 1 - f : 0)); }
+        above(boarAt, t < 4.5 ? v : M1, s);
+        // two of the crew run in with their spears; later they stand by the graves, and one goes back to take the helm
+        [H1, H2].forEach((home, k) => {
+          const f0 = seg(t, 0.9 + 0.5 * k, 2.3 + 0.5 * k), by = k ? P(31.60, 41.285) : P(31.585, 41.248), grave = k ? P(31.565, 41.30) : P(31.475, 41.262);
+          if (f0 < 1) { leap(heroes, k, deck, home, f0, f0 > 0 ? s : 0, { from: SMALL }); return; }
+          const marks = [[4.8, home], [5.9, by], [7.0, by], [8.4, grave]];
+          if (k) marks.push([14.6, grave], [16.0, L0]);
+          along(marks, t, w);
+          const f1 = k ? seg(t, 16.0, 17.4) : 0;
+          if (f1 > 0) leap(heroes, k, L0, stern, f1, f1 < 1 ? s : 0, { to: SMALL });
+          else walk(heroes, k, w, s, t + k, { pitch: -0.22 * ss(t, 8.6, 9.4) * (k ? 1 - ss(t, 14.4, 14.8) : 1), yaw: t > 8.4 && t < 14.6 ? facing(grave, M1) : undefined, turn: ss(t, 8.4, 9.0),
+            arms: [-1.3 * bump(t, 5.5, 7.0), 0] });                           // spears levelled at the boar
+          if (k) above(ancAt, f1 > 0 ? S.shipAt : w, s);
+        });
+        mounds.put(0, M1.x, M1.y - 0.3 * U, M1.z, 0.3, 5.2 * U * p * ss(t, 7, 9));
+        // the helmsman sickens, and is laid beside him
+        const t0 = seg(t, 9.4, 10.8), sick = seg(t, 12.0, 12.7) ** 2, weak = ss(t, 11.2, 11.9) * (1 - sick);
+        if (t0 < 1) leap(tiphys, 0, deck, L0, t0, t0 > 0 ? s : 0, { from: SMALL });
+        else { along([[10.8, L0], [11.9, T1]], t, w); walk(tiphys, 0, w, s * (1 - ss(t, 13.2, 14.0)), t, { pitch: 1.45 * sick - 0.16 * weak, lift: 0.13 * sick, tall: 1 - 0.14 * weak }); }   // he slows, stoops, and lies down
+        mounds.put(1, T1.x + 4 * U, T1.y - 0.3 * U, T1.z + U, 1.1, 5.2 * U * p * ss(t, 12.9, 14.4));
+        const plant = ss(t, 14.2, 14.9);
+        oar.put(0, T1.x + 4 * U, T1.y + (2.2 + 14 * (1 - plant)) * U, T1.z + U, 0.8, 8 * U * p * ss(t, 14.1, 14.4));
+        smoke(puffs, 0, 7, (M1.x + T1.x) / 2 + 2 * U, M1.y + 2 * U, M1.z + 4 * U, time, { on: p * ss(t, 9, 10.5), rise: 17 * U, size: 2.6 * U, wx: 0.3 });
+        above(tipAt, T1, s); above(shipAt, S.shipAt, 13 * U);
+        this.focus.copy(S.shipAt).lerp(M1, ss(t, 1.5, 3.4));
+        tell(this, t, local, [[0, shipAt, 'ne'], [3.3, boarAt, 'se'], [9.6, tipAt, 'sw'], [14.6, ancAt, 'e']]);
+      } });
+  }
+
+  // ---- VII. Thermodon: the Amazons ride out, the Chalybes work their iron, and the wind takes her by
+  {
+    const g = S.group();
+    const R0 = P(36.34, 41.20), R1 = P(36.60, 41.265), spots = [0, 1, 2, 3, 4].map(k => P(36.665 + 0.066 * k, 41.322 - 0.006 * k));
+    const forges = [[37.43, 41.058], [37.52, 41.032], [37.655, 41.03]].map(q => P(...q)), plain = P(36.80, 41.29), works = P(37.52, 41.045);
+    const riders = crowd(g, S.fig('amazon'), 5), arrows = crowd(g, K.dart([0.30, 0.24, 0.18], 0), 5, { cast: false }), splash = crowd(g, geo.spray, 5, { cast: false });
+    const furnaces = crowd(g, K.furnace(), 3), smiths = crowd(g, S.fig('smith'), 3), sparks = crowd(g, K.glint(C.flame, 1), 12, { cast: false });
+    const puffs = crowd(g, K.puff([0.62, 0.60, 0.58], 5), 21, { cast: false }), gusts = crowd(g, K.sliver([0.97, 0.97, 0.95]), 8, { cast: false });
+    const paths = spots.map(q => new K.Path([R0, R1, q])), w = {}, from = new V(), to = new V(), ridersAt = new V(), forgeAt = new V(), shipAt = new V();
+    add({ key: keyOf('Thermodon'), centre: P(37.0, 41.2), radius: 0.075, group: g, head: P(37.08, 41.76), rest: 60, focus: new V(),
+      update({ t, local, p, fx, time }) {
+        const s = 8 * U * p, pace = 30 * U;
+        // the riders come down the plain in file and line the shore; volley after volley falls short of her
+        riders.count; spots.forEach((q, k) => {
+          const path = paths[4 - k], d = pace * (t - 0.2 - 0.32 * k), there = d >= path.length, n = Math.floor((t - 3.4 - 0.12 * k) / 1.6), f = (t - 3.4 - 0.12 * k) / 1.6 - n;
+          path.at(Math.max(d, 0), w);
+          const home = spots[4 - k];
+          riders.gait(k, Math.max(d, 0) / (2.2 * 8 * U) * TAU + k, there ? 0 : 0.7);          // the horses gallop on their own legs
+          riders.put(k, w.x, gy(w.x, w.z), w.z, turnTo(w.yaw, facing(home, S.shipAt), ss(d - path.length, 0, 14 * U)), s * (d > 0 ? 1 : 0));      // they rein in facing the sea
+          if (k === 2) above(ridersAt, w, s * 1.3);
+          // its arrow
+          from.set(home.x, gy(home.x, home.z) + s * 1.1, home.z); to.copy(home).lerp(S.shipAt, 0.52 + 0.08 * rnd(k, n + 2)); to.y = 0;
+          const fl = clamp01((f - 0.18) / 0.5), on = there && n >= 0 && f > 0.18 && fl < 1;
+          const ax = lerp(from.x, to.x, fl), az = lerp(from.z, to.z, fl), ay = lerp(from.y, to.y, fl) + 9 * U * 4 * fl * (1 - fl), climb = (to.y - from.y) / from.distanceTo(to) + 36 * U * (1 - 2 * fl) / from.distanceTo(to);
+          arrows.put(k, ax, ay, az, facing(from, to), on ? 5.5 * U * p : 0, Math.atan(climb));
+          const sp = clamp01((f - 0.68) / 0.25);
+          splash.put(k, to.x, 1.2 * U * sp, to.z, k, there && n >= 0 && sp > 0 && sp < 1 ? 2.2 * U * p * (1 - sp) : 0);
+        });
+        // the forges: smoke on the wind, hammers on the anvils
+        const fair = ss(t, 11.5, 13.5);                                        // sparks fly as each hammer lands
+        forges.forEach((q, k) => {
+          const y = gy(q.x, q.z), cyc = beat(t, 1.3, k * 0.37), hit = blow(cyc), hx = q.x + 4.5 * U, hz = q.z + 9.5 * U;
+          furnaces.put(k, q.x, y - 0.4 * U, q.z, -Math.PI / 2, 7 * U * p);
+          smiths.gait(k, 0, 0); smiths.arms(k, -1.5 * hit, 0);                       // the hammer arm comes down on the anvil
+          smiths.put(k, hx, gy(hx, hz), hz, Math.PI * 0.75, 11 * U * p, -0.14 * hit);
+          for (let j = 0; j < 4; j++) { const f = ((cyc - 0.6 + 1) % 1) * 3.2 + j * 0.06, an = j * 1.7 + k; sparks.put(k * 4 + j, q.x + (0.5 + Math.cos(an) * 5 * f) * U, y + (2 + 9 * f * (1 - f * 0.6)) * U, q.z + (8.5 + Math.sin(an) * 4 * f) * U, 0, f < 1 ? 0.75 * U * p * (1 - f) : 0); }
+          smoke(puffs, k * 7, 7, q.x, y + 9 * U, q.z, time, { on: p, rise: 18 * U, size: 3.3 * U, wx: 0.5 + 1.1 * fair, seed: k * 0.31 });
+        });
+        // a fair wind
+        fx.wind = Math.max(fx.wind, 0.95 * fair * p);
+        for (let k = 0; k < 8; k++) {
+          const f = (time * 0.55 + rnd(k, 1)) % 1;
+          gusts.put(k, S.shipAt.x + (f - 0.5) * 130 * U, (1.5 + 9 * rnd(k, 2)) * U, S.shipAt.z + (rnd(k, 3) - 0.45) * 60 * U, 0, 7 * U * p * fair * Math.sin(Math.PI * f), 0, 0, 0.35);
+        }
+        above(forgeAt, forges[1], 14 * U); above(shipAt, S.shipAt, 13 * U);
+        this.focus.copy(plain).lerp(works, ss(t, 5.8, 7.6)).lerp(S.shipAt, ss(t, 11.8, 13.6));
+        if (Math.abs(local) < 0.34) fx.aim = this.focus;
+        tell(this, t, local, [[0, ridersAt, 'sw'], [6, forgeAt, 's', 30], [12, shipAt, 'n']]);
+      } });
+  }
+
+  // ---- VIII. The Isle of Ares: bronze feathers, a roof of shields, four men on a rock
+  {
+    const g = S.group(), IS = P(38.53, 40.99), isle = 4.4 * U;
+    const rock = crowd(g, S.fig('islet')), men = crowd(g, S.fig('castaway'), 4, { tints: TINTS.slice(2) });
+    const birds = crowd(g, K.bird({ colour: [0.20, 0.19, 0.2], wing: [0.5, 0.36, 0.17], tip: C.bronze, beak: C.bronze, wingRough: 0.35 }), 7, { wings: true }), darts = crowd(g, K.dart(C.bronze, 0.3), 14, { cast: false });
+    const shields = S.crowd(K.shield(), 14, { parent: S.ship });
+    const menAt = [[-2.6, 1.4], [0.6, 2.4], [2.9, -0.6], [-0.4, -2.2]], birdAt = [...Array(7)].map(() => new V()), q = new V(), hit = new V(), top = new V(), shipAt = new V(), isleAt = new V(), deck = new V();
+    for (let k = 0; k < 7; k++) birds.wing(k, k * 0.37, 1);
+    add({ key: keyOf('Isle of Ares'), centre: P(38.47, 41.05), radius: 0.05, group: g, berth: { to: IS, gap: 2.5, rock: 6.5 }, also: [shields.mesh], crowds: [shields], head: P(38.46, 41.44), rest: 60, focus: new V(),
+      update({ t, local, p, fx, time }) {
+        const s = 0.86 * F * p, away = ss(t, 9.2, 12), roofUp = k => ss(t, 4.6 + 0.12 * k, 5.3 + 0.12 * k) * (1 - ss(t, 11.3 + 0.1 * k, 12.2 + 0.1 * k));
+        rock.put(0, IS.x, -0.3 * U, IS.z, 0.7, isle * p);
+        // the birds wheel over her, stoop one after another, and let fly
+        for (let k = 0; k < 7; k++) {
+          const an = time * 0.85 + k * TAU / 7, dive = Math.max(bump(t, 0.8 + 0.5 * k, 2.6 + 0.5 * k), t < 8.6 ? bump(t, 5.0 + 0.5 * k, 6.8 + 0.5 * k) : 0);
+          const r = (18 + 3 * Math.sin(k * 2.3)) * U * (1 - 0.72 * dive) + away * 90 * U, h = lerp((18 + 3.5 * Math.sin(k * 1.7 + time * 0.6)) * U, 8.5 * U, dive) + away * 22 * U;
+          birdAt[k].set(S.shipAt.x + Math.cos(an) * r + away * 60 * U, h, S.shipAt.z + Math.sin(an) * r - away * 50 * U);
+          birds.put(k, birdAt[k].x, birdAt[k].y, birdAt[k].z, Math.atan2(-Math.cos(an), -Math.sin(an)), 7.5 * U * p * (1 - ss(t, 11.2, 12.4)), -0.5 * dive * Math.cos(Math.PI * seg(t % 4.2, 0.8, 2.6)), -0.35);
+        }
+        for (let j = 0; j < 14; j++) {
+          const k = j % 7, round = j < 7 ? 0 : 1, at = 0.8 + 0.5 * k + 4.2 * round + 0.9, f = (t - at) / 0.42, roofed = roofUp(Math.floor((0.5 + 0.45 * (rnd(j, 1) - 0.5)) * 7)) > 0.6;
+          S.aboard(-0.30 + 0.6 * rnd(j, 1), roofed ? 0.165 : 0.02, (rnd(j, 2) - 0.5) * (roofed ? 0.08 : 0.5), hit);
+          if (f < 0 || t > 9.6) { darts.hide(j); continue; }
+          if (f < 1) { q.copy(birdAt[k]).lerp(hit, f); darts.put(j, q.x, q.y, q.z, facing(birdAt[k], hit), 4.6 * U * p, Math.atan2(hit.y - birdAt[k].y, Math.hypot(hit.x - birdAt[k].x, hit.z - birdAt[k].z))); }
+          else if (roofed) { const b = (f - 1) / 1.3, side = rnd(j, 3) > 0.5 ? 1 : -1; darts.put(j, hit.x + side * 9 * U * b, hit.y + 6 * U * 4 * b * (1 - b) * 0.6 - hit.y * b, hit.z + 5 * U * b, j + time * 14, b < 1 ? 4.6 * U * p : 0, time * 11); }
+          else darts.put(j, hit.x, hit.y + 1.2 * U, hit.z, j, 4.6 * U * p * (1 - seg(f, 4, 6)), -1.2);     // it stands in the sea, or the deck
+        }
+        // the roof of shields: when they shout, the whole roof is thrust up together, again and again
+        const noise = ss(t, 7.3, 7.9) - ss(t, 10, 10.8), thrust = 0.5 - 0.5 * Math.cos((t - 7.3) * 4.2);
+        for (let i = 0; i < 14; i++) {
+          const col = i >> 1, side = i & 1 ? 1 : -1, up = roofUp(col);
+          shields.put(i, -0.33 + 0.105 * col, lerp(0.075, 0.152, up) + 0.014 * noise * thrust, side * 0.036, 0, 0.055 * up * p, 0, side * 0.5);
+        }
+        // the castaways: they wave from the first, and are taken off when the sky is clear
+        S.aboard(-0.05, 0.10, 0, deck); gangway(g, -0.05, IS, p * ss(t, 11.2, 12.2), { r: 3.8 * U, y: isle * 0.80 });
+        menAt.forEach(([dx, dz], k) => {
+          q.set(IS.x + dx * U, isle * 0.86, IS.z + dz * U);
+          const f = seg(t, 12.2 + 0.7 * k, 13.8 + 0.7 * k);
+          if (f > 0) leap(men, k, q, deck, f, f < 1 ? s : 0, { to: SMALL });
+          else { men.gait(k, 0, 0); men.arms(k, HAIL + wave(time, k), k % 2 ? HAIL + wave(time, k + 2) : 0); men.put(k, q.x, q.y, q.z, facing(q, S.shipAt), s); }
+        });
+        above(top, S.shipAt, 24 * U); above(shipAt, S.shipAt, 9 * U); isleAt.set(IS.x, isle + s, IS.z);
+        this.focus.copy(S.shipAt).lerp(IS, 0.6 * ss(t, 10.4, 12));
+        tell(this, t, local, [[0, top, 'ne'], [4.6, shipAt, 'nw'], [10.6, isleAt, 'se']]);
+      } });
+  }
+
+  // ---- IX. Phasis: Prometheus on his crag, the reeds at the river's mouth, and the land of gold
+  {
+    const g = S.group(), CR = P(42.10, 42.72), crag = 25 * U, base = CR.y - 3 * U, out = new V(-0.34, 0, 0.94), plain = P(42.18, 42.27), mouth = P(41.69, 42.165);
+    const rock = crowd(g, S.fig('crag'));
+    const links = K.chain([0, 0.82, 0.43], [-0.34, 1.22, 0.86], 0.10).merge(K.chain([0, 0.82, -0.43], [-0.34, 1.22, -0.86], 0.10), K.at()).done({ shade: 0 });
+    const titan = crowd(g, S.fig('prometheus')), chains = crowd(g, links), eagle = crowd(g, K.bird({ colour: [0.27, 0.18, 0.11], head: [0.92, 0.9, 0.84], tail: [0.92, 0.9, 0.84], beak: C.gold }), 1, { wings: true });
+    const reeds = crowd(g, K.reed(), 20), glints = crowd(g, K.glint(C.gold, 1), 36, { cast: false });
+    const reedAt = [...Array(20)].map((_, k) => k < 9 ? P(41.655 + 0.07 * (rnd(k, 1) - 0.5) + 0.02 * (k % 3), 42.03 + 0.036 * k) : P(41.50 + 0.36 * rnd(k, 2), 42.17 + (k % 2 ? 1 : -1) * (0.06 + 0.05 * rnd(k, 3))));
+    const goldAt = [...Array(36)].map((_, k) => P(41.74 + 1.15 * rnd(k, 4), 42.04 + 0.47 * rnd(k, 5)));
+    // how far the face of the crag stands out towards the sea, where his feet are and where his shoulders are: he is set
+    // against it, leaning back as it leans, and not sunk into it
+    const cragPos = S.fig('crag').attributes.position, CY = Math.cos(0.9), SY = Math.sin(0.9);
+    const faceAt = (y0, y1) => {
+      let far = 0;
+      for (let k = 0; k < cragPos.count; k++) {
+        const x = cragPos.getX(k), y = cragPos.getY(k), z = cragPos.getZ(k), wx = x * CY + z * SY, wz = -x * SY + z * CY;      // turned as put() turns it
+        if (y > y0 && y < y1 && Math.abs(wx * out.z - wz * out.x) < 0.16) far = Math.max(far, wx * out.x + wz * out.z);
+      }
+      return far;
+    };
+    const feet = faceAt(0.28, 0.46) + 0.025, shoulders = faceAt(0.74, 0.92) + 0.025, lean = Math.max(0, Math.atan2(feet - shoulders, 0.48));
+    const hang = new V(CR.x + out.x * crag * feet, base + crag * 0.36, CR.z + out.z * crag * feet), faceOut = Math.atan2(-out.z, out.x);
+    const titanAt = new V(), shipAt = new V(), plainAt = new V(), e = new V();
+    eagle.wing(0, 0.2, 0.55);
+    add({ key: keyOf('Phasis'), centre: P(41.85, 42.45), radius: 0.085, group: g, head: P(41.33, 42.70), rest: 60, focus: new V(),
+      update({ t, local, p, fx, time }) {
+        rock.put(0, CR.x, base, CR.z, 0.9, crag * p);
+        // the eagle comes for him, again and again
+        const cyc = (t % 6.5) / 6.5, stoop = Math.pow(bump(cyc, 0.42, 0.95), 0.8), an = time * 0.75;
+        e.set(hang.x + out.x * 20 * U + Math.cos(an) * 19 * U, hang.y + 22 * U, hang.z + out.z * 20 * U + Math.sin(an) * 19 * U).lerp(titanAt.set(hang.x + out.x * 5 * U, hang.y + 9 * U, hang.z + out.z * 5 * U), stoop);
+        eagle.put(0, e.x, e.y, e.z, turnTo(Math.atan2(-Math.cos(an), -Math.sin(an)), faceOut + Math.PI, stoop), 12 * U * p, -0.3 * stoop, -0.3 * (1 - stoop));
+        titan.gait(0, 0, 0); titan.arms(0, 0, 0);
+        titan.put(0, hang.x, hang.y, hang.z, faceOut, 15 * U * p, lean);
+        chains.put(0, hang.x, hang.y, hang.z, faceOut, 15 * U * p, lean);
+        above(titanAt, hang, 17 * U);
+        // dusk; the sail comes down; she lies among the reeds
+        const dusk = ss(t, 4.6, 7.6);
+        fx.night = Math.max(fx.night, 0.22 * dusk * p); fx.furl = Math.max(fx.furl, ss(t, 5, 7) * p);
+        reedAt.forEach((q, k) => stand(reeds, k, q, k * 1.9, (6.5 + 3 * rnd(k, 6)) * U * p * ss(t, 4.8 + 2.4 * rnd(k, 7), 6.2 + 2.4 * rnd(k, 7)), { roll: 0.13 * Math.sin(time * 1.4 + k) }));
+        // this is Colchis: the gold of it catches the last light
+        const shine = ss(t, 9.6, 11.5);
+        goldAt.forEach((q, k) => glints.put(k, q.x, q.y + 1.2 * U, q.z, k * 1.9, 1.5 * U * p * shine * Math.pow(Math.max(0, Math.sin(time * (1.6 + rnd(k, 8)) + k * 1.7)), 6)));
+        above(shipAt, S.shipAt, 13 * U); above(plainAt, plain, 3 * U);
+        this.focus.copy(hang).lerp(mouth, ss(t, 4.4, 6)).lerp(plain, ss(t, 10.2, 12));
+        tell(this, t, local, [[0, titanAt, 'e'], [4.6, shipAt, 'n'], [10.5, plainAt, 'se', 30]]);
+      } });
+  }
+
+  // ---- X. Aia: the bulls, the dragon's teeth, the dragon, the Fleece
+  let aiaDone = false;
+  {
+    const g = S.group(), size = F, bs = 8.5 * U, tree = 15 * U;
+    const KD = P(42.25, 42.44), M0 = P(42.33, 42.428), MJ = P(42.285, 42.375), J0 = P(41.80, 42.185), JK = P(42.235, 42.385), JF = P(42.475, 42.30), FLD = P(42.31, 42.30), JW = P(42.065, 42.28), MF = P(42.19, 42.375);
+    const OKP = P(42.665, 42.375), OM = P(42.575, 42.365), OJ = P(42.60, 42.335), run1 = P(42.30, 42.225), run2 = P(41.83, 42.19);
+    const lats = [42.345, 42.30, 42.255], lonW = 42.12, lonE = 42.50, rows = lats.map((la, k) => k % 2 ? [P(lonW, la), P(lonE, la)] : [P(lonE, la), P(lonW, la)]);
+    const path = new K.Path(rows.flat()), rowAt = rows.map((_, k) => [path.s[k * 2], path.s[k * 2 + 1]]);
+    const dais = crowd(g, K.dais()), king = crowd(g, S.fig('aeetes'));
+    const medea = crowd(g, S.fig('medea'));
+    const jason = crowd(g, S.fig('jason_plain'));
+    const bulls = crowd(g, S.fig('bull'), 2), breath = crowd(g, K.flame(), 2, { cast: false }), plough = crowd(g, K.plough()), teeth = crowd(g, K.sliver(C.white), 6, { cast: false });
+    const men = crowd(g, S.fig('earthborn'), 9), stone = crowd(g, S.fig('stone'));
+    const oak = crowd(g, S.fig('oak')), body = crowd(g, S.fig('dragon_coil'), 22), headC = crowd(g, S.fig('dragon_head')), fleece = crowd(g, K.fleece(), 1, { cast: false }), charm = crowd(g, K.glint([0.9, 0.6, 1.0], 1), 14, { cast: false });
+    const furrows = lats.map(() => { const d = S.decal({ colour: [0.46, 0.37, 0.28], power: 0.95, inner: 0.5, square: true }); g.add(d); return d; });
+    const menAt = lats.flatMap((la, r) => [42.20, 42.31, 42.42].map(lo => P(lo + 0.012 * r, la)));
+    const kingAt = new V(), medeaAt = new V(), teamAt = new V(), menMid = new V(), dragonAt = new V(), jasonAt = new V(), deck = new V(), bough = new V(), nose = new V(), q = new V(), tip = new V(), w = {}, v = {}, T = {}, T2 = {};
+    const treeYaw = 2.3;                                                       // the bough the Fleece hangs on reaches west, towards whoever comes for it
+    bough.set(OKP.x + Math.cos(treeYaw) * 0.52 * tree + Math.sin(treeYaw) * 0.14 * tree, OKP.y + 0.86 * tree, OKP.z - Math.sin(treeYaw) * 0.52 * tree + Math.cos(treeYaw) * 0.14 * tree);
+    add({ key: keyOf('Aia'), centre: P(42.36, 42.32), radius: 0.075, group: g, head: P(42.22, 42.80), rest: 80, focus: new V(),
+      leave() { aiaDone = false; },
+      update({ t, local, p, fx, time }) {
+        const s = size * p, south = facing(KD, FLD);
+        S.aboard(0.34, 0.10, 0, deck); gangway(g, 0.28, run2, p);
+        // the king and his terms
+        dais.put(0, KD.x, KD.y, KD.z, south, 6 * U * p);
+        const rage = ss(t, 34, 35);
+        king.arms(0, 0, 1.3 * (ss(t, 3.6, 4.4) - ss(t, 5.4, 6.2)));            // he stretches his arm towards the field as he names the task
+        king.put(0, KD.x, KD.y + 6 * U * p * 0.44, KD.z, turnTo(turnTo(south, facing(KD, JK), ss(t, 2.6, 3.4) - ss(t, 4.8, 5.6)), facing(KD, run2), rage), s * 1.08);
+        above(kingAt, KD, 6 * U * 0.44 + s);
+        // Medea: to his side with her charm, then to the dragon
+        along([[7.2, M0], [8.4, MJ], [11.5, MJ], [13, MF], [27, MF], [30, OM], [33.8, OM], [36.0, run1], [37.7, run2]], t, w);
+        const mOn = seg(t, 37.7, 39.1), give = ss(t, 8.6, 9.3) - ss(t, 10.9, 11.4), sing = ss(t, 30.4, 31.2) - ss(t, 32.4, 33.2);
+        if (mOn > 0) leap(medea, 0, run2, deck, mOn, mOn < 1 ? s : 0, { to: SMALL });
+        else walk(medea, 0, w, s * 0.97, t + 2, { yaw: t < 7.2 ? south : t > 8.4 && t < 11.5 ? facing(MJ, JK) : t > 13 && t < 27 ? facing(MF, FLD) : t > 30 && t < 33.8 ? facing(OM, OKP) : undefined,
+          turn: t < 7.2 ? 1 : t < 11.5 ? ss(t, 8.4, 9.0) : t < 27 ? ss(t, 13, 13.6) : ss(t, 30, 30.6),
+          arms: [1.25 * give + 2.2 * sing, 1.25 * give + 2.2 * sing] });       // she holds the ointment out to him; later she lifts her arms to the dragon and sings
+        above(medeaAt, w, s);
+        for (let k = 0; k < 14; k++) {                                         // her charm: first round Jason, then drifting to the dragon's eyes
+          const a1 = ss(t, 8.6, 9.2) - ss(t, 10.9, 11.4), a2 = ss(t, 30.4, 31) - ss(t, 32.2, 32.8), an = time * 3 + k * TAU / 14, f = (time * 0.6 + k / 14) % 1;
+          if (a1 > 0) charm.put(k, JK.x + Math.cos(an) * 5 * U, JK.y + (2 + 11 * ((k / 14 + time * 0.4) % 1)) * U, JK.z + Math.sin(an) * 5 * U, 0, 0.8 * U * p * a1);
+          else if (a2 > 0) charm.put(k, lerp(OM.x, nose.x, f) + Math.sin(an) * 2 * U, lerp(OM.y + s, nose.y, f) + 3 * U * Math.sin(Math.PI * f), lerp(OM.z, nose.z, f) + Math.cos(an) * 2 * U, 0, 0.8 * U * p * a2 * Math.sin(Math.PI * f));
+          else charm.hide(k);
+        }
+        // the bulls: they wait snorting fire, charge him, and are put to the plough
+        const d = path.length * seg(t, 14.6, 19), yoked = ss(t, 14, 14.6), loose = ss(t, 19, 19.6);
+        path.at(d, T); path.at(Math.max(0, d - 5 * U), v); path.at(Math.min(path.length, d + 5 * U), T2);
+        const teamYaw = d > 0 && d < path.length ? facing(v, T2) : T.yaw, fwdX = Math.cos(teamYaw), fwdZ = -Math.sin(teamYaw);
+        above(teamAt, T, s);
+        for (let k = 0; k < 2; k++) {
+          const side = k ? 1 : -1, wait = P(42.60, 42.30 + side * 0.028), meet = P(42.515, 42.30 + side * 0.022), after = P(42.575, 42.255 + side * 0.03);
+          let x, z, yaw, pitch = 0, run = 0;
+          if (t < 14) { const c = ss(t, 12.6, 13.9); x = lerp(wait.x, meet.x, c); z = lerp(wait.z, meet.z, c); yaw = facing(wait, meet); run = c > 0 && c < 1 ? 1 : 0; }
+          else if (t < 19) { const tx = T.x + fwdX * 6 * U - fwdZ * side * 3.3 * U, tz = T.z + fwdZ * 6 * U + fwdX * side * 3.3 * U; x = lerp(meet.x, tx, yoked); z = lerp(meet.z, tz, yoked); yaw = turnTo(facing(wait, meet), teamYaw, yoked); run = d > 0 ? 0.6 : 0; }
+          else { const tx = T.x + fwdX * 6 * U - fwdZ * side * 3.3 * U, tz = T.z + fwdZ * 6 * U + fwdX * side * 3.3 * U, c = ss(t, 19.4, 22); x = lerp(tx, after.x, c); z = lerp(tz, after.z, c); yaw = c > 0 && c < 1 ? facing({ x: tx, z: tz }, after) : c < 1 ? teamYaw : Math.PI; run = c > 0 && c < 1 ? 0.6 : 0; }
+          bulls.gait(k, time * 9 + k * 2, 0.55 * Math.min(1, run));                // they go on their own legs
+          bulls.put(k, x, gy(x, z), z, yaw, bs * p, pitch);
+          const hot = (1 - ss(t, 14.0, 14.5)) * (0.75 + 0.25 * Math.sin(time * 9 + k * 2) + 0.9 * (ss(t, 12.6, 13) - ss(t, 13.9, 14.3)));
+          breath.put(k, x + Math.cos(yaw) * bs * 0.98, gy(x, z) + bs * 0.50, z - Math.sin(yaw) * bs * 0.98, yaw, 5.5 * U * p * hot, -Math.PI / 2 - 0.1, 0, 1.2 + 0.4 * Math.sin(time * 21 + k));
+        }
+        plough.put(0, T.x - fwdX * 3 * U, gy(T.x, T.z), T.z - fwdZ * 3 * U, teamYaw, 9 * U * p * yoked);
+        rows.forEach(([from, to], k) => {
+          const f = clamp01((d - rowAt[k][0]) / (rowAt[k][1] - rowAt[k][0])), m = furrows[k], len = Math.abs(to.x - from.x) * f, cx = from.x + (to.x - from.x) * f / 2;
+          m.visible = f > 0.01;
+          m.position.set(cx, Math.max(gy(cx, from.z), gy(from.x, from.z)) + 0.3 * U, from.z); m.scale.set(len + 2 * U, 1, 3.2 * U);
+          m.material.uniforms.uPower.value = 0.95 * p * (1 - 0.5 * ss(t, 27, 30));
+        });
+        // Jason: before the king, against the bulls, behind the plough, among the earthborn, and at the oak
+        const j0 = seg(t, 0.2, 1.6), took = ss(t, 33.2, 34), jOn = seg(t, 37.3, 38.7);
+        const jm = [[1.6, J0], [3.6, JK], [11.6, JK], [13.0, JF], [14.6, JF]];
+        if (t < 14.6) along(jm, t, w);
+        else if (t < 19) { w.x = T.x - fwdX * 12 * U; w.z = T.z - fwdZ * 12 * U; w.yaw = teamYaw; w.go = d > 0 && d < path.length; w.d = d; w.v = path.length / 4.4; w.near = undefined; }
+        else along([[19, rows[2][1]], [19.9, JW], [27, JW], [30.3, OJ], [32.6, OJ], [33.3, P(42.628, 42.352)], [34.0, P(42.628, 42.352)], [36.0, run1], [37.3, run2]], t, w);
+        // his arms: out to the bulls' horns and then on the plough; back and over to throw the stone; up to the bough, and holding the Fleece high
+        const grip = ss(t, 13.5, 14.1) - ss(t, 19.0, 19.5), cast = 2.7 * ss(t, 21.3, 22.0) - 2.1 * ss(t, 22.0, 22.25) - 0.6 * ss(t, 22.7, 23.5), hold = 2.75 * took;
+        const arms = [1.05 * grip + cast + hold, 1.05 * grip + hold];
+        if (j0 < 1) leap(jason, 0, deck, J0, j0, j0 > 0 ? s : 0, { from: SMALL });
+        else if (jOn > 0) leap(jason, 0, run2, deck, jOn, jOn < 1 ? s : 0, { to: SMALL, arms });
+        else walk(jason, 0, w, s, t, { yaw: t > 3.6 && t < 11.6 ? facing(JK, KD) : t > 13 && t < 14.6 ? 0 : t > 19.9 && t < 27 ? 0 : undefined, turn: t < 11.6 ? ss(t, 3.6, 4.2) : t < 14.6 ? ss(t, 13, 13.5) : ss(t, 19.9, 20.5), arms });
+        above(jasonAt, j0 < 1 ? J0 : w, s * 1.2);
+        for (let k = 0; k < 6; k++) { const f = (t * 2.2 + k / 6) % 1; teeth.put(k, w.x - fwdX * 5 * U * f + fwdZ * (k % 2 ? 2 : -2) * U * f, gy(w.x, w.z) + (7 + 3 * 4 * f * (1 - f) - 7 * f) * U, w.z - fwdZ * 5 * U * f - fwdX * (k % 2 ? 2 : -2) * U * f, k, t > 14.7 && t < 19 ? 0.9 * U * p : 0); }
+        // the earthborn: up out of the furrows, and at each other's throats when the stone lands among them
+        let mx = 0, mz = 0;
+        menAt.forEach((at, k) => {
+          const up = ss(t, 19.4 + 0.18 * k, 20.6 + 0.18 * k), foe = k === 8 ? menAt[7] : menAt[k % 2 ? k - 1 : k + 1], brawl = ss(t, 22.9, 23.6), down = seg(t, 24 + 0.28 * k, 24.65 + 0.28 * k), gone = ss(t, 26.4, 27.4);
+          const march = 3 * U * ss(t, 21.2, 22) * (1 - brawl), x = at.x - march + (foe.x - at.x) * 0.12 * brawl, z = at.z + (foe.z - at.z) * 0.12 * brawl, yaw = turnTo(Math.PI, facing(at, foe), brawl);
+          const tall = s * 0.95 * (up > 0 ? 1 : 0) * (1 - gone), mine = beat(t - 23.4, 1.3, 0.31 * k + (k % 2 ? 0.5 : 0));
+          q.set(x, 0, z);
+          if (down > 0) fallen(men, k, q, yaw, tall, down, { arm: -1.25 * (1 - down) });                      // one by one they go down, and the earth takes them back
+          else if (brawl > 0) fight(men, k, q, yaw, tall, mine, (mine + 0.5) % 1, brawl, { thrust: true });   // spears levelled at each other
+          else { men.gait(k, march / Math.max(0.8 * s, 1e-9) * TAU + k, march > 0.05 * U && march < 2.95 * U ? 0.4 : 0); men.arms(k, 0, 0); men.put(k, x, gy(x, z), z, Math.PI, tall, 0, 0, Math.max(up, 0.02)); }
+          mx += x / 9; mz += z / 9;
+        });
+        above(menMid, q.set(mx, 0, mz), s);
+        const th = seg(t, 22, 22.9);
+        stone.put(0, lerp(JW.x, FLD.x, th), lerp(JW.y, FLD.y, th) + s + 16 * U * 4 * th * (1 - th), lerp(JW.z, FLD.z, th), th * 7, 2.4 * U * p * (th > 0 && t < 26.4 ? 1 : 0), th * 5);
+        // the oak, the dragon wound about it, and the Fleece on its bough
+        const dusk = ss(t, 27, 29.6), asleep = ss(t, 31, 32.4), wake = 1 - asleep;
+        fx.night = Math.max(fx.night, 0.25 * dusk * p);
+        oak.put(0, OKP.x, OKP.y - 0.5 * U, OKP.z, treeYaw, tree * p);
+        const west = facing(OKP, OM), hx = OKP.x + Math.cos(west) * tree * 0.52 + Math.sin(time * 1.1) * 3 * U * wake, hz = OKP.z - Math.sin(west) * tree * 0.52 + Math.cos(time * 0.9) * 2.5 * U * wake - 5 * U;
+        nose.set(hx, lerp(gy(hx, hz) + 1.8 * U, OKP.y + tree * (0.50 + 0.05 * Math.sin(time * 1.6)), wake), hz);
+        for (let k = 0; k < 22; k++) {
+          const f = k / 21, coil = Math.min(f / 0.76, 1), an = coil * 2.7 * TAU + 0.6, r = tree * (0.20 - 0.07 * coil);
+          q.set(OKP.x + Math.cos(an) * r, OKP.y + tree * (0.02 + 0.60 * coil * coil), OKP.z + Math.sin(an) * r);
+          if (k === 0) tip.copy(q);
+          if (f > 0.76) { const n = (f - 0.76) / 0.24; q.lerp(nose, n); q.y += Math.sin(Math.PI * n) * 2.5 * U * wake; }
+          body.put(k, q.x, q.y, q.z, an, (1.25 + 0.95 * Math.sin(Math.PI * Math.min(1, 0.25 + f))) * U * p);
+        }
+        headC.put(0, nose.x, nose.y, nose.z, west + 0.35 * Math.sin(time * 0.8) * wake, 8.5 * U * p, -0.25 * asleep - 0.1, 0.5 * asleep);
+        above(dragonAt, nose, 6 * U);
+        // he lifts it down, and they run for the ship
+        const fx0 = lerp(bough.x, w.x, took), fz0 = lerp(bough.z, w.z, took), fy0 = lerp(bough.y, gy(w.x, w.z) + s * 1.5, took);
+        fleece.put(0, fx0, fy0, fz0, lerp(treeYaw, w.yaw + Math.PI / 2, took), 9 * U * p * (jOn > 0.6 ? 0 : 1), 0, 0.03 * Math.sin(time * 1.3));
+        if (!arguments[0].dry) aiaDone = t > 39.2;
+        this.focus.copy(KD).lerp(FLD, ss(t, 11.5, 13)).lerp(OKP, ss(t, 27.5, 30)).lerp(S.shipAt, 0.8 * ss(t, 34.5, 37.5));
+        if (Math.abs(local) < 0.34) fx.aim = this.focus;
+        tell(this, t, local, [[0, kingAt, 'ne'], [7, medeaAt, 'ne'], [11.6, teamAt, 's', 60], [19.2, menMid, 's', 60], [27.2, dragonAt, 'nw'], [32.6, jasonAt, 'sw']]);
+      } });
+  }
+
+  // ---- Afterword: what lies behind the tale
+  {
+    const g = S.group(), rivers = Object.values(S.rivers).map(r => r.map(([x, y]) => new V(x, gy(x, -y), -y)));
+    const glints = crowd(g, K.glint(C.gold, 1), 66, { cast: false }), skins = crowd(g, K.skin(), 4, { tints: [[0.95, 0.93, 0.86]], cast: false });
+    const washers = crowd(g, S.fig('washer'), 4);
+    const traders = [[P(40.42, 41.74), P(41.38, 41.93)], [P(40.02, 42.52), P(40.86, 42.93)]].map(([from, to]) => ({ from, to, ship: S.vessel(0.5) }));
+    const skinAt = [[0, 0.13], [0, 0.34], [1, 0.16], [2, 0.2]].map(([r, f]) => { const line = rivers[r], i = Math.floor(f * (line.length - 2)); return { at: line[i], yaw: facing(line[i], line[i + 1]) }; });
+    const svaneti = skinAt[0].at, coast = new V(), argoAt = new V(), skinsAt = new V(), q = new V();
+    add({ key: last + 1, centre: P(42.3, 42.5), radius: 0, group: g, also: traders.map(v => v.ship), head: P(43.25, 43.95), rest: 60, focus: new V(), dim: 0.08,
+      update({ t, local, p, fx, time }) {
+        // gold comes down the rivers of Svaneti
+        for (let k = 0; k < 66; k++) {
+          const line = rivers[k % rivers.length], f = (time * 0.045 + rnd(k, 1)) % 1 * (line.length - 1.001), i = Math.floor(f);
+          q.copy(line[i]).lerp(line[i + 1], f - i);
+          glints.put(k, q.x, q.y + 1.5 * U, q.z, k * 1.9, 1.7 * U * p * (0.3 + 0.7 * Math.pow(Math.abs(Math.sin(time * 1.5 + k * 1.3)), 3)));
+        }
+        // the Greek traders come in to Phasis and to Dioscurias
+        traders.forEach((v, k) => {
+          const f = ss(t, 0.5 + k, 11 + k), x = lerp(v.from.x, v.to.x, f), z = lerp(v.from.z, v.to.z, f);
+          v.ship.visible = true;
+          v.ship.position.set(x, -S.len * 0.5 * 0.010 + S.len * 0.0015 * Math.sin(time * 1.3 + k * 2), z);
+          v.ship.rotation.set(0.03 * Math.sin(time * 0.9 + k), facing(v.from, v.to), 0.012 * Math.sin(time * 1.2 + k * 3));
+          v.ship.scale.setScalar(S.len * 0.5 * p);
+        });
+        coast.set(traders[1].ship.position.x, 9 * U, traders[1].ship.position.z);
+        // sheepskins in the streams: wool, then gold
+        skinAt.forEach((sk, k) => {
+          const gold = ss(t, 12.4 + 0.8 * k, 16.5 + 0.8 * k), size = 19 * U * p;
+          skins.put(k, sk.at.x, sk.at.y + 1.2 * U, sk.at.z, sk.yaw, size);
+          skins.tint(k, lerp(0.95, 1.0, gold), lerp(0.93, 0.76, gold), lerp(0.86, 0.20, gold));
+          const wx = sk.at.x + Math.sin(sk.yaw) * 11 * U, wz = sk.at.z + Math.cos(sk.yaw) * 11 * U;
+          const dip = 0.5 + 0.5 * Math.sin(time * 1.2 + k * 1.3);                   // bent over the stream, they lower the skin into it and draw it out
+          washers.gait(k, 0, 0); washers.arms(k, -0.4 * dip, -0.4 * dip);
+          washers.put(k, wx, gy(wx, wz), wz, facing({ x: wx, z: wz }, sk.at), 17 * U * p, -0.34 - 0.06 * dip);
+        });
+        above(argoAt, S.shipAt, 14 * U); above(skinsAt, svaneti, 12 * U);
+        this.focus.copy(S.shipAt).lerp(coast, 0.6 * ss(t, 4.8, 6.6)).lerp(svaneti, ss(t, 11.8, 13.6));
+        tell(this, t, local, [[0, argoAt, 'sw'], [5, coast, 'sw'], [12, skinsAt, 'ne']]);
+      } });
+  }
+
+  // ---- from Aia on, the Fleece hangs at her masthead
+  {
+    const g = S.group(), prize = S.crowd(K.fleece(), 1, { parent: S.ship, cast: false });
+    add({ key: keyOf('Aia'), centre: new V(), radius: 0, group: g, span: [-0.3, 2.7], also: [prize.mesh], crowds: [prize], dim: 0,
+      update({ local, p, time }) {
+        prize.put(0, 0.135, 0.405, 0, Math.PI / 2, aiaDone || local > 0.3 ? 0.17 * p : 0, 0, 0.06 * Math.sin(time * 1.5));
+      } });
+  }
+
+  if (location.search.includes('lineup')) {
+    // every piece of the kit, stood in rows on the sea beside the ship at Lemnos, to judge their shapes
+    const g = S.group(), base = S.ll(24.86, 39.84), size = 10 * U;
+    const pieces = [geo.hero, geo.jason, geo.heracles, geo.woman, S.fig('bull'), S.fig('boar'), S.fig('amazon'), S.fig('rock_a'), S.fig('crag'), S.fig('medea'), S.fig('jason_sword'), S.fig('dolion'), S.fig('aeetes'), S.fig('pelias'), S.fig('hypsipyle'), S.fig('prometheus'), S.fig('oak'), K.flame(), K.puff(), K.mound(), K.furnace(), K.reed(),
+      S.fig('dragon_head'), K.fleece(), K.dais(), K.plough(), K.shield(), K.dart(), K.jar(), K.bolt(), K.skin(), S.fig('dragon_coil'), K.glint(), K.marker(), K.logs()];
+    const crowds = pieces.map(q => crowd(g, q));
+    add({ key: 2, centre: base.clone().add(new V(0.03, 0, 0)), radius: 0.09, group: g, update({ p }) {
+      crowds.forEach((c, i) => c.put(0, base.x - 0.055 + (i % 9) * 0.016, 0.0001, base.z + 0.028 + Math.floor(i / 9) * 0.02, -0.5, size * p));
+    } });
+  }
+  return scenes;
+}

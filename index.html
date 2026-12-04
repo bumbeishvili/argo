@@ -24,7 +24,7 @@
   @font-face { font-family: "Fell SC"; src: url("web/fonts/IMFeENsc28P.ttf") format("truetype"); }
   @font-face { font-family: "Fell Display"; src: url("web/fonts/IMFELLDoublePica-Regular.ttf") format("truetype"); }
   @font-face { font-family: "Fell Display"; font-style: italic; src: url("web/fonts/IMFELLDoublePica-Italic.ttf") format("truetype"); }
-  :root { color-scheme: dark; --ink: #f1ede3; --dim: rgba(241, 237, 227, .74); --red: #e89a7e;
+  :root { color-scheme: dark; --ink: #f1ede3; --dim: rgba(241, 237, 227, .74); --past: rgba(241, 237, 227, .88); --red: #e89a7e;
           --text: "Fell", "Hoefler Text", Baskerville, serif; --caps: "Fell SC", "Hoefler Text", Baskerville, serif; --display: "Fell Display", "Fell", "Hoefler Text", Baskerville, serif; }
   html { background: #141311; scrollbar-width: none; }
   html::-webkit-scrollbar { display: none; }
@@ -34,10 +34,10 @@
   .explore #c.held { cursor: grabbing; }
   #scroll { width: 1px; }                      /* its height is the length of the story */
 
-  /* the words: a heading over the place the story has reached, and the tale a line at a time beside whoever it is about */
+  /* the words: a heading over the place the story has reached, and the tale, each line beside whoever it is about */
   #words { position: fixed; inset: 0; overflow: hidden; pointer-events: none; transition: opacity .35s; }
-  #head, #cap { position: absolute; left: 0; top: 0; margin: 0; will-change: transform; }
-  #head::before, #cap::before { content: ""; position: absolute; z-index: -1; inset: -4px -26px; border-radius: 60px; background: rgba(15, 13, 11, .13); filter: blur(16px); }
+  #head, #cap li { position: absolute; left: 0; top: 0; margin: 0; will-change: transform; }
+  #head::before, #cap li::before { content: ""; position: absolute; z-index: -1; inset: -4px -26px; border-radius: 60px; background: rgba(15, 13, 11, .13); filter: blur(16px); }
   #head { padding: 8px 30px 10px; text-align: center; white-space: nowrap; opacity: 0; transition: opacity .3s ease;
           text-shadow: 0 1px 2px rgba(0, 0, 0, .8), 0 0 4px rgba(0, 0, 0, .65), 0 0 22px rgba(0, 0, 0, .5); }
   #head.on { opacity: 1; transition: opacity .5s ease; }
@@ -51,21 +51,32 @@
   @keyframes rise { from { opacity: 0; transform: translateY(7px); } }
   @keyframes name { from { opacity: 0; transform: translateY(10px) scale(1.07); filter: blur(9px); } }
   @keyframes rule { from { transform: scaleX(0); } }
-  #cap { width: max-content; max-width: min(340px, 80vw); padding: 2px 0; font: 400 20px/1.32 var(--text);
-         text-wrap: pretty; text-shadow: 0 1px 2px rgba(0, 0, 0, .7), 0 0 12px rgba(0, 0, 0, .5); opacity: 0; transition: opacity .25s; }
-  #cap.on { opacity: 1; }
-  #cap span { display: inline-block; opacity: 0; transform: translateY(6px); animation: word .5s cubic-bezier(.2, .7, .2, 1) forwards; animation-delay: calc(var(--k) * 45ms); }
+  /* a line stays where it was told, with its number before it; the one being told is the brightest */
+  #cap { margin: 0; padding: 0; list-style: none; }
+  #cap li { width: max-content; max-width: min(340px, 80vw); padding: 2px 0 2px 1.15em; font: 400 20px/1.32 var(--text); color: var(--past);
+            text-wrap: pretty; text-shadow: 0 1px 2px rgba(0, 0, 0, .7), 0 0 12px rgba(0, 0, 0, .5); opacity: 0; transition: opacity .25s, color .6s; }
+  #cap li.on { opacity: 1; }
+  #cap li.now { color: var(--ink); }
+  #cap li b { position: absolute; left: 0; font: 400 .9em/1.47 "Times New Roman", Times, serif; color: var(--ink); }      /* the Fell figure one is a small capital I, which reads as a letter before a sentence */
+  #cap li span { display: inline-block; opacity: 0; transform: translateY(6px); }
+  #cap li.on span { animation: word .5s cubic-bezier(.2, .7, .2, 1) forwards; animation-delay: calc(var(--k) * 45ms); }
   @keyframes word { to { opacity: 1; transform: none; } }
-  #lead { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .3s; }
-  #lead.on { opacity: 1; }
+  #lead { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #lead g { opacity: 0; transition: opacity .3s; }
+  #lead g.on { opacity: .5; }
+  #lead g.on.now { opacity: 1; }
   #lead line { stroke: rgba(241, 237, 227, .9); stroke-width: 1.1; }
   #lead line.under { stroke: rgba(0, 0, 0, .42); stroke-width: 3.2; stroke-linecap: round; }
   #go { position: fixed; left: 50%; bottom: clamp(20px, 7vh, 70px); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px;
-        font: 400 16px/1 var(--caps); letter-spacing: .14em; text-indent: .14em; color: var(--ink); text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+        font: 400 17px/1 var(--caps); letter-spacing: .14em; text-indent: .14em; color: var(--ink); text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
         opacity: 0; transition: opacity .5s; pointer-events: none; }
-  #go.on { opacity: .92; }
-  #go i { order: 2; width: 1px; height: 30px; background: linear-gradient(var(--ink), transparent); animation: drip 1.8s ease-in-out infinite; transform-origin: top; }
-  @keyframes drip { 0%, 100% { transform: scaleY(.35); opacity: .5; } 50% { transform: scaleY(1); opacity: 1; } }
+  #go.on { opacity: .95; }
+  #go::before { content: ""; position: absolute; z-index: -1; inset: -12px -36px; border-radius: 60px; background: rgba(15, 13, 11, .22); filter: blur(14px); }    /* so that it reads on the pale sea too */
+  #go:not(.first) .first, #go.first .next { display: none; }
+  /* the mark under the words: an arrowhead that points down the page and nods that way */
+  #go i { order: 2; animation: nod 1.7s ease-in-out infinite; }
+  #go i::before { content: ""; display: block; width: 10px; height: 10px; border: solid var(--ink); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+  @keyframes nod { 0%, 100% { transform: translateY(-4px); opacity: .5; } 50% { transform: translateY(4px); opacity: 1; } }
   /* where you are: a rule down the right edge, with a tick for each stop */
   #rail { position: fixed; right: clamp(14px, 2.4vw, 30px); top: 50%; height: min(64vh, 520px); width: 22px; transform: translateY(-50%);
           opacity: 0; transition: opacity .6s .3s; }
@@ -109,22 +120,22 @@
   #pct { font-style: normal; font-variant-numeric: tabular-nums; color: var(--ink); }
   @media (max-width: 640px) {
     body { font-size: 14px; }
-    #cap { font-size: 18px; max-width: 88vw; }
+    #cap li { font-size: 18px; max-width: 88vw; }
     #rail { display: none; }
     #mode { top: 12px; bottom: auto; right: 12px; }
   }
-  @media (prefers-reduced-motion: reduce) { #head.on * , #cap span, #go i { animation: none !important; opacity: 1; transform: none; } #cap { max-width: min(420px, 88vw); font-size: 18px; } }
+  @media (prefers-reduced-motion: reduce) { #head.on * , #cap li span, #go i { animation: none !important; opacity: 1; transform: none; } }
 </style>
 <script type="importmap">{ "imports": { "three": "./web/vendor/three.module.js" } }</script>
 </head>
 <body>
 <canvas id="c" aria-hidden="true"></canvas>
 <main id="words">
-  <svg id="lead" aria-hidden="true"><line class="under"/><line/></svg>
+  <svg id="lead" aria-hidden="true"></svg>
   <header id="head"></header>
-  <p id="cap" aria-live="polite"></p>
+  <ol id="cap" aria-live="polite"></ol>
 </main>
-<div id="go" aria-hidden="true"><i></i>Scroll to follow the voyage</div>
+<div id="go" class="first" aria-hidden="true"><i></i><span class="first">Scroll to follow the voyage</span><span class="next">Scroll on</span></div>
 <nav id="rail" aria-label="Stops of the voyage"><div class="fill"></div></nav>
 <button id="mode" type="button">Explore the map</button>
 <div class="hint">Drag to move the map, scroll to zoom</div>
@@ -154,6 +165,8 @@ const ROAM = { near: 0.13, tiltNear: 48, tiltFar: 12, wheel: 0.0016, glide: 0.16
 const GRID = { sea: 0.34, land: 0.06, km: 0.32 };       // the graticule: how much it darkens the sea and the land, and how wide a line is on the sheet (km; never under about a pixel)
 const FAR_NAMES = { above: 1.0, below: 0.93, fade: 0.22, lift: 0.6 };   // the larger names of the wide views: the camera height (sheet units) above which they take over and below which they hand back, how long the change takes (s), and the part of the sun they keep in shade
 const NAMES_GONE = 32;                                  // how many pieces of the map's lettering can be out of the way of the page's words at once
+const NUDGE = { read: 1.2, word: 0.3, rest: 0.8 };      // the hint to scroll on comes once a stop's last line has been up long enough to read (seconds, and seconds a word) and the reader has not scrolled for `rest` seconds
+const DRY = { until: 46, step: 0.5 };                   // the run through each scene when it first comes on stage: how many seconds of it, in what steps
 const LEAN = { yaw: 0.085, pitch: 0.04, soft: 0.45 };   // how far the mouse leans the camera (radians), and how softly
 const SCREENS_PER_LEG = 240;          // km of sailing per screen of scrolling, before the limits below
 const STROKE_KM = 13;                 // the oars make one stroke every this many km of map
@@ -943,6 +956,7 @@ let world = null;                     // everything start() builds: road, keys, 
 let u = 0;                            // where the story is (0 = the opening view, 1 = the first stop, ...)
 let time = 0, lastT = 0;              // seconds of animation so far (it stands still for people who ask for less motion)
 let changed = true, lastMove = 0;     // whether the view itself moved this frame, and when it last did
+let rested = 0;                       // seconds since the reader last scrolled the story on or back
 const mouse = { x: 0, y: 0 }, lean = { x: 0, y: 0 };
 let exploring = false, comeBack = null, held = null;
 const fx = {};                        // what the scene on stage asks of the engine this frame: night, flash, shake, furl, wind, rough, calm
@@ -1144,11 +1158,13 @@ function play(dt) {
 // ---------------------------------------------------------------- the words, and where the eye is led
 
 const headEl = document.getElementById('head'), capEl = document.getElementById('cap'), leadEl = document.getElementById('lead'), goEl = document.getElementById('go');
-const leadLines = leadEl.querySelectorAll('line');
 const SIDES = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0], ne: [1, -1], nw: [-1, -1], se: [1, 1], sw: [-1, 1] };
 const ROUND = ['e', 'ne', 'n', 'nw', 'w', 'sw', 's', 'se'];
 let farNames = null;                           // whether the larger names of the wide views are up (null until the first frame)
-const told = { key: -2, text: '', x: 0, y: 0, w: 0, h: 0, hw: 0, hh: 0, hx: 0, hy: 0, fresh: true, headFresh: true, headAt: -1, capAt: -1 };
+// what is on the page: the heading (which key, its size and place), the lines of the tale (of which scene, up to which line,
+// and for how long that one has been the last), and the hint to scroll (whether it shows, and the room it takes)
+const told = { key: -2, hw: 0, hh: 0, hx: 0, hy: 0, headFresh: true, headAt: -1, set: -1, upTo: -1, since: 0, notes: [], hinted: null, hint: null };
+const NONE = [];
 const spot = { x: 0.5, y: 0.5, r: 0.45, k: 0 }, aim = { at: new THREE.Vector3(), k: 0, r: 1 };
 const scr = new THREE.Vector3(), pt = { x: 0, y: 0 };
 const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -1163,7 +1179,14 @@ function toScreen(p, out) {
  * Where on the sheet a scene's figures stand and walk while it plays. The scene is run through once, unseen,
  * with the ship where she lies at that stop, and every place a figure touches is noted (feet and heads).
  * The words are then set only where none of that will come: they never cover the action, from its first moment.
+ * The same run tells when the scene's acting is over (sc.ends, seconds on its clock), for the hint to scroll on.
  */
+/** Whether any number of `now` differs from `was`, which then takes its values: has a crowd's copy moved, turned or changed size? */
+function stirred(now, was) {
+  let any = false;
+  for (let i = 0; i < now.length; i++) { if (Math.abs(now[i] - was[i]) > 2e-5) any = true; was[i] = now[i]; }
+  return any;
+}
 function reachOf(sc) {
   const cells = new Map(), note = (x, y, z, top) => {
     const k = Math.round(x / 0.003) + ',' + Math.round(z / 0.003), c = cells.get(k);
@@ -1177,10 +1200,18 @@ function reachOf(sc) {
     const was = { p: ship.position.clone(), r: ship.rotation.clone(), at: at.clone(), say: sc.say, km: sail.km, rest: sail.rest };
     sail.km = key.km; sail.rest = 1;
     ship.position.copy(rest); ship.rotation.set(0, yaw, 0); ship.updateMatrixWorld(); at.copy(rest);
-    for (let t = 0; t <= 46; t += 0.5) {
-      sc.act.call(sc, { t, local: 0, p: 1, dt: 0.5, time: t, dry: true, fx: { night: 0, flash: 0, shake: 0, furl: 0, wind: 0, rough: 0, calm: 0, gold: 0, aim: null } });
-      for (const c of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) c.reach(note, at, len * 0.6);
+    const crowds = [...(sc.group.userData.crowds || []), ...(sc.crowds || [])], last = crowds.map(c => new Float32Array(c.mesh.instanceMatrix.array.length));    // how each crowd's copies were put a step ago
+    const dry = (t, time) => ({ t, local: 0, p: 1, dt: DRY.step, time, dry: true, fx: { night: 0, flash: 0, shake: 0, furl: 0, wind: 0, rough: 0, calm: 0, gold: 0, aim: null } });
+    let ends = 0;
+    for (let t = 0; t <= DRY.until; t += DRY.step) {
+      // each moment twice. First with the page's own clock standing still, so that only what the scene's clock moves
+      // is moving: the last moment a figure stirs is when its acting is over. Then as it will be seen, for its reach.
+      sc.act.call(sc, dry(t, 0));
+      crowds.forEach((c, k) => { if (stirred(c.mesh.instanceMatrix.array, last[k]) && c.solid) ends = t; });
+      sc.act.call(sc, dry(t, t));
+      for (const c of crowds) c.reach(note, at, len * 0.6);
     }
+    sc.ends = ends < DRY.until - DRY.step ? ends : 0;      // a scene that never comes to rest (a smith at his anvil) is over when its last line is told
     ship.position.copy(was.p); ship.rotation.copy(was.r); ship.updateMatrixWorld(); at.copy(was.at); sc.say = was.say; sail.km = was.km; sail.rest = was.rest;
   }
   const pts = new Float32Array(cells.size * 6);
@@ -1205,16 +1236,53 @@ function seeAction(sc) {
   const c = Math.cos(sail.yaw || 0), s = -Math.sin(sail.yaw || 0);                 // and the ship where she is now
   put(at.x + c * len * 0.5, at.y, at.z + s * len * 0.5); put(at.x - c * len * 0.5, at.y, at.z - s * len * 0.5); put(at.x + c * len * 0.13, at.y + len * 0.42, at.z + s * len * 0.13);
 }
-/** How badly a box of words would sit at x, y: the action under it, other words under it, and how far it had to be pushed back into the window. */
-function clash(x, y, w, h, other, pad = 16) {
+/** How badly a box of words would sit at x, y: the action under it, and the other words under it (others: their boxes
+    { x, y, w, h }, of which `skip` is its own). */
+function clash(x, y, w, h, others = NONE, skip = null, pad = 16) {
   let hits = 0;
   const x0 = x - pad, y0 = y - pad, x1 = x + w + pad, y1 = y + h + pad, xy = act.xy;
   for (let k = 0; k < act.n; k++) { const px = xy[k * 2], py = xy[k * 2 + 1]; if (px > x0 && px < x1 && py > y0 && py < y1) hits++; }
-  if (other) hits += Math.max(0, Math.min(x1, other.x + other.w) - Math.max(x0, other.x)) * Math.max(0, Math.min(y1, other.y + other.h) - Math.max(y0, other.y)) / 40;
+  for (const o of others) if (o !== skip) hits += Math.max(0, Math.min(x1, o.x + o.w) - Math.max(x0, o.x)) * Math.max(0, Math.min(y1, o.y + o.h) - Math.max(y0, o.y)) / 40;
   return hits;
 }
+/** A line of the tale on the page: its number and its words, and the fine line that will lead to them from the piece they are about. */
+function noteOf(text, k) {
+  const el = document.createElement('li'), lead = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  el.innerHTML = `<b>${k + 1}</b>` + text.split(' ').map((w, i) => `<span style="--k:${i}">${esc(w)}</span>`).join(' ');
+  lead.innerHTML = '<line class="under"/><line/>';
+  capEl.append(el); leadEl.append(lead);
+  return { k, el, lead, lines: lead.querySelectorAll('line'), w: el.offsetWidth, h: el.offsetHeight, x: 0, y: 0, sx: 0, sy: 0, at: -1, fresh: true, on: false, now: false };
+}
+/**
+ * Set a line of the tale beside the piece it is about (place; side: where the scene would have it; gap: how far off).
+ * It stands on that side if it is free: else on the nearest side that is, further out if it must, and never over the
+ * action, the heading, another line (boxes), or the window's edge. Where the window is narrow it goes to the foot of it,
+ * over the hint to scroll.
+ */
+function setNote(n, place, side, gap, boxes, narrow, dtReal) {
+  const vw = window.innerWidth, vh = window.innerHeight, { w, h } = n, { x: ax, y: ay } = toScreen(place, pt), first = Math.max(0, ROUND.indexOf(side));
+  const spotOf = i => {
+    const ring = Math.floor(i / 8), turn = i % 8, [ox, oy] = SIDES[ROUND[(first + (turn % 2 ? (turn + 1) / 2 : -turn / 2) + 8) % 8]], off = gap + ring * 46;
+    const x = ax + ox * off - (ox < 0 ? w : ox === 0 ? w / 2 : 0), y = ay + oy * off - (oy < 0 ? h : oy === 0 ? h / 2 : 0);
+    const fx = within(x, 22, vw - w - 62), fy = within(y, 18, vh - h - 22);
+    return [fx, fy, clash(fx, fy, w, h, boxes, n) + (Math.abs(fx - x) + Math.abs(fy - y)) / 30 + i * 0.02];
+  };
+  let at = n.at >= 0 ? spotOf(n.at) : null;
+  if (!at || at[2] >= 1) {
+    let best = Infinity;
+    for (let i = 0; i < 48; i++) { const q = spotOf(i); if (q[2] < best) { best = q[2]; n.at = i; at = q; if (best < 1 - 1e-9 && i % 8 === 7) break; } }
+  }
+  n.x = narrow ? (vw - w) / 2 : at[0]; n.y = narrow ? Math.min(vh - h - 30, told.hint.y - h - 14) : at[1];
+  const e = n.fresh ? 1 : ease(dtReal, 0.2);
+  n.sx += (n.x - n.sx) * e; n.sy += (n.y - n.sy) * e; n.fresh = false;
+  n.el.style.transform = `translate3d(${n.sx.toFixed(1)}px, ${n.sy.toFixed(1)}px, 0)`;
+  // a fine line leads from the piece to its words
+  const nx = within(ax, n.sx - 8, n.sx + w + 8), ny = within(ay, n.sy - 4, n.sy + h + 4), show = !narrow && Math.hypot(nx - ax, ny - ay) > 22;
+  n.lead.classList.toggle('on', show);
+  if (show) for (const l of n.lines) { l.setAttribute('x1', ax.toFixed(1)); l.setAttribute('y1', ay.toFixed(1)); l.setAttribute('x2', nx.toFixed(1)); l.setAttribute('y2', ny.toFixed(1)); }
+}
 
-/** The heading over the place the story has reached, and the line of the tale the scene is at, beside the piece it is about. */
+/** The heading over the place the story has reached, the lines of the tale the scene has told, each beside the piece it is about, and the hint to scroll on. */
 function words(dtReal) {
   const keys = world.keys, vw = window.innerWidth, vh = window.innerHeight, narrow = vw < 640;
   camera.updateMatrixWorld();
@@ -1235,7 +1303,6 @@ function words(dtReal) {
       told.hpad = ['Left', 'Top', 'Right', 'Bottom'].map(side => parseFloat(pad['padding' + side]));
       headEl.classList.add('on');
     }
-    goEl.classList.toggle('on', on === 0);
     document.body.classList.toggle('whole', on === keys.length - 1);
   }
   // the scene whose tale is being told, and what its figures and the ship cover of the window
@@ -1252,9 +1319,9 @@ function words(dtReal) {
     if (act.n) spots.push(fit(mid - w / 2, act.y0 - h - 26), fit(act.x0 - w * 0.3, act.y0 - h - 26), fit(act.x1 - w * 0.7, act.y0 - h - 26), fit(act.x0 - w - 30, act.y0 - h * 0.2), fit(act.x1 + 30, act.y0 - h * 0.2),
       fit(vw / 2 - w / 2, 18), fit(24, 18), fit(vw - w - 70, 18), fit(mid - w / 2, act.y1 + 30));
     let pick = told.headAt;
-    if (!(pick >= 0 && pick < spots.length && clash(spots[pick][0], spots[pick][1], w, h, null, 6) === 0)) {
+    if (!(pick >= 0 && pick < spots.length && clash(spots[pick][0], spots[pick][1], w, h, NONE, null, 6) === 0)) {
       let best = Infinity;
-      spots.forEach(([x, y], i) => { const c = clash(x, y, w, h, null, 6) + i * 0.01; if (c < best) { best = c; pick = i; } });
+      spots.forEach(([x, y], i) => { const c = clash(x, y, w, h, NONE, null, 6) + i * 0.01; if (c < best) { best = c; pick = i; } });
       told.headAt = pick;
     }
     const e = told.headFresh ? 1 : ease(dtReal, 0.22);
@@ -1263,53 +1330,50 @@ function words(dtReal) {
     headEl.style.transform = `translate3d(${told.hx.toFixed(1)}px, ${told.hy.toFixed(1)}px, 0)`;
   }
 
-  // the tale: one line at a time (all of it at once for people who ask for less motion)
+  // the tale: every line told so far stays beside the piece it is about, numbered in the order of the telling, and the
+  // one being told is the brightest. People who ask for less motion get all of them at once; where the window is narrow
+  // there is room for one, the line being told.
   if (sc && !sc.say) sc = null;
-  const lines = sc && keys[sc.key].lines;
-  const text = !lines ? '' : still ? lines.join(' ') : lines[Math.min(sc.say.i, lines.length - 1)] || '';
-  if (text !== told.text) {
-    told.text = text;
-    if (text) {
-      capEl.innerHTML = text.split(' ').map((w, k) => `<span style="--k:${k}">${esc(w)}</span>`).join(' ');
-      capEl.classList.add('on');
-      told.w = capEl.offsetWidth; told.h = capEl.offsetHeight; told.fresh = true; told.capAt = -1;
-    } else { capEl.classList.remove('on'); leadEl.classList.remove('on'); }
+  const lines = sc && keys[sc.key].lines, upTo = !lines ? -1 : still ? lines.length - 1 : Math.min(sc.say.i, lines.length - 1);
+  if (lines && told.set !== sc.key) {
+    for (const n of told.notes) { n.el.remove(); n.lead.remove(); }
+    told.set = sc.key; told.notes.length = 0; told.upTo = -1;
   }
-  if (text) {
-    const a = toScreen(sc.say.at, pt), w = told.w, h = told.h, first = Math.max(0, ROUND.indexOf(sc.say.side || 'ne'));
-    // it stands off the piece it is about, on the side the scene chose if that is free: else on the nearest side that is,
-    // further out if it must, and never over the action, the heading, or the window's edge
-    const spotOf = i => {
-      const ring = Math.floor(i / 8), turn = i % 8, [ox, oy] = SIDES[ROUND[(first + (turn % 2 ? (turn + 1) / 2 : -turn / 2) + 8) % 8]], gap = (sc.say.gap ?? 40) + ring * 46;
-      const x = a.x + ox * gap - (ox < 0 ? w : ox === 0 ? w / 2 : 0), y = a.y + oy * gap - (oy < 0 ? h : oy === 0 ? h / 2 : 0);
-      const fx = within(x, 22, vw - w - 62), fy = within(y, 18, vh - h - 22);
-      return [fx, fy, clash(fx, fy, w, h, head) + (Math.abs(fx - x) + Math.abs(fy - y)) / 30 + i * 0.02];
-    };
-    let pick = told.capAt, at = pick >= 0 ? spotOf(pick) : null;
-    if (!at || at[2] >= 1) {
-      let best = Infinity;
-      for (let i = 0; i < 48; i++) { const q = spotOf(i); if (q[2] < best) { best = q[2]; pick = i; at = q; if (best < 1 - 1e-9 && i % 8 === 7) break; } }
-      told.capAt = pick;
+  for (let k = told.notes.length; k <= upTo; k++) told.notes.push(noteOf(lines[k], k));
+  told.since = upTo === told.upTo ? told.since + dtReal : 0;
+  told.upTo = upTo;
+  // the hint to scroll on stands under the title; at a stop it comes when the story there is over (the last line read, the
+  // acting done) and the reader waits, and goes as soon as the story moves again
+  const over = !!lines && upTo === lines.length - 1 && told.since >= NUDGE.read + NUDGE.word * lines[upTo].split(' ').length && (still || (held ?? sc.t) >= sc.ends);
+  const hinted = on === 0 || (over && rested >= NUDGE.rest);
+  if (hinted !== told.hinted) {
+    told.hinted = hinted;
+    if (hinted) { goEl.classList.toggle('first', on === 0); told.hint = null; }
+    goEl.classList.toggle('on', hinted);
+  }
+  if (!told.hint) { const r = goEl.getBoundingClientRect(); told.hint = { x: r.left, y: r.top, w: r.width, h: r.height }; }
+  // what a line must keep clear of besides the action: the heading, the hint's place, and the lines already set
+  const boxes = head ? [head, told.hint] : [told.hint];
+  for (const n of told.notes) {
+    const shown = n.k <= upTo && (!narrow || n.k === upTo), now = n.k === upTo;
+    if (shown !== n.on) {
+      n.on = shown; n.el.classList.toggle('on', shown); n.el.ariaHidden = String(!shown);
+      if (shown) { n.fresh = true; n.at = -1; } else n.lead.classList.remove('on');
     }
-    let [bx, by] = at;
-    if (narrow) { bx = (vw - w) / 2; by = vh - h - 30; }
-    const e = told.fresh ? 1 : ease(dtReal, 0.2);
-    told.x += (bx - told.x) * e; told.y += (by - told.y) * e; told.fresh = false;
-    capEl.style.transform = `translate3d(${told.x.toFixed(1)}px, ${told.y.toFixed(1)}px, 0)`;
-    // a fine line leads from the piece to its words
-    const nx = within(a.x, told.x - 8, told.x + told.w + 8), ny = within(a.y, told.y - 4, told.y + told.h + 4), dx = nx - a.x, dy = ny - a.y, d = Math.hypot(dx, dy);
-    const show = !narrow && d > 22;
-    leadEl.classList.toggle('on', show);
-    if (show) {
-      for (const l of leadLines) { l.setAttribute('x1', a.x.toFixed(1)); l.setAttribute('y1', a.y.toFixed(1)); l.setAttribute('x2', nx.toFixed(1)); l.setAttribute('y2', ny.toFixed(1)); }
-    }
+    if (now !== n.now) { n.now = now; n.el.classList.toggle('now', now); n.lead.classList.toggle('now', now); }
+    if (shown && !n.fresh) boxes.push(n);
+  }
+  for (const n of told.notes) if (n.on) {
+    const [, place, side = 'ne', gap = 40] = sc.say.beats[n.k], fresh = n.fresh;
+    setNote(n, place, side, gap, boxes, narrow, dtReal);
+    if (fresh) boxes.push(n);
   }
 
   // the map's own names give way where these words stand
-  const [padL, padT, padR, padB] = told.hpad || [0, 0, 0, 0], hint = on === 0 ? told.hint ||= goEl.getBoundingClientRect() : null;
+  const [padL, padT, padR, padB] = told.hpad || [0, 0, 0, 0], h = told.hint;
   giveWay([on >= 0 && [told.hx + padL, told.hy + padT, told.hx + told.hw - padR, told.hy + told.hh - padB],
-           text && [told.x, told.y, told.x + told.w, told.y + told.h],
-           hint && [hint.left, hint.top, hint.right, hint.bottom]].filter(Boolean), dtReal);
+           ...told.notes.filter(n => n.on).map(n => [n.sx, n.sy, n.sx + n.w, n.sy + n.h]),
+           hinted && [h.x, h.y, h.x + h.w, h.y + h.h]].filter(Boolean), dtReal);
 }
 
 /** Whether a four-cornered shape on the screen (x, y four times) comes within m pixels of a rectangle [x0, y0, x1, y1]. */
@@ -1508,6 +1572,7 @@ function step(now) {
     const leaned = Math.abs(lx - lean.x) + Math.abs(ly - lean.y) > 2e-4;
     if (leaned) { lean.x = lx; lean.y = ly; }
     if (u !== uWas || leaned || comeBack) changed = true;
+    rested = u === uWas ? rested + dtReal : 0;
     tell(u, dt);
   }
   play(dt);

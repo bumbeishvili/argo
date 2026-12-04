@@ -10,7 +10,7 @@
 //   t      seconds since its heading came up        local   how far the story is from its key (-1 .. 1)
 //   p      how much of it is on stage (0..1)         time    the page's clock
 //   fx     what it asks of the engine this frame: night, flash, shake, furl, wind, rough, calm, gold, aim
-// It sets this.say = { i, at, side } to have line i of the stop's text shown beside the place `at`.
+// It sets this.say = { i, beats } (see tell) to have the lines of the stop's text up to line i shown, each beside its own place.
 //
 // Places are longitude and latitude (P), sizes are kilometres of map (U). The pieces come from kit.js.
 export function makeScenes(S) {
@@ -233,13 +233,15 @@ export function makeScenes(S) {
     }
   }
   const fire = (c, i, x, y, z, size, time) => c.put(i, x, y, z, time * 1.3 + i, size * (0.94 + 0.06 * Math.sin(time * 23 + i * 3)), 0, 0, 1 + 0.2 * Math.sin(time * 17 + i * 2.3) + 0.1 * Math.sin(time * 31 + i));
-  /** Which line of the stop's text is being told, and beside what. Beats are [from second, place, side]. */
-  function tell(sc, t, local, beats) {
-    if (Math.abs(local) > 0.34) { sc.say = null; return -1; }
+  /** Which lines of the stop's text have been told, and beside what. Beats are [from, place, side, gap], one for each
+      line: a line is told from its moment on the clock t, and then stays beside its place (side: where it would stand,
+      gap: how far off, in pixels). Lines are told while the story is between `from` and 0.34 of the scene's key. */
+  function tell(sc, t, local, beats, from = -0.34) {
+    if (local < from || local > 0.34) { sc.say = null; return -1; }
     let i = 0;
     while (i < beats.length - 1 && t >= beats[i + 1][0]) i++;
     const s = sc.said ||= {};
-    s.i = i; s.at = beats[i][1]; s.side = beats[i][2]; s.gap = beats[i][3];
+    s.i = i; s.beats = beats;
     sc.say = s;
     return i;
   }
@@ -674,9 +676,7 @@ export function makeScenes(S) {
         const lost = (time - state.stern) / 1.1;
         for (let k = 0; k < 3; k++) chips.put(k, mid.x + dir.x * (12 + 5 * k) * U * lost + nor.x * (k - 1) * 5 * U * lost, (10 + 4 * k) * U * 4 * lost * (1 - lost) + U, mid.z + dir.z * (12 + 5 * k) * U * lost + nor.z * (k - 1) * 5 * U * lost, k + time * 9, 2.2 * U * p * (lost > 0 && lost < 1 ? 1 : 0), time * 7);
         above(rockAt, mid, 20 * U); above(shipAt, S.shipAt, 13 * U); doveAt.y += 3 * U;
-        const i = d < -64 ? 0 : d < -37 ? 1 : d < 37 ? 2 : 3, s = this.said ||= {};
-        s.i = i; s.at = [rockAt, doveAt, shipAt, rockAt][i]; s.side = ['ne', 'ne', 'se', 'nw'][i]; s.gap = 40;
-        this.say = local > -0.86 && local < 0.34 ? s : null;
+        tell(this, d, local, [[-Infinity, rockAt, 'ne'], [-64, doveAt, 'ne'], [-37, shipAt, 'se'], [37, rockAt, 'nw']], -0.86);    // its lines go by where she is, not by the clock
       } });
   }
 

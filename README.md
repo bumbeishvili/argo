@@ -6,7 +6,7 @@ A scroll story on a relief map. Scrolling sails Jason's ship from Iolcus in
 Greece, through the Hellespont and the Bosphorus and along the south shore of the Black Sea, to the river
 Phasis in Colchis, today's western Georgia. At each stop the episode is acted out on the map by small
 figures (the crew going aboard at Iolcus, the night fight at Cyzicus, the bulls and the dragon at Aia),
-with one line of the tale at a time set beside it. When the ship reaches Colchis the land turns gold.
+with the lines of the tale set beside it one after another. When the ship reaches Colchis the land turns gold.
 Moving the mouse leans the camera a little.
 
 The map is built from real elevation data and lit in Blender (Cycles) like a photographed tabletop
@@ -179,9 +179,13 @@ After any change to the sheet or the light, the page needs its bake redone (the 
   sheet or anything beside it, and the closing view has to hold the whole road and all of Georgia at
   once. A wide, short sheet could not do both.
 - **The words** are set where the eye already is. The heading stands by the place; each line of the
-  tale stands beside the figure it is about, joined to it by a fine line. Every scene is run through
-  once when the page loads to learn where its figures will go, and the words are placed only where
-  none of that comes, so text never covers the action or other text. The map's own names give way to
+  tale stands beside the figure it is about, joined to it by a fine line. A line stays there once it
+  has been told, with its number before it, so the lines of a stop can be read again in order while
+  the scene goes on. Every scene is run through once when the page loads to learn where its figures
+  will go, and the words are placed only where none of that comes, so text never covers the action or
+  other text. The same run tells when a scene's acting is over: once it is, and the last line has been
+  up long enough to read, a small mark at the foot of the window says to scroll on. It goes as soon as
+  the reader does. The map's own names give way to
   them: the page knows the room each name takes on the sheet, and a name that would lie under a heading
   or a line of the tale fades out whole, with its dot and leader line, until the words have gone.
   A heading is the name of the place and nothing above it.

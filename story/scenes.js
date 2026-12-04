@@ -692,14 +692,51 @@ export function makeScenes(S) {
 
   // ---- V. The Clashing Rocks: this one is played by the ship herself, as the scroll rows her through
   {
-    const g = S.group(), RS = 20 * U, want = P(29.40, 41.52), road = S.road;
+    const g = S.group(), RS = 20 * U, SUNK = 1.2 * U, road = S.road, stop = S.stops[keyOf('Clashing Rocks') - 1];
+    const OPEN = 25 * U, SHUT = 11.5 * U, REST = 21.5 * U;                     // how far each rock's middle is from the gate: open, clashed together, and where they stay
+    const bodies = [S.fig('rock_a'), S.fig('rock_b')], rocks = bodies.map(body => crowd(g, body));
+    // The rocks stand in the mouth of the strait, each with its foot on its own shore, so that there is no way out to
+    // the sea but between them. Their places are found from the ground:
+    //   the mouth is where her road passes the stop's own place (in the map's data);
+    //   the gate, where the two meet, is the first point of her road beyond the mouth that is a rock's hold off the land;
+    //   each rock runs out from the gate along its own shore, towards the point OPEN from the gate that is as far off the land.
+    // HOLD: how far off the land a rock's middle is held, of the least reach of its waterline; the rest of its foot lies over the shore.
+    const HOLD = 0.7, SOUND = { step: 0.5 * U, far: 60 * U, rays: 24 };
+    /** The least distance from a rock's middle to its waterline, as it stands on this map. */
+    const reachOf = body => {
+      const pos = body.attributes.position, far = new Float32Array(36);
+      for (let i = 0; i < pos.count; i++) {
+        if (pos.getY(i) * RS < SUNK) continue;                                // (under water)
+        const x = pos.getX(i), z = pos.getZ(i), k = Math.floor((Math.atan2(z, x) / TAU + 0.5) * far.length) % far.length;
+        far[k] = Math.max(far[k], Math.hypot(x, z) * RS);
+      }
+      return Math.min(...far);
+    };
+    /** How far a point of the sea is from the nearest land. */
+    const offLand = (x, z) => {
+      for (let r = 0; r <= SOUND.far; r += SOUND.step) for (let k = 0; k < SOUND.rays; k++) { const a = k / SOUND.rays * TAU; if (gy(x + r * Math.cos(a), z + r * Math.sin(a)) >= LAND) return r; }
+      return SOUND.far;
+    };
+    const hold = HOLD * Math.min(...bodies.map(reachOf)), place = P(...stop.place);
     let kmR = 0, best = 1e9;
-    for (let i = 0; i < road.km.length; i++) { const d = Math.hypot(road.x[i] - want.x, -road.y[i] - want.z); if (d < best) { best = d; kmR = road.km[i]; } }
-    const mid = S.onRoad(kmR, new V()), a0 = S.onRoad(kmR - 6, new V()), b0 = S.onRoad(kmR + 6, new V());
+    for (let i = 0; i < road.km.length; i++) { const d = Math.hypot(road.x[i] - place.x, -road.y[i] - place.z); if (d < best) { best = d; kmR = road.km[i]; } }
+    const mid = S.onRoad(kmR, new V());
+    while (offLand(mid.x, mid.z) < hold) {
+      if (kmR >= stop.km) throw new Error('The Clashing Rocks: her road never comes clear of the land between the mouth of the strait and the stop');
+      S.onRoad(kmR += SOUND.step / U, mid);
+    }
+    const a0 = S.onRoad(kmR - 6, new V()), b0 = S.onRoad(kmR + 6, new V());
     const dir = new V(b0.x - a0.x, 0, b0.z - a0.z).normalize(), nor = new V(-dir.z, 0, dir.x), yaw = Math.atan2(-dir.z, dir.x);
-    const kmStop = S.stops[keyOf('Clashing Rocks') - 1].km, dEnd = kmStop - kmR;
-    const OPEN = 25 * U, SHUT = 11.5 * U, REST = 21.5 * U;
-    const rocks = [crowd(g, S.fig('rock_a')), crowd(g, S.fig('rock_b'))];
+    /** The way one rock runs out from the gate, on the left of her road (side -1) or the right (1): found by turning
+        from dead ahead, which is open sea, towards dead astern, which is the strait, until the point OPEN off is held by the land. */
+    const runOf = side => {
+      const at = turn => { const c = Math.cos(turn), sn = Math.sin(turn) * side; return new V(dir.x * c + nor.x * sn, 0, dir.z * c + nor.z * sn); };
+      let lo = 0, hi = Math.PI;
+      for (let i = 0; i < 24; i++) { const turn = (lo + hi) / 2, v = at(turn); if (offLand(mid.x + v.x * OPEN, mid.z + v.z * OPEN) > hold) lo = turn; else hi = turn; }
+      return at(lo);
+    };
+    const runs = [runOf(-1), runOf(1)];
+    const dEnd = stop.km - kmR;
     const dove = crowd(g, K.bird({ colour: C.white, wing: [0.86, 0.85, 0.82], beak: [0.9, 0.6, 0.3] }), 1, { wings: true }), feather = crowd(g, K.sliver(C.white), 1, { cast: false });
     const spray = crowd(g, geo.spray, 16, { cast: false }), chips = crowd(g, K.sliver(C.wood), 3, { cast: false });
     const foam = S.decal({ colour: [1.4, 1.4, 1.4], power: 0.5, inner: 0.1, ripple: 0.35 });
@@ -719,7 +756,7 @@ export function makeScenes(S) {
         const since = Math.min(time - state.burst, beat > 0.5 ? (time * 1.25 % Math.PI) / 1.25 : 99), hit = clamp01(1 - since / 0.5);
         fx.shake = Math.max(fx.shake, hit * p * (beat > 0.5 ? 0.35 : 1));
         const jolt = 0.4 * U * hit * Math.sin(time * 40);
-        rocks.forEach((r, k) => { const side = k ? 1 : -1; r.put(0, mid.x + nor.x * side * gap, -1.2 * U + jolt, mid.z + nor.z * side * gap, yaw + (k ? 2.4 : 0.3), RS * p); });
+        rocks.forEach((r, k) => r.put(0, mid.x + runs[k].x * gap, -SUNK + jolt, mid.z + runs[k].z * gap, yaw + (k ? 2.4 : 0.3), RS * p));
         foam.material.uniforms.uPower.value = (0.12 + 0.5 * hit) * p;
         for (let k = 0; k < 16; k++) {
           const f = since / (0.9 + 0.5 * rnd(k, 1)), on = f < 1 ? 1 - f : 0, along0 = (rnd(k, 2) - 0.5) * 26 * U, across = (rnd(k, 3) - 0.5) * 7 * U;

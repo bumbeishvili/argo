@@ -179,6 +179,10 @@ After any change to the sheet or the light, the page needs its bake redone (the 
   Hylas, Heracles and the dead. A scene can also send the ship out along her road and bring her back
   (`fx.out`): at Cyzicus she puts out after the feast, the storm turns her and drives her back stern
   first into the same berth, and only then does the crew land a second time, in the dark.
+- **The Clashing Rocks** stand in the mouth of the Bosphorus, each with its foot on its own shore, so
+  the only way from the strait to the Black Sea is between them. Their places are not typed in: the
+  scene finds the mouth from the stop's own place in the map's data, the gate where the two meet from
+  the first point of the road that is clear of the land, and each rock's run from the shore beside it.
 - **The sheet is about two thirds as tall as it is wide** (latitude 34.3 to 47.5), more than the story
   needs. That is on purpose: no view, in the story or in "Explore the map", may show the edge of the
   sheet or anything beside it, and the closing view has to hold the whole road and all of Georgia at

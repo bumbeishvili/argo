@@ -2,14 +2,17 @@
 //
 // A scene is { key, centre, radius, group, update(...) } and may add:
 //   span      how far either side of its key it stays on stage, in keys (default -0.56 .. 0.56)
-//   rest      the moment shown to people who ask for less motion (seconds on its clock)
+//   rest      the moment shown to people who ask for less motion (seconds on its clock); a scene whose timings hang on
+//             the ground sets it again as it learns them
 //   head      where on the map the stop's heading stands; headSpan: when it shows (default -0.30 .. 0.30)
 //   focus     where the light holds while the rest of the sheet dims (default: centre); dim: by how much
 //   also      meshes outside its group (things aboard the ship) that come and go with it
 // update({ t, local, p, dt, fx, time }) is called every frame the scene is on stage:
 //   t      seconds since its heading came up        local   how far the story is from its key (-1 .. 1)
 //   p      how much of it is on stage (0..1)         time    the page's clock
-//   fx     what it asks of the engine this frame: night, flash, shake, furl, wind, rough, calm, gold, aim
+//   fx     what it asks of the engine this frame: night, flash, shake, furl, wind, rough, calm, gold, aim, and
+//          out: how far along her road beyond where the story has her the ship is to be (km), for a scene that
+//          sends her out and brings her back
 // It sets this.say = { i, beats } (see tell) to have the lines of the stop's text up to line i shown, each beside its own place.
 //
 // Places are longitude and latitude (P), sizes are kilometres of map (U). The pieces come from kit.js.
@@ -206,11 +209,31 @@ export function makeScenes(S) {
     else { out.y = lerp(G.foot.y, gy(out.x, out.z), ss(d - s[k + 2], 0, 2 * U)); out.tall = 1; }
     return out;
   }
-  /** A walker on a way: it sets out at t0 from d0 along it, at `pace`, and stops at d1. Fills w for walk(). */
+  /** A walker on a way: it sets out at t0 from d0 along it, at `pace`, and stops at d1. With d1 short of d0 it walks
+      the way back towards the ship, facing her. Fills w for walk(). */
   function gone(way, t, t0, pace, d0, d1, w) {
-    const d = Math.min(d1, d0 + pace * Math.max(0, t - t0));
-    wayAt(way, d, w);
-    w.go = t > t0 && d < d1; w.v = pace; w.near = Math.min(d - d0, d1 - d);
+    const far = Math.abs(d1 - d0), did = Math.min(far, pace * Math.max(0, t - t0)), home = d1 < d0;
+    wayAt(way, home ? d0 - did : d0 + did, w);
+    if (home) w.yaw += Math.PI;
+    w.go = t > t0 && did < far; w.v = pace; w.near = Math.min(did, far - did);
+    return w;
+  }
+  const nearer = (a, b) => a.toFoot - b.toFoot;
+  /** Several walkers go back aboard, each by his own way, none setting out before t0. Sets way.leave, the moment each
+      must go so that they come to the foot of the plank one behind another, `every` seconds apart, the nearest first
+      (it puts `ways` in that order). */
+  function inTurn(ways, pace, t0, every) {
+    let lead = 0;
+    ways.forEach(way => { way.toFoot = (way.length - way.s[way.first + 2]) / pace; });
+    ways.sort(nearer).forEach((way, j) => { lead = Math.max(lead, way.toFoot - j * every); });
+    ways.forEach((way, j) => { way.leave = t0 + lead + j * every - way.toFoot; });
+  }
+  const TURN = 0.45;                                  // how long a man takes to turn from where he stood to the way he goes
+  /** One who goes back aboard by `way`, having left its far end at way.leave (inTurn). Fills w for walk(), and w.size:
+      how large he shows, which is nothing once he is down among the benches. */
+  function homeBy(way, t, pace, size, w) {
+    gone(way, t, way.leave, pace, way.length, way.s[way.first], w);
+    w.size = w.d > way.s[way.first] ? seen(way, w, size) : 0;
     return w;
   }
   /** How large one who is at q on a way shows, of `size`: with no plank laid, nobody is seen on it or aboard. */
@@ -328,11 +351,13 @@ export function makeScenes(S) {
     spadeIn(party, k, SPADE.carry); party.clods.hide(k);
   }
   /** Digger k at his post (postOf), where he came at `since` heading `came`: he turns to the heap and stands with the
-      blade on the ground, and from `from` makes n strokes, each of which throws a spadeful onto it. */
-  function digs(party, k, post, size, t, { since, came, from, n }) {
-    const f = t < from || t >= from + n * SPADE.every ? 0 : ((t - from) / SPADE.every) % 1, at = party.at[k], clod = SPADE.clod * size, settled = ss(t, since, since + 0.5);
-    const arm = stroke(f, pose).arm + SPADE.carry * (1 - settled);
-    stand(party.men, k, post, turnTo(came, post.yaw, settled), size, { pitch: -pose.bow, arms: [arm, arm], at });
+      blade on the ground, and from `from` makes n strokes, each of which throws a spadeful onto it. until: when he
+      goes back the way he came; just before it he lifts the spade again and turns round. */
+  function digs(party, k, post, size, t, { since, came, from, n, until }) {
+    const f = t < from || t >= from + n * SPADE.every ? 0 : ((t - from) / SPADE.every) % 1, at = party.at[k], clod = SPADE.clod * size;
+    const settled = ss(t, since, since + 0.5), off = until === undefined ? 0 : ss(t, until - TURN, until);
+    const arm = stroke(f, pose).arm + SPADE.carry * (1 - settled + off);
+    stand(party.men, k, post, turnTo(turnTo(came, post.yaw, settled), came + Math.PI, off), size, { pitch: -pose.bow, arms: [arm, arm], at });
     const sp = spadeIn(party, k, arm), fly = (f - SPADE.out) / SPADE.fly;
     if (f > SPADE.dug && fly < 0) {                                           // the earth comes up on the blade,
       party.clods.put(k, sp.load.x, sp.load.y + 0.3 * clod, sp.load.z, k, clod * ss(f, SPADE.dug, SPADE.dug + 0.08)); party.clods.thin(k, 0);
@@ -464,7 +489,7 @@ export function makeScenes(S) {
       } });
   }
 
-  // ---- III. Cyzicus: the feast, the storm, the fight in the dark, and the king's barrow
+  // ---- III. Cyzicus: the feast, the storm that drives her back, the fight in the dark, and the king's barrow
   {
     const g = S.group(), size = F * 0.95, KING = 1.06;                        // the king stands a little taller than other men
     const dolAt = [[27.735, 40.505], [27.725, 40.462], [27.675, 40.50], [27.665, 40.458]].map(q => P(...q)), argAt = [[27.865, 40.505], [27.875, 40.462], [27.925, 40.50], [27.935, 40.46]].map(q => P(...q));
@@ -488,92 +513,130 @@ export function makeScenes(S) {
     const dolMourn = [170, 247, 297, 325].map(round), argMourn = [222, 272].map(round), jasonMourn = round(15);
     // Two of the crew go back aboard for spades (the last two of them, who fought nearest the plank), and heap the
     // barrow from its head and its foot. The one for the head goes round by the north shore, behind the mourners.
-    const posts = [200, 0].map(deg => postOf(bed, deg * DEG, size));
-    const ways = [wayFrom([km(11, -3.9), km(7.5, -4.9), km(-1, -5.1), km(-4.6, -3.6), posts[0]]), wayFrom([posts[1]])];
-    const T_RUSH = 11.9, T_MEET = 12.9, T_FALL = 15.4, T_OVER = 16.6;         // the king's men run at the landing; the lines meet; the king is struck; the fight stops
-    const FETCH = [T_OVER + 0.3, T_OVER + 0.1], ABOARD = 1.5, T_OUT = [18.6, 19.0];   // when each of the two leaves for the ship, how long the way takes, and when each comes down again with a spade
+    const posts = [200, 0].map(deg => postOf(bed, deg * DEG, size)), shore = [km(11, -3.9), km(7.5, -4.9)];
+    const ways = [wayFrom([...shore, km(-1, -5.1), km(-4.6, -3.6), posts[0]]), wayFrom([posts[1]])];
+    // When the barrow is heaped the crew go back to the ship: the two who stood behind it by the north shore as well,
+    // Jason straight from its foot, the two with spades as they came. homeward: the ways of all five.
+    const wayArg = [wayFrom([...shore, km(-1, -5.1), argMourn[0]]), wayFrom([...shore, argMourn[1]])], wayJason = wayFrom([jasonMourn]);
+    const homeward = [...ways, ...wayArg, wayJason], MOURN = 1.8, HOME = 0.75;                 // how long all stand at the finished barrow; how long after one another the crew reach the plank
+    // When things happen, in seconds on the scene's clock: the crew land for the feast; they go back aboard; she puts
+    // out; the storm turns her; she is back in her berth; they land again in the dark; the king's men run at them;
+    // the lines meet; the king is struck; the fight stops at first light.
+    const T_LAND = 0.6, T_PART = 5.2, T_SAIL = 7.8, T_TURN = 10.6, T_BACK = 13.2, T_SHORE = T_BACK + 1.3, T_RUSH = T_SHORE + 1.5, T_MEET = T_RUSH + 1.0, T_FALL = T_MEET + 2.5, T_OVER = T_MEET + 3.7;
+    const CROSS = 1.4, NEXT = 0.3, OUT = 55;          // how long a man takes between the benches and his place ashore; how long after the man before him he sets out; how far she gets before the storm turns her, in km of her road
+    const FETCH = [T_OVER + 0.3, T_OVER + 0.1], ABOARD = 1.5, T_OUT = [T_OVER + 2.0, T_OVER + 2.4];   // when each of the two leaves for the ship, how long the way takes, and when each comes down again with a spade
     const dol = crowd(g, S.fig('dolion'), 4, { tints: TINTS.slice(2) }), arg = crowd(g, S.fig('argonaut_sword'), 4, { tints: TINTS });
     const king = crowd(g, S.fig('cyzicus')), jason = crowd(g, S.fig('jason_sword'));
     const logs = crowd(g, K.logs()), flame = crowd(g, K.flame(), 1, { cast: false }), heap = barrows(g), party = digParty(g, posts.length, TINTS.slice(argMourn.length));
     const clouds = crowd(g, K.puff([0.36, 0.37, 0.42], 7), 7), rain = crowd(g, K.streak([0.84, 0.88, 0.95], 0.35), 80, { cast: false }), bolt = crowd(g, K.bolt(), 1, { cast: false });
-    const strikes = [7.2, 8.5, 9.7, 12.4, 14.3], kingAt = new V(), shipAt = new V(), fightAt = new V(), graveAt = new V(), deck = new V(), grave = bed.at(0, 0), w = {};
+    const strikes = [T_TURN - 0.6, T_TURN + 0.7, T_TURN + 1.9, T_MEET - 0.5, T_MEET + 1.4];
+    const kingAt = new V(), shipAt = new V(), fightAt = new V(), graveAt = new V(), deck = new V(), berth = new V(), grave = bed.at(0, 0), w = {};
+    /** One of the crew between the ship and the shore: he lands for the feast at q, goes back aboard, and lands again in
+        the dark at q2. nth: his turn down the plank; nthOff: his turn back up it. False while he is on his feet ashore. */
+    const crosses = (c, i, q, q2, nth, nthOff, t, s) => {
+      const land = seg(t, T_LAND + NEXT * nth, T_LAND + NEXT * nth + CROSS), off = seg(t, T_PART + NEXT * nthOff, T_PART + NEXT * nthOff + CROSS), on = seg(t, T_SHORE + NEXT * nth, T_SHORE + NEXT * nth + CROSS);
+      if (land >= 1 && (off <= 0 || on >= 1)) return false;
+      if (land < 1) leap(c, i, deck, q, land, land > 0 ? s : 0, { from: SMALL, arms: [LOW, 0] });
+      else if (off < 1) leap(c, i, q, deck, off, s, { to: SMALL, arms: [LOW, 0] });
+      else leap(c, i, deck, q2, on, on > 0 ? s : 0, { from: SMALL, arms: [LOW, 0] });
+      return true;
+    };
     add({ key: keyOf('Cyzicus'), centre: FC, radius: 0.055, group: g, berth: { to: BERTH, gap: 1 }, head: P(27.82, 40.88), rest: 60, focus: new V(),
       update({ t, local, p, fx, time }) {
-        const s = size * p, dark = ss(t, 5.5, 7.6) - ss(t, 16.5, 19.2), wet = ss(t, 6.3, 7.4) - ss(t, 16.4, 17.6);
-        const guard = ss(t, 12.3, 13.0) * (1 - ss(t, 16.0, 16.5)), seeOff = ss(t, 3.2, 4) - ss(t, 10.4, 11);
-        const sword = lerp(LOW, 0, ss(t, 12.2, T_MEET) * (1 - ss(t, 16, 16.5)));    // the sword arm: raised on the way to the fight, let down when it is over
-        S.aboard(PLANK, 0.10, 0, deck); gangway(g, PLANK, LANDING, p);
-        ways.forEach(way => way.measure());
+        const s = size * p, away = ss(t, T_SAIL, T_TURN) - ss(t, T_TURN, T_BACK), dark = ss(t, T_SAIL + 0.6, T_TURN - 0.2) - ss(t, T_OVER - 0.1, T_OVER + 2.6);
+        const storm = ss(t, T_TURN - 1.4, T_TURN - 0.2) - ss(t, T_OVER - 0.2, T_OVER + 1.2);
+        const guard = ss(t, T_MEET - 0.6, T_MEET + 0.1) * (1 - ss(t, T_OVER - 0.6, T_OVER - 0.1));
+        // the king's men look after her as she goes, until the night hides her, and towards her again when she comes in out of the dark
+        const watch = ss(t, T_PART + 0.8, T_PART + 1.6) - ss(t, T_TURN - 0.6, T_TURN) + ss(t, T_BACK + 0.2, T_BACK + 0.9);
+        const sword = lerp(LOW, 0, ss(t, T_MEET - 0.7, T_MEET) * (1 - ss(t, T_OVER - 0.6, T_OVER - 0.1)));    // the sword arm: raised on the way to the fight, let down when it is over
+        S.aboard(PLANK, 0.10, 0, deck); gangway(g, PLANK, LANDING, p); S.lies(g.userData.km, berth);
+        homeward.forEach(way => way.measure());
         // the barrow hangs on the moment each man with a spade reaches his place: he starts to dig as soon as he is there
         const since = ways.map((way, k) => T_OUT[k] + (way.length - way.s[0]) / DIG), from = since.map(v => v + 0.6);
         const up = from.reduce((sum, f) => sum + heaped(t, f, STROKES), 0) / from.length;
-        fx.night = Math.max(fx.night, 0.6 * dark * p); fx.rough = Math.max(fx.rough, (ss(t, 6, 7.5) - ss(t, 15.5, 18)) * p);
+        // and the crew's going back aboard hangs on the barrow: they stand at it a while when the last earth is on it
+        const tHome = Math.max(...from) + STROKES * SPADE.every + MOURN;
+        inTurn(homeward, DIG, tHome, HOME);
+        this.rest = tHome - TURN - 0.2;                                       // the picture for those who ask for less motion: all of them at the barrow
+        // she puts out along her road, the night and the storm come down on her, and she is driven back stern first, her sail taken in
+        fx.out = OUT * away * p * (1 - ss(Math.abs(local), 0.1, 0.2));        // (only while the story is at this stop: if the reader scrolls away she is back in her berth before the scroll moves her)
+        fx.furl = Math.max(fx.furl, (ss(t, T_TURN - 1.6, T_TURN - 0.4) - ss(t, T_OVER + 0.6, T_OVER + 2.6)) * p);
+        fx.night = Math.max(fx.night, 0.6 * dark * p); fx.rough = Math.max(fx.rough, storm * (1 - 0.6 * ss(t, T_BACK - 0.6, T_BACK + 0.4)) * p);
         let flash = 0, lit = -1;
         strikes.forEach((at, k) => { if (t >= at) { flash = Math.max(flash, Math.exp(-(t - at) * 7)); if (t - at < 0.22) lit = k; } });
         fx.flash = Math.max(fx.flash, flash * p);
         if (lit < 0) bolt.hide(0); else bolt.put(0, sky.x + (lit % 3 - 1) * 30 * U, 0, sky.z + (lit % 2) * 12 * U - 30 * U, lit * 1.7, 34 * U * p);
+        // the storm clouds come up out of the north-east and are blown away again in the morning, thinning as they go: there are none in a clear sky
         for (let k = 0; k < 7; k++) {
-          const back = (1 - ss(t, 5.0 + 0.15 * k, 7.6)) * 130 * U + ss(t, 16.6, 19.5) * 150 * U;
+          const back = (1 - ss(t, T_SAIL + 0.15 * k, T_TURN - 0.2)) * 130 * U + ss(t, T_OVER, T_OVER + 2.9) * 150 * U;
+          const clear = 1 - ss(t, T_SAIL + 0.15 * k, T_SAIL + 0.15 * k + 1.2) + ss(t, T_OVER + 1.5, T_OVER + 2.9);
+          if (clear >= 1) { clouds.hide(k); continue; }
           clouds.put(k, sky.x + (k - 3) * 15 * U + back * 0.8, 31 * U + 3 * U * Math.sin(k * 2.2), sky.z - 26 * U + (k % 3) * 11 * U - back * 0.5, k * 0.9, (13 + 4 * rnd(k, 3)) * U * p, 0, 0, 0.55);
+          clouds.thin(k, clear);
         }
         for (let k = 0; k < 80; k++) {
           const f = (time * 1.7 + rnd(k, 1)) % 1;
-          rain.put(k, FC.x + (rnd(k, 2) - 0.5) * 100 * U + 3 * U * f, 30 * U * (1 - f), FC.z - 8 * U + (rnd(k, 3) - 0.5) * 66 * U, 0, 4.2 * U * wet * p, -1.35);
+          rain.put(k, FC.x + (rnd(k, 2) - 0.5) * 100 * U + 3 * U * f, 30 * U * (1 - f), FC.z - 8 * U + (rnd(k, 3) - 0.5) * 66 * U, 0, 4.2 * U * storm * p, -1.35);
         }
-        // the feast on the shore: they stand round the fire, swords down; the crew go back aboard, and the king's men watch them go
-        logs.put(0, FC.x, gy(FC.x, FC.z), FC.z, 0.2, 2.8 * U * p * (1 - ss(t, 17, 19)));
-        fire(flame, 0, FC.x, gy(FC.x, FC.z) + 0.3 * U, FC.z, 5.5 * U * p * (1 - 0.75 * ss(t, 4.6, 6.4)) * (1 - ss(t, 6.6, 7.2)), time);
-        // the king's men: they run to meet the landing in the dark and fight; in the morning they stand at their king's barrow
+        // the feast on the shore: they stand round the fire, swords down; it burns low when the guests have gone, and the rain puts it out
+        logs.put(0, FC.x, gy(FC.x, FC.z), FC.z, 0.2, 2.8 * U * p * (1 - ss(t, T_OVER + 0.4, T_OVER + 2.4)));
+        fire(flame, 0, FC.x, gy(FC.x, FC.z) + 0.3 * U, FC.z, 5.5 * U * p * (1 - 0.75 * ss(t, T_PART + 1.4, T_SAIL + 0.8)) * (1 - ss(t, T_TURN - 1.2, T_TURN - 0.6)), time);
+        // the king's men: at the feast; they run at the landing in the dark and fight; in the morning they stand at their king's barrow
         dolAt.forEach((q, k) => {
-          const mine = beat(t - T_MEET, EVERY, 0.5 + 0.37 * k), tGo = 17.0 + 0.3 * k, there = ss(t, tGo + 1.6, tGo + 2.2);
+          const mine = beat(t - T_MEET, EVERY, 0.5 + 0.37 * k), tGo = T_OVER + 0.4 + 0.3 * k, there = ss(t, tGo + 1.6, tGo + 2.2);
           if (t >= T_MEET && t < T_OVER) { fight(dol, k, dolFight[k], E, s, mine, (mine + 0.5) % 1, guard); return; }
           along([[T_RUSH + 0.1 * k, q], [T_MEET, dolFight[k]], [tGo, dolFight[k]], [tGo + 1.6, dolMourn[k]]], t, w);
           walk(dol, k, w, s, t + k, { arms: [sword, 0], pitch: -0.26 * there,
-            yaw: t < T_RUSH ? turnTo(facing(q, FC), facing(q, S.shipAt), seeOff) : there > 0 ? facing(dolMourn[k], grave) : undefined, turn: t < T_RUSH ? 1 : there });
+            yaw: t < T_RUSH ? turnTo(facing(q, FC), facing(q, S.shipAt), watch) : there > 0 ? facing(dolMourn[k], grave) : undefined, turn: t < T_RUSH ? 1 : there });
         });
-        // the crew: at the feast, aboard, driven back, ashore again, in the fight; then two of them fetch spades, and the others mourn
+        // the crew: down the plank to the feast, the furthest places first; aboard again, the nearest first; ashore again
+        // in the dark, and in the fight; then two of them fetch spades, the others mourn, and all go back to the ship
         argAt.forEach((q, k) => {
-          const off = seg(t, 2.4 + 0.3 * k, 3.8 + 0.3 * k), on = seg(t, 10.4 + 0.3 * k, 11.8 + 0.3 * k);
-          if (off > 0 && on < 1) { leap(arg, k, off < 1 ? q : deck, off < 1 ? deck : q, off < 1 ? off : on, off < 1 || on > 0 ? s : 0, { ...(off < 1 ? { to: SMALL } : { from: SMALL }), arms: [LOW, 0] }); return; }
+          if (crosses(arg, k, q, q, k + 1, argAt.length - 1 - k, t, s)) return;
           const mine = beat(t - T_MEET, EVERY, 0.37 * k), j = k - argMourn.length;      // j: which of the two who fetch spades he is, if he is one
           if (t >= T_MEET && t < T_OVER) { fight(arg, k, argFight[k], Wd, s, mine, (mine + 0.5) % 1, guard); return; }
           const fetch = j < 0 ? 0 : seg(t, FETCH[j], FETCH[j] + ABOARD);
           if (fetch > 0) { leap(arg, k, argFight[k], deck, fetch, fetch < 1 ? s : 0, { to: SMALL, arms: [LOW, 0] }); return; }
-          const tGo = 16.8 + 0.25 * k, there = j < 0 ? ss(t, tGo + 1.6, tGo + 2.2) : 0, marks = [[T_RUSH + 0.1 * k, q], [T_MEET, argFight[k]]];
+          const leave = j < 0 ? wayArg[k].leave : Infinity;
+          if (t >= leave) { homeBy(wayArg[k], t, DIG, s, w); walk(arg, k, w, w.size, t + k, { y: w.y, tall: w.tall, arms: [LOW, 0], yaw: facing(argMourn[k], grave), turn: 1 - ss(t, leave, leave + TURN) }); return; }
+          const tGo = T_OVER + 0.2 + 0.25 * k, there = j < 0 ? ss(t, tGo + 1.6, tGo + 2.2) : 0, marks = [[T_RUSH + 0.1 * k, q], [T_MEET, argFight[k]]];
           if (j < 0) marks.push([tGo, argFight[k]], [tGo + 1.6, argMourn[k]]);
           along(marks, t, w);
-          walk(arg, k, w, s, t + k, { arms: [sword, 0], pitch: -0.26 * there, yaw: t < T_RUSH ? facing(q, FC) : there > 0 ? facing(argMourn[k], grave) : undefined, turn: t < T_RUSH ? 1 : there });
+          walk(arg, k, w, s, t + k, { arms: [sword, 0], pitch: -0.26 * there * (1 - ss(t, leave - TURN, leave)), yaw: t < T_RUSH ? facing(q, FC) : there > 0 ? facing(argMourn[k], grave) : undefined, turn: t < T_RUSH ? 1 : there });
         });
-        // Jason, and the king: guest and host by day, and in the dark each the other's enemy. Jason comes down the plank
-        // the second time straight to the place where the king meets him.
-        const jOff = seg(t, 3.6, 5.0), jOn = seg(t, 10.4, 11.8), jBeat = beat(t - T_FALL, EVERY, 0.6);            // his stroke lands as the king goes down
-        if (jOff > 0 && jOn < 1) leap(jason, 0, jOff < 1 ? jasonHome : deck, jOff < 1 ? deck : jasonFight, jOff < 1 ? jOff : jOn, jOff < 1 || jOn > 0 ? s : 0, { ...(jOff < 1 ? { to: SMALL } : { from: SMALL }), arms: [LOW, 0] });
-        else if (t >= T_MEET && t < T_OVER) fight(jason, 0, jasonFight, Wd, s, jBeat, (jBeat + 0.5) % 1, guard * (1 - ss(t, 15.5, 16.0)));
+        // Jason, and the king: guest and host by day, and in the dark each the other's enemy. Jason is the first down the
+        // plank and the last up it; the second time he comes down it straight to the place where the king meets him.
+        const jBeat = beat(t - T_FALL, EVERY, 0.6), jLeave = wayJason.leave;                                      // his stroke lands as the king goes down
+        if (crosses(jason, 0, jasonHome, jasonFight, 0, argAt.length, t, s)) { /* on the plank, or aboard */ }
+        else if (t >= T_MEET && t < T_OVER) fight(jason, 0, jasonFight, Wd, s, jBeat, (jBeat + 0.5) % 1, guard * (1 - ss(t, T_FALL + 0.1, T_FALL + 0.6)));
+        else if (t >= jLeave) { homeBy(wayJason, t, DIG, s, w); walk(jason, 0, w, w.size, t, { y: w.y, tall: w.tall, arms: [LOW, 0], yaw: facing(jasonMourn, grave), turn: 1 - ss(t, jLeave, jLeave + TURN) }); }
         else {
-          const feast = jOff <= 0, tGo = 16.9, there = ss(t, tGo + 1.4, tGo + 2.0);
+          const feast = t < T_SAIL, tGo = T_OVER + 0.3, there = ss(t, tGo + 1.4, tGo + 2.0);
           along(feast ? [[0, jasonHome], [1, jasonHome]] : [[tGo, jasonFight], [tGo + 1.4, jasonMourn]], t, w);
-          walk(jason, 0, w, s, t, { arms: [sword, 0], pitch: -0.3 * there, turn: feast || t < tGo ? 1 : there,
-            yaw: feast ? facing(jasonHome, FC) : t < tGo ? turnTo(facing(G.foot, jasonFight), Wd, ss(t, 11.8, 12.3)) : there > 0 ? facing(jasonMourn, grave) : undefined });
+          walk(jason, 0, w, s, t, { arms: [sword, 0], pitch: -0.3 * there * (1 - ss(t, jLeave - TURN, jLeave)), turn: feast || t < tGo ? 1 : there,
+            yaw: feast ? facing(jasonHome, FC) : t < tGo ? turnTo(facing(G.foot, jasonFight), Wd, ss(t, T_SHORE + CROSS, T_SHORE + CROSS + 0.5)) : there > 0 ? facing(jasonMourn, grave) : undefined });
         }
-        // the king falls along the bed of his barrow, and lies there until the earth has covered him
+        // the king greets his guests as they come up from the ship; he falls along the bed of his barrow, and lies there until the earth has covered him
         const kingDown = seg(t, T_FALL, T_FALL + 0.7), T_KING = T_RUSH - 0.5;                                    // (he has the furthest to run)
         if (kingDown > 0) fallen(king, 0, kingFight, E, up < BARROW.covers ? s * KING : 0, kingDown, { arm: LOW, lie: kingLie });
         else if (t >= T_MEET) fight(king, 0, kingFight, E, s * KING, (jBeat + 0.5) % 1, jBeat, guard);
         else {
           along([[T_KING, kingHome], [T_MEET, kingFight]], t, w);
-          walk(king, 0, w, s * KING, t, { arms: [lerp(LOW, 0, ss(t, 12.2, T_MEET)), 1.2 * (ss(t, 0.4, 1.2) - ss(t, 2.4, 3.2))], yaw: t < T_KING ? turnTo(facing(kingHome, FC), facing(kingHome, S.shipAt), seeOff) : undefined, turn: 1 });
+          walk(king, 0, w, s * KING, t, { arms: [lerp(LOW, 0, ss(t, T_MEET - 0.7, T_MEET)), 1.2 * (ss(t, T_LAND + 0.4, T_LAND + 1.2) - ss(t, T_LAND + CROSS + 1.2, T_LAND + CROSS + 2.0))],
+            yaw: t < T_KING ? turnTo(facing(kingHome, FC), facing(kingHome, S.shipAt), watch) : undefined, turn: 1 });
         }
-        // the two with spades come down the plank again, each goes to his end of the barrow, and the earth rises over the king
+        // the two with spades come down the plank again, each goes to his end of the barrow, and the earth rises over the king; then they carry the spades back aboard
         posts.forEach((post, k) => {
           const way = ways[k];
+          if (t >= way.leave) { homeBy(way, t, DIG, s, w); digWalk(party, k, w, w.size, t, { y: w.y, tall: w.tall }); return; }
           gone(way, t, T_OUT[k], DIG, way.s[0], way.length, w);
           if (t < since[k]) digWalk(party, k, w, t >= T_OUT[k] ? seen(way, w, s) : 0, t, { y: w.y, tall: w.tall });
-          else digs(party, k, post, s, t, { since: since[k], came: w.yaw, from: from[k], n: STROKES });
+          else digs(party, k, post, s, t, { since: since[k], came: w.yaw, from: from[k], n: STROKES, until: way.leave });
         });
         raise(heap, 0, bed, p, up);
-        above(kingAt, kingHome, s * 1.1); above(shipAt, S.shipAt, 14 * U); above(fightAt, duel, s); above(graveAt, bed.round(125 * DEG, 0, graveAt), 0.5 * U);
-        this.focus.copy(FC).lerp(S.shipAt, 0.6 * (ss(t, 5.5, 7) - ss(t, 10.5, 11.5))).lerp(grave, ss(t, T_RUSH, T_MEET));      // from the fire to the ship in the storm, then to where the king meets Jason and is buried
-        tell(this, t, local, [[0, kingAt, 'sw'], [5.6, shipAt, 'ne'], [10.6, fightAt, 's', 60], [16.6, graveAt, 'sw']]);
+        above(kingAt, kingHome, s * 1.1); above(shipAt, berth, 14 * U); above(fightAt, duel, s); above(graveAt, bed.round(125 * DEG, 0, graveAt), 0.5 * U);
+        this.focus.copy(FC).lerp(S.shipAt, 0.6 * (ss(t, T_PART + 1.2, T_SAIL) - ss(t, T_BACK, T_SHORE + 0.8))).lerp(grave, ss(t, T_RUSH, T_MEET));      // from the fire to the ship in the storm, then to where the king meets Jason and is buried
+        tell(this, t, local, [[0, kingAt, 'sw'], [T_SAIL - 0.3, shipAt, 'ne'], [T_SHORE, fightAt, 's', 60], [T_OVER, graveAt, 'sw']]);
       } });
   }
 
@@ -706,8 +769,12 @@ export function makeScenes(S) {
     const wayOar = wayFrom([west, oarPost]);
     // Two men with spades, one to each barrow, at its foot end. They go round by the north; the second passes behind the first one's place.
     const posts = beds.map(bed => postOf(bed, 0, size)), north = [bed1.at(0, -(bed1.flank + 1.6 * U)), bed1.at(bed1.half + 2 * U, -(bed1.flank + U))];
-    const wayDig = [wayFrom([...north, posts[0]]), wayFrom([...north, bed1.at(bed1.half + SPADE.reach * size + 1.4 * U, 0.4 * U), posts[1]])];
+    const behind = bed1.at(bed1.half + SPADE.reach * size + 1.4 * U, 0.4 * U), wayDig = [wayFrom([...north, posts[0]]), wayFrom([...north, behind, posts[1]])];
     const T_DIG = [11.4, 10.7];                                               // when each digger leaves the ship
+    // When both barrows are heaped the new helmsman goes aboard, and the rest after him: the two with spades and the
+    // man with the oar as they came, the bearers round the same two ends of the graves, the spearman from where he stood.
+    const wayBack = [wayFrom([...north, behind, aside[0]]), wayFrom([west, aside[1]])], waySpear = wayFrom([mournAt[0]]);
+    const homeward = [wayOar, ...wayDig, ...wayBack, waySpear], everyWay = [wayBier, ...homeward], HOME = 0.75;   // how long after one another they reach the plank
     const idmon = crowd(g, S.fig('idmon')), tiphys = crowd(g, S.fig('tiphys')), heroes = crowd(g, geo.hero, 2, { tints: TINTS.slice(1) }), boar = crowd(g, S.fig('boar')), reeds = crowd(g, K.reed(), 7);
     const bearers = crowd(g, bearer, 3, { tints: TINTS.slice(2) }), bier = crowd(g, K.bier(hand[2])), oar = crowd(g, K.oar()), heaps = barrows(g, 2), party = digParty(g, 2, TINTS.slice(5));
     const dust = crowd(g, K.puff([0.62, 0.56, 0.46], 2), 5, { cast: false });
@@ -719,9 +786,11 @@ export function makeScenes(S) {
         const s = size * p;
         S.aboard(0.12, 0.10, 0, deck); S.aboard(-0.40, 0.11, 0, stern); gangway(g, 0.12, L0, p);
         S.aboard(G.rx - (2 * GRIP + 0.5 * U) / S.len, S.rail(G.rx) * SEAT.high, G.side * S.beam(G.rx) * SEAT.out, lead);    // where the second bearer stands among the benches
-        [wayBier, wayOar, ...wayDig].forEach(way => way.measure());
-        // when things happen: the burial hangs on the moment the bier reaches the grave
+        everyWay.forEach(way => way.measure());
+        // when things happen: the burial hangs on the moment the bier reaches the grave, and the going aboard on the burial
         const tDown = T_BIER + (wayBier.length - wayBier.s[1]) / PACE, tFree = tDown + 0.9, tDig = tDown + 2.6, tDone = tDig + (STROKES + 0.5) * SPADE.every + 0.6, tHelm = tDone + 0.8;
+        inTurn(homeward, DIG, tHelm + 0.9, HOME);                              // (the helmsman is at the plank by then)
+        this.rest = tHelm - 0.5;                                              // the picture for those who ask for less motion: all of them at the graves
         const dug = beds.map((bed, k) => { const from = tDig + 0.5 * k * SPADE.every; return { from, up: heaped(t, from, STROKES) }; });
         reedAt.forEach((q, k) => stand(reeds, k, q, k * 1.1, (7 + 2 * rnd(k, 1)) * U * p, { roll: 0.04 * Math.sin(time * 1.2 + k) + 0.15 * bump(t, 3.5, 4.6) * Math.sin(t * 7 + k) }));    // they stir in the wind, and shake as the boar breaks out of them
 
@@ -746,9 +815,10 @@ export function makeScenes(S) {
           const marks = [[5.0, home], [5.9, round], [6.7, spearAt[k]], [8.0 + 0.3 * k, spearAt[k]], [tStand, mournAt[k]]];
           if (k) marks.push([tHelm, mournAt[k]], [tHelm + 0.9, I0]);
           along(marks, t, w);
-          const f1 = k ? seg(t, tHelm + 0.9, tHelm + 2.3) : 0, mourns = t > tStand && (!k || t < tHelm);
+          const off = k ? tHelm : waySpear.leave, f1 = k ? seg(t, tHelm + 0.9, tHelm + 2.3) : 0, mourns = t > tStand && t < off;      // off: when he leaves the grave
           if (f1 > 0) leap(heroes, k, I0, stern, f1, f1 < 1 ? s : 0, { to: SMALL });
-          else walk(heroes, k, w, s, t + k, { pitch: -0.22 * ss(t, tStand + 0.2, tStand + 1.0) * (k ? 1 - ss(t, tHelm - 0.4, tHelm) : 1), yaw: mourns ? facing(mournAt[k], bed1) : undefined, turn: ss(t, tStand, tStand + 0.6),
+          else if (!k && t >= off) { homeBy(waySpear, t, DIG, s, w); walk(heroes, k, w, w.size, t, { y: w.y, tall: w.tall, yaw: facing(mournAt[k], bed1), turn: 1 - ss(t, off, off + TURN) }); }
+          else walk(heroes, k, w, s, t + k, { pitch: -0.22 * ss(t, tStand + 0.2, tStand + 1.0) * (1 - ss(t, off - 0.4, off)), yaw: mourns ? facing(mournAt[k], bed1) : undefined, turn: ss(t, tStand, tStand + 0.6),
             arms: [-1.3 * bump(t, 6.2, 7.6), 0] });                           // spears levelled at the boar
           if (k) above(ancAt, f1 > 0 ? S.shipAt : w, s);
         });
@@ -768,9 +838,14 @@ export function makeScenes(S) {
           else if (t < tFree + 0.75) {                                        // they set him down: knees and back bend till the cloth is on the ground, and they let go
             bent(q, stoop, at);
             bearers.gait(k, Math.PI / 2, STOOP.legs * stoop); bearers.arms(k, 0, 0); bearers.put(k, at.x, at.y, at.z, at.yaw, at.size, at.pitch, 0, at.tall);
-          } else {                                                            // then each steps back from the grave and stands at its side
+          } else if (t < wayBack[k].leave) {                                  // then each steps back from the grave and stands at its side
             along(k ? [[tFree + 0.8, q], [tFree + 2.0, aside[k]]] : [[tFree + 0.8, q], [tFree + 1.5, south], [tFree + 2.4, aside[k]]], t, w);
-            walk(bearers, k, w, s, t + k, { yaw: turnTo(turnTo(heading, w.yaw, ss(t, tFree + 0.8, tFree + 1.2)), facing(aside[k], bed2), ss(t, tFree + 2.4, tFree + 3.0)), pitch: -0.22 * ss(t, tFree + 2.8, tFree + 3.6) });
+            walk(bearers, k, w, s, t + k, { yaw: turnTo(turnTo(heading, w.yaw, ss(t, tFree + 0.8, tFree + 1.2)), facing(aside[k], bed2), ss(t, tFree + 2.4, tFree + 3.0)),
+              pitch: -0.22 * ss(t, tFree + 2.8, tFree + 3.6) * (1 - ss(t, wayBack[k].leave - 0.4, wayBack[k].leave)) });
+          } else {                                                            // and at the end goes back to the ship
+            const leave = wayBack[k].leave;
+            homeBy(wayBack[k], t, DIG, s, w);
+            walk(bearers, k, w, w.size, t + k, { y: w.y, tall: w.tall, yaw: facing(aside[k], bed2), turn: 1 - ss(t, leave, leave + TURN) });
           }
           if (!held) bent(q, 1, at);                                          // the bier stays where their hands last had it
           hands.copy(handOf(bearer, at, 'right', 0, h)).add(handOf(bearer, at, 'left', 0, h)).multiplyScalar(0.5);
@@ -787,20 +862,27 @@ export function makeScenes(S) {
         tiphys.put(0, bx + Math.cos(heading) * fwd, by + ahead * sn + under * cs, bz - Math.sin(heading) * fwd, heading, covered ? 0 : show, Math.PI / 2 + slope);
         tipAt.set(rear.x, rear.y + 0.45 * s, rear.z).lerp(above(h, oarAt, 0.9 * s), ss(t, tDown, tDown + 1.2));      // the words go with the bier, by the man at its head, and then stand at the head of the grave
 
-        // ---- a third man walks behind them with the helmsman's oar, stands at the head of the grave, and drives it into the ground there
-        gone(wayOar, t, T_OAR, PACE, wayOar.s[0], wayOar.length, w);
-        const tCame = T_OAR + (wayOar.length - wayOar.s[0]) / PACE, tPlant = Math.max(tFree + 1.0, tCame + 1.0), len = OAR.long * s, planted = t >= tPlant;
-        walk(bearers, 2, w, t >= T_OAR ? seen(wayOar, w, s) : 0, t, { y: w.y, tall: w.tall, at: atOar, yaw: east, turn: ss(t, tCame, tCame + 0.5), pitch: -0.22 * ss(t, tPlant + 1.2, tPlant + 2.0) });
+        // ---- a third man walks behind them with the helmsman's oar, stands at the head of the grave, and drives it into the
+        // ground there; it stays when he goes back to the ship
+        const tCame = T_OAR + (wayOar.length - wayOar.s[0]) / PACE, tPlant = Math.max(tFree + 1.0, tCame + 1.0), len = OAR.long * s, planted = t >= tPlant, oarOff = wayOar.leave;
+        if (t >= oarOff) { homeBy(wayOar, t, DIG, s, w); walk(bearers, 2, w, w.size, t, { y: w.y, tall: w.tall, yaw: east, turn: 1 - ss(t, oarOff, oarOff + TURN) }); }
+        else {
+          gone(wayOar, t, T_OAR, PACE, wayOar.s[0], wayOar.length, w);
+          walk(bearers, 2, w, t >= T_OAR ? seen(wayOar, w, s) : 0, t, { y: w.y, tall: w.tall, at: atOar, yaw: east, turn: ss(t, tCame, tCame + 0.5), pitch: -0.22 * ss(t, tPlant + 1.2, tPlant + 2.0) * (1 - ss(t, oarOff - 0.4, oarOff)) });
+        }
         if (planted) h.set(oarAt.x, oarPost.y + hand[1] * s, oarAt.z); else handOf(bearer, atOar, 'right', 0, h);       // in his hand; from the stroke on, where he stood it
         const sunk = seg(t, tPlant, tPlant + 0.5) ** 2, lifted = 0.06 * s * (ss(t, tPlant - 0.4, tPlant - 0.05) - ss(t, tPlant, tPlant + 0.2));
         oar.put(0, h.x, lerp(h.y - OAR.grip * len + lifted, gy(h.x, h.z) - OAR.deep * s, sunk), h.z, east, planted ? len : OAR.long * atOar.size);
 
-        // ---- the barrows: a man with a spade to each, and the earth rises over the dead
+        // ---- the barrows: a man with a spade to each, and the earth rises over the dead; then they carry the spades back aboard
         posts.forEach((post, k) => {
           const way = wayDig[k], since = T_DIG[k] + (way.length - way.s[0]) / DIG;
-          gone(way, t, T_DIG[k], DIG, way.s[0], way.length, w);
-          if (t < since) digWalk(party, k, w, t >= T_DIG[k] ? seen(way, w, s) : 0, t, { y: w.y, tall: w.tall });
-          else digs(party, k, post, s, t, { since, came: w.yaw, from: dug[k].from, n: STROKES });
+          if (t >= way.leave) { homeBy(way, t, DIG, s, w); digWalk(party, k, w, w.size, t, { y: w.y, tall: w.tall }); }
+          else {
+            gone(way, t, T_DIG[k], DIG, way.s[0], way.length, w);
+            if (t < since) digWalk(party, k, w, t >= T_DIG[k] ? seen(way, w, s) : 0, t, { y: w.y, tall: w.tall });
+            else digs(party, k, post, s, t, { since, came: w.yaw, from: dug[k].from, n: STROKES, until: way.leave });
+          }
           raise(heaps, k, beds[k], p, dug[k].up);
         });
         above(shipAt, S.shipAt, 13 * U);

@@ -164,7 +164,7 @@ After any change to the sheet or the light, the page needs its bake redone (the 
   is carried from the ship on a bier and set down. Two of the crew come with spades and throw earth on
   him a spadeful at a time: the blade bites at the foot of the heap, the load flies and lands, and the
   barrow is as high as the earth thrown so far. A body leaves the picture only once the heap has covered
-  it. The barrow is the one piece that is laid over the ground: the page adds the height of the terrain
+  it. When it is done the spades are carried back aboard. The barrow is the one piece that is laid over the ground: the page adds the height of the terrain
   under every point of it (`drape` in `story/scenes.js`), so it lies on a ridge or a slope as loose
   earth does, with no rim in the air and none buried.
 - **How they move**: legs swing in step with the ground covered, and each arm turns at the shoulder, so
@@ -174,6 +174,11 @@ After any change to the sheet or the light, the page needs its bake redone (the 
 - **Ship and shore**: at a stop where the crew land, the ship is brought in until her side is a few
   kilometres off the ground, and a gangplank is laid from the rail to the nearest dry spot. It is there
   only while she lies in that berth. The lens keeps the ship and the figures of the scene sharp.
+  Whoever comes down the plank is seen coming down it, and goes back up it before the stop is over,
+  one behind another, the nearest first. The only ones left ashore are those the tale leaves there:
+  Hylas, Heracles and the dead. A scene can also send the ship out along her road and bring her back
+  (`fx.out`): at Cyzicus she puts out after the feast, the storm turns her and drives her back stern
+  first into the same berth, and only then does the crew land a second time, in the dark.
 - **The sheet is about two thirds as tall as it is wide** (latitude 34.3 to 47.5), more than the story
   needs. That is on purpose: no view, in the story or in "Explore the map", may show the edge of the
   sheet or anything beside it, and the closing view has to hold the whole road and all of Georgia at

@@ -18,6 +18,7 @@ RENDERS = os.path.join(ROOT, "renders")
 REGION = (21.2, 34.4, 47.6, 47.4)
 ZOOM = 9
 TILE = 256
+GRATICULE_DEG = 2  # a line of longitude and of latitude every so many degrees
 
 # Scene scale: the map is modelled as a tabletop object, 1 Blender metre = 1000 km on the ground,
 # so the whole sheet is about 2.2 m wide and a real lens gives real close-up blur.

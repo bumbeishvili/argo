@@ -4,12 +4,16 @@
   build/albedo.jpg      the printed sheet: elevation tints, neighbours in dark ink, rivers, roads,
                         borders, graticule, town dots, with no shading at all (the light is Blender's job)
   build/labels.png      every name, on a transparent ground
+  build/labels_far.png  the larger names of the wide views, with their own dots and leader lines
+  build/names_near.json, names_far.json   the room each name takes on the sheet, so that the page can take a
+                        name away where its own words stand
   build/label_sheet_dm.npy   the smooth surface the names are laid on, resting on the summits
   build/route.json      the Argo's road by sea, stop to stop (see voyage.py)
   build/route.png       the same road as ink, for stills that show the whole of it
   build/preview_flat.jpg     the whole sheet with names and route, for checking placement without rendering
 
 Run:  python3 tools/build_maps.py            (about a minute; the sea route is only recomputed when its stops change)
+      python3 tools/build_maps.py --far      (a few seconds: only labels_far.png, and build/preview_far.jpg to check it by)
 """
 import json
 import math
@@ -24,7 +28,7 @@ from scipy import ndimage
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import labels as L  # noqa: E402
 import voyage as V  # noqa: E402
-from mapcfg import BUILD, DATA, REGION, TILE, ZOOM, dem_size, metres_per_px, pixel_origin, tile_range, units_per_px  # noqa: E402
+from mapcfg import BUILD, DATA, GRATICULE_DEG, REGION, TILE, ZOOM, dem_size, metres_per_px, pixel_origin, tile_range, units_per_px  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -87,11 +91,40 @@ AREA_STYLE = {
     "sea": (F_AVC, 6, 170, (112, 76, 64), 0.80),
     "sea_mid": (F_AVC, 6, 110, (112, 76, 64), 0.80),
     "sea_small": (F_AVC, 6, 66, (112, 76, 64), 0.80),
+    "sea_inner": (F_AVC, 6, 66, (112, 76, 64), 0.80),
     "region": (F_AVC, 2, 44, (46, 39, 33), 0.86),
     "region_pale": (F_AVC, 2, 44, PALE, 0.80),
     "myth": (F_AVC, 3, 66, RED, 0.92),
     "range": (F_AVC, 6, 70, PALE, 0.62),
 }
+# The same names again for the wide views (the opening, the closing, a long way out in "Explore the map"),
+# where the sizes above are too small to read. Sizes are in the sheet's pixels, as above.
+TOWN_FAR = {
+    "cap": (F_DIN, 0, 210, INK, 1.0),
+    "big": (F_DIN, 0, 180, INK, 1.0),
+    "mid": (F_DIN, 0, 150, INK, 1.0),
+    "mid_pale": (F_DIN, 0, 150, PALE, 0.95),
+    "small": (F_DIN, 0, 130, INK, 0.95),
+    "sea": (F_DIN, 0, 150, INK, 0.95),
+    "note": (F_AVC, 6, 120, INK, 0.85),
+    "nb": (F_DIN, 0, 150, PALE, 0.95),
+    "stop": (F_DIN, 0, 190, RED, 1.0),
+    "stop_pale": (F_DIN, 0, 190, RED_PALE, 1.0),
+    "peak": (F_AVC, 2, 96, INK, 0.95),
+    "peak_nb": (F_AVC, 2, 96, PALE, 0.90),
+}
+AREA_FAR = {  # a class that is missing here is not printed in the wide views
+    "country": AREA_STYLE["country"],
+    "neighbour": (F_DIN, 0, 165, PALE, 0.90),
+    "land": (F_DIN, 0, 110, PALE, 0.78),
+    "sea": AREA_STYLE["sea"],
+    "sea_mid": (F_AVC, 6, 130, (112, 76, 64), 0.85),
+    "sea_small": (F_AVC, 6, 96, (112, 76, 64), 0.85),
+    "myth": (F_AVC, 3, 104, RED, 0.95),
+    "range": (F_AVC, 6, 96, PALE, 0.72),
+}
+FAR_SCALE = TEX_SCALE / 2  # pixels per elevation pixel of labels_far.png: it is only looked at from far off
+FAR_MARKS = 3.0  # its dots and leader lines are this many times the close view's
 MARK_INK = {"dark": (INK, 0.95), "pale": (PALE, 0.80), "red": (RED, 0.95), "red_pale": (RED_PALE, 0.92)}
 
 
@@ -177,13 +210,13 @@ def ramp_lut(stops, n=5701):
 class Ink:
     """A large greyscale sheet for line work; drawn at SS x, handed back at texture size."""
 
-    def __init__(self):
-        self.im = Image.new("L", (TW * SS, TH * SS), 0)
+    def __init__(self, k=TEX_SCALE):
+        self.im = Image.new("L", (int(DW * k) * SS, int(DH * k) * SS), 0)
         self.d = ImageDraw.Draw(self.im)
-        self.k = TEX_SCALE * SS
+        self.k = k * SS
 
     def clear(self):
-        self.im.paste(0, (0, 0, TW * SS, TH * SS))
+        self.im.paste(0, (0, 0, *self.im.size))
 
     def line(self, lon, lat, width):
         x, y = proj(lon, lat, self.k)
@@ -288,14 +321,176 @@ class Names:
     side. So the names go on their own smooth surface that rests on the summits (see label_sheet).
     """
 
-    def __init__(self):
-        self.rgb = Image.new("RGB", (TW, TH), (0, 0, 0))
-        self.a = Image.new("L", (TW, TH), 0)
+    def __init__(self, size=None, watch=False):
+        self.rgb = Image.new("RGB", size or (TW, TH), (0, 0, 0))
+        self.a = Image.new("L", size or (TW, TH), 0)
+        self.taken = [] if watch else None  # every name so far with the room it needs, to find those that run into each other
+        self.clashes = []
 
-    def stamp(self, tile, anchor, pos, colour, opacity=1.0, angle=0.0):
+    def stamp(self, tile, anchor, pos, colour, opacity=1.0, angle=0.0, name=""):
         tile, corner = turned(tile, anchor, pos, opacity, angle)
         self.rgb.paste(colour, corner, tile.point(lambda v: 255 if v else 0))  # flat colour right to the edge
         self.a.paste(255, corner, tile)
+        if self.taken is not None:
+            self.claim(name, corner, np.asarray(tile.filter(ImageFilter.MaxFilter(9))) > 40)
+
+    def marks(self, mask, colour):
+        """Line work in one ink: a coverage mask the size of the layer."""
+        self.rgb.paste(colour, (0, 0), mask.point(lambda v: 255 if v else 0))
+        self.a = ImageChops.lighter(self.a, mask)
+
+    def claim(self, name, corner, room):
+        """Note the room a name takes (a boolean picture and its corner), and which earlier names it touches."""
+        x0, y0 = corner
+        x1, y1 = x0 + room.shape[1], y0 + room.shape[0]
+        for other, (ox, oy), theirs in self.taken:
+            ax, ay = max(x0, ox), max(y0, oy)
+            bx, by = min(x1, ox + theirs.shape[1]), min(y1, oy + theirs.shape[0])
+            if ax < bx and ay < by and (room[ay - y0:by - y0, ax - x0:bx - x0] & theirs[ay - oy:by - oy, ax - ox:bx - ox]).any():
+                self.clashes.append((other, name))
+        self.taken.append((name, corner, room))
+
+    def save(self, path):
+        Image.merge("RGBA", (*self.rgb.split(), self.a)).save(path, compress_level=3)
+
+
+def placing(cls, where, far):
+    """A row's (class, direction, distance) in the close view, or in the wide view (None if it is not printed
+    there). `where` is direction, distance, then for the wide view direction, distance and, for a name that
+    moves from land onto the sea or back, its class there."""
+    if not far:
+        return (cls, *where[:2])
+    return (where[4] if len(where) > 4 else cls, *where[2:4]) if len(where) > 2 else None
+
+
+def point_names(far=False):
+    """Every town, peak and stop as (text, lon, lat, class, direction, distance, kind)."""
+    rows = []
+    for name, lon, lat, cls, *where in L.TOWNS:
+        rows.append((name, lon, lat, placing(cls, where, far), "note" if cls == "note" else "town"))
+    for name, h, lon, lat, cls, *where in L.PEAKS:
+        rows.append((f"{name}  {h}", lon, lat, placing(cls, where, far), "peak"))
+    for st in V.STOPS:
+        cls, *where = st["label"]
+        rows.append((st["name"], *st["place"], placing(cls, where, far), "stop"))
+    return [(text, lon, lat, *at, kind) for text, lon, lat, at, kind in rows if at]
+
+
+def name_box(a, anchor, pos, size, angle=0.0):
+    """The room a name takes: [centre x, centre y, half its length, half its height, angle], in the pixels it
+    was set in. `a` are the anchors of its tile (text_tile), `anchor` the one that was put on `pos`."""
+    m = 0.14 * size
+    return [pos[0] - anchor[0] + a["cx"], pos[1] - anchor[1] + a["mid"], a["len"] / 2 + m, a["cap"] / 2 + m, angle]
+
+
+def mark_box(x, y, r, px, py, lead, u):
+    """The room a name's mark and leader line take, as a box like name_box's."""
+    if not lead:
+        return [x, y, r + 2 * u, r + 2 * u, 0.0]
+    return [(x + px) / 2, (y + py) / 2, math.hypot(px - x, py - y) / 2 + r + 2 * u, r + 2 * u, math.degrees(math.atan2(y - py, px - x))]
+
+
+def save_boxes(path, rooms, k):
+    """rooms: (name, [boxes]) in pixels at k per elevation pixel; written in elevation pixels."""
+    with open(path, "w") as f:
+        json.dump([[name, [[round(v / k, 1) for v in b[:4]] + [round(b[4], 1)] for b in boxes]] for name, boxes in rooms], f, separators=(",", ":"))
+
+
+def lay_names(rows, styles, k, grow=1.0):
+    """Set the names of towns, peaks and stops at k pixels per elevation pixel; `grow` enlarges their marks.
+    Returns the marks to draw, by ink, and the names to stamp as (text, tile, anchor, position, colour,
+    opacity, the room of the name, the room of its mark)."""
+    u = grow * k / TEX_SCALE
+    marks = {key: [] for key in MARK_INK}
+    placed = []
+    for text, lon, lat, cls, bearing, dist, kind in rows:
+        path, index, size, colour, opacity = styles[cls]
+        size = round(size * k / TEX_SCALE)
+        x, y = (float(v) for v in proj(lon, lat, k))
+        th = math.radians(bearing)
+        ux, uy = math.cos(th), -math.sin(th)
+        r = u * (0 if kind == "note" else 10 if kind == "stop" else {"cap": 11, "big": 8.5, "mid": 7, "mid_pale": 7}.get(cls, 5.5))
+        px, py = x + ux * dist * size, y + uy * dist * size
+        tile, a = text_tile(text, font(path, index, size))
+        gap = size * 0.16
+        if abs(ux) >= 0.5:
+            anchor = (a["l"] - gap, a["mid"]) if ux > 0 else (a["r"] + gap, a["mid"])
+        else:
+            anchor = (a["cx"], a["base"] + gap) if uy < 0 else (a["cx"], a["top"] - gap)
+        key = {PALE: "pale", RED: "red", RED_PALE: "red_pale"}.get(colour, "dark")
+        marks[key].append((kind, x, y, r, px, py, dist, ux, uy))
+        reach = 8 * u if kind == "peak" else r + u if kind == "stop" else r
+        placed.append((text, tile, anchor, (px, py), colour, opacity, name_box(a, anchor, (px, py), size), mark_box(x, y, reach, px, py, dist > 0.9, u)))
+    return marks, placed
+
+
+def draw_marks(ink, marks, u):
+    """The dots, lozenges, triangles and leader lines of one ink; u is the size of one sheet pixel of line work."""
+    for kind, x, y, r, px, py, dist, ux, uy in marks:
+        if kind == "peak":
+            ink.tri(x, y, 8 * u)
+        elif kind == "stop":            # a small lozenge: no rings round anything on this sheet
+            ink.diamond(x, y, r + u)
+        elif kind != "note":
+            ink.dot(x, y, r)
+        if dist > 0.9:
+            ink.line_px([(x + ux * (r + 5 * u), y + uy * (r + 5 * u)), (px, py)], 1.5 * u)
+
+
+def lay_areas(layer, styles, k, sheet=None):
+    """Names laid across areas, onto `layer`. sheet: the printed sheet, which takes a soft shadow of ink under
+    the country's white letters, so that they hold on pale ground. Returns the room of each as (name, [box])."""
+    rooms = []
+    for text, lon, lat, cls, angle, tracking in L.AREAS:
+        if cls not in styles:
+            continue
+        path, index, size, colour, opacity = styles[cls]
+        size = round(size * k / TEX_SCALE)
+        tile, a = text_tile(text, font(path, index, size), tracking)
+        x, y = (float(v) for v in proj(lon, lat, k))
+        if sheet is not None and cls == "country":
+            m = 48
+            glow = Image.new("L", (tile.width + 2 * m, tile.height + 2 * m), 0)
+            glow.paste(tile, (m, m))
+            glow = glow.filter(ImageFilter.GaussianBlur(12))
+            stamp(sheet, glow, (a["cx"] + m, a["mid"] + m), (x, y), (40, 30, 24), 0.45, angle)
+        layer.stamp(tile, (a["cx"], a["mid"]), (x, y), colour, opacity, angle, text)
+        rooms.append((text, [name_box(a, (a["cx"], a["mid"]), (x, y), size, angle)]))
+    return rooms
+
+
+def far_names():
+    """The names of the wide views: fewer and larger, with their marks in the same layer (labels_far.png).
+    Also a small picture to check them by, and a list of the names that run into each other or into the road."""
+    k = FAR_SCALE
+    size = (int(DW * k), int(DH * k))
+    layer = Names(size, watch=True)
+    with open(os.path.join(BUILD, "route.json")) as f:
+        road = Image.new("L", size, 0)
+        ImageDraw.Draw(road).line([(x * k, y * k) for x, y in json.load(f)["px"]], fill=255, width=round(12 * k), joint="curve")
+    layer.claim("the road", (0, 0), np.asarray(road) > 0)
+    marks, placed = lay_names(point_names(far=True), TOWN_FAR, k, FAR_MARKS)
+    ink = Ink(k)
+    for key, (colour, opacity) in MARK_INK.items():
+        draw_marks(ink, marks[key], FAR_MARKS * k / TEX_SCALE)
+        layer.marks(ink.mask(opacity), colour)
+        ink.clear()
+    rooms = lay_areas(layer, AREA_FAR, k)
+    for text, tile, anchor, pos, colour, opacity, room, mark in placed:
+        layer.stamp(tile, anchor, pos, colour, opacity, name=text)
+        rooms.append((text, [room, mark]))      # the marks are in this layer, so they go when the name goes
+    layer.save(os.path.join(BUILD, "labels_far.png"))
+    save_boxes(os.path.join(BUILD, "names_far.json"), rooms, k)
+    for a, b in layer.clashes:
+        log(f"  wide view: {b} runs into {a}")
+
+    sheet = Image.open(os.path.join(BUILD, "albedo.jpg"))
+    sheet.draft("RGB", (size[0] // 2, size[1] // 2))
+    prev = sheet.convert("RGB").resize((size[0] // 2, size[1] // 2), Image.LANCZOS)
+    prev.paste(RED, (0, 0), road.resize(prev.size).point(lambda v: int(v * 0.8)))
+    prev.paste(layer.rgb.resize(prev.size, Image.LANCZOS), (0, 0), layer.a.resize(prev.size, Image.LANCZOS))
+    prev.save(os.path.join(BUILD, "preview_far.jpg"), quality=88)
+    log(f"names of the wide views saved: {len(placed)} towns, peaks and stops")
 
 
 # ---------------------------------------------------------------- the voyage
@@ -479,9 +674,10 @@ def main():
 
     # ---- graticule: clear on the sea, a whisper on land
     w, s, e, n = REGION
-    for lon in range(math.ceil(w / 2) * 2 - 2, math.floor(e) + 3, 2):
+    g = GRATICULE_DEG
+    for lon in range(math.floor(w / g) * g, math.ceil(e) + 1, g):
         ink.line([lon, lon], [s - 1.0, n + 1.0], 1.5)
-    for lat in range(math.ceil(s / 2) * 2 - 2, math.floor(n) + 3, 2):
+    for lat in range(math.floor(s / g) * g, math.ceil(n) + 1, g):
         ink.line([w - 1.0, e + 1.0], [lat, lat], 1.5)
     tex.paste((132, 129, 122), (0, 0), ink.mask(0.75, sea_t))
     tex.paste((60, 55, 50), (0, 0), ink.mask(0.10, land_t))
@@ -528,63 +724,21 @@ def main():
     log("line work done")
 
     # ---- towns, peaks and the voyage's stops: markers and leader lines first (one pass per ink), names after
-    names = []
-    for name, lon, lat, cls, bearing, dist in L.TOWNS:
-        names.append((name, lon, lat, cls, bearing, dist, "note" if cls == "note" else "town"))
-    for name, h, lon, lat, cls, bearing, dist in L.PEAKS:
-        names.append((f"{name}  {h}", lon, lat, cls, bearing, dist, "peak"))
-    for st in V.STOPS:
-        cls, bearing, dist = st["label"]
-        names.append((st["name"], *st["place"], cls, bearing, dist, "stop"))
-
-    marks = {k: [] for k in MARK_INK}
-    placed = []
-    for text, lon, lat, cls, bearing, dist, kind in names:
-        path, index, size, colour, opacity = TOWN_STYLE[cls]
-        fnt = font(path, index, size)
-        x, y = (float(v) for v in proj(lon, lat, TEX_SCALE))
-        th = math.radians(bearing)
-        ux, uy = math.cos(th), -math.sin(th)
-        r = 0 if kind == "note" else 10 if kind == "stop" else {"cap": 11, "big": 8.5, "mid": 7, "mid_pale": 7}.get(cls, 5.5)
-        px, py = x + ux * dist * size, y + uy * dist * size
-        tile, a = text_tile(text, fnt)
-        gap = size * 0.16
-        if abs(ux) >= 0.5:
-            anchor = (a["l"] - gap, a["mid"]) if ux > 0 else (a["r"] + gap, a["mid"])
-        else:
-            anchor = (a["cx"], a["base"] + gap) if uy < 0 else (a["cx"], a["top"] - gap)
-        key = {PALE: "pale", RED: "red", RED_PALE: "red_pale"}.get(colour, "dark")
-        marks[key].append((kind, cls, x, y, r, px, py, dist, ux, uy))
-        placed.append((tile, anchor, (px, py), colour, opacity))
-
+    marks, placed = lay_names(point_names(), TOWN_STYLE, TEX_SCALE)
     for key, (colour, opacity) in MARK_INK.items():
-        for kind, cls, x, y, r, px, py, dist, ux, uy in marks[key]:
-            if kind == "peak":
-                ink.tri(x, y, 8)
-            elif kind == "stop":            # a small lozenge: no rings round anything on this sheet
-                ink.diamond(x, y, r + 1)
-            elif kind != "note":
-                ink.dot(x, y, r)
-            if dist > 0.9:
-                ink.line_px([(x + ux * (r + 5), y + uy * (r + 5)), (px, py)], 1.5)
+        draw_marks(ink, marks[key], 1.0)
         tex.paste(colour, (0, 0), ink.mask(opacity))
         ink.clear()
-    names_layer = Names()
-    for tile, anchor, pos, colour, opacity in placed:
-        names_layer.stamp(tile, anchor, pos, colour, opacity)
+    names_layer = Names(watch=True)
+    for text, tile, anchor, pos, colour, opacity, room, mark in placed:
+        names_layer.stamp(tile, anchor, pos, colour, opacity, name=text)
 
     # ---- names laid across areas
-    for text, lon, lat, cls, angle, tracking in L.AREAS:
-        path, index, size, colour, opacity = AREA_STYLE[cls]
-        tile, a = text_tile(text, font(path, index, size), tracking)
-        x, y = (float(v) for v in proj(lon, lat, TEX_SCALE))
-        if cls == "country":  # a soft shadow of ink under the white letters, so they hold on pale ground
-            m = 48
-            glow = Image.new("L", (tile.width + 2 * m, tile.height + 2 * m), 0)
-            glow.paste(tile, (m, m))
-            glow = glow.filter(ImageFilter.GaussianBlur(12))
-            stamp(tex, glow, (a["cx"] + m, a["mid"] + m), (x, y), (40, 30, 24), 0.45, angle)
-        names_layer.stamp(tile, (a["cx"], a["mid"]), (x, y), colour, opacity, angle)
+    rooms = lay_areas(names_layer, AREA_STYLE, TEX_SCALE, tex)
+    rooms += [(text, [room]) for text, *_, room, mark in placed]     # their marks are printed on the sheet itself
+    save_boxes(os.path.join(BUILD, "names_near.json"), rooms, TEX_SCALE)
+    for a, b in names_layer.clashes:
+        log(f"  close view: {b} runs into {a}")
     log("labels done")
 
     tex.save(os.path.join(BUILD, "albedo.jpg"), quality=95, subsampling=0)
@@ -594,7 +748,7 @@ def main():
     }
     with open(os.path.join(BUILD, "meta.json"), "w") as f:
         json.dump(meta, f, indent=1)
-    Image.merge("RGBA", (*names_layer.rgb.split(), names_layer.a)).save(os.path.join(BUILD, "labels.png"), compress_level=3)
+    names_layer.save(os.path.join(BUILD, "labels.png"))
     log("albedo and labels saved")
     tex.paste(names_layer.rgb, (0, 0), names_layer.a)  # for the previews only
     del names_layer
@@ -619,7 +773,8 @@ def main():
     prev.paste(RED, (0, 0), road.resize(prev.size))
     prev.save(os.path.join(BUILD, "preview_flat.jpg"), quality=88)
     log("route ink and preview saved")
+    far_names()
 
 
 if __name__ == "__main__":
-    main()
+    far_names() if "--far" in sys.argv else main()

@@ -6,17 +6,19 @@ Run after `build_scene.py -- --bake N`:
 
   web/lit.jpg       the ground as Cycles lit it, seen from straight above (the baked tiles joined)
   web/names.png     the lettering as Cycles lit it, transparent elsewhere
+  web/names_far.png the larger names of the wide views, as plain ink: the page gives them the sheet's light itself
   web/terrain.bin   ground heights for the browser's mesh (uint16, decimetres, row 0 = north)
   web/sheet.bin     heights of the surface the lettering lies on
   web/shade.png     the sun, everywhere (small): red = how much of it reaches the ground or the sea; green = the height
                     at which it clears the relief; blue = how much the shade card lets through. The ship, the figures
                     and their shadows follow it, so they stand in the same light as the ground around them.
   web/colchis.png   where Colchis lies (small): the land the page turns to gold when the Argo arrives
-  web/map.json      sizes, scales, the light, the Argo's road and the story told along it
+  web/map.json      sizes, scales, the light, the Argo's road and the story told along it, the room each name takes
 (web/ship.bin comes from build_ship.py.)
 
   python3 tools/build_web.py --story     only map.json again (after editing voyage.py), keeping the pictures
   python3 tools/build_web.py --shade     only shade.png again (and the light in map.json), from the pictures already there
+  python3 tools/build_web.py --far       only names_far.png again, and the room every name takes (after `build_maps.py --far`)
 """
 import heapq
 import json
@@ -29,7 +31,7 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import look as K  # noqa: E402
 import voyage as V  # noqa: E402
-from mapcfg import BUILD, DATA, KM_PER_UNIT, ROOT, TILE, ZOOM, lonlat_to_px, pixel_origin  # noqa: E402
+from mapcfg import BUILD, DATA, GRATICULE_DEG, KM_PER_UNIT, ROOT, TILE, ZOOM, lonlat_to_px, pixel_origin  # noqa: E402
 from scipy import ndimage  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
@@ -151,7 +153,7 @@ def story(meta, h, z_per_dm):
         stops.append(dict(name=st["name"], today=st["today"], lines=list(st["text"]), km=km, cam=list(st["cam"]),
                           place=list(st["place"]), look=spot(*st["look"]) if "look" in st else (None if st["anchor"] else spot(*st["place"]))))
     o = V.OUTRO
-    return road, dict(title=V.TITLE, kicker=V.KICKER, intro=list(V.INTRO), stops=stops, georgia=list(V.GEORGIA_BOX),
+    return road, dict(title=V.TITLE, intro=list(V.INTRO), stops=stops, georgia=list(V.GEORGIA_BOX),
                       outro=dict(name=o["name"], today=o["today"], lines=list(o["text"]), cam=list(o["cam"]), look=spot(*o["look"])))
 
 
@@ -275,8 +277,38 @@ def join(plan, prefix, channels):
     return Image.fromarray(np.clip(acc + 0.5, 0, 255).astype(np.uint8))
 
 
+def far_names():
+    """The larger names of the wide views, as build_maps.py drew them."""
+    Image.open(os.path.join(BUILD, "labels_far.png")).save(os.path.join(WEB, "names_far.png"), optimize=True)
+
+
+def name_rooms():
+    """The room each name takes on the sheet, in the close views and in the wide ones: the page takes a name
+    away where its own words stand. Each name is a list of boxes [centre x, centre y, half length, half height,
+    angle] in elevation pixels; the first is the name, the others its dot and leader line."""
+    rooms = {}
+    for tier in ("near", "far"):
+        with open(os.path.join(BUILD, f"names_{tier}.json")) as f:
+            rooms[tier] = [boxes for name, boxes in json.load(f)]
+    return rooms
+
+
+def rewrite(change):
+    """Read web/map.json, let `change` alter it, and write it back."""
+    path = os.path.join(WEB, "map.json")
+    with open(path) as f:
+        out = json.load(f)
+    change(out)
+    with open(path, "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+
+
 def main():
     os.makedirs(WEB, exist_ok=True)
+    if "--far" in sys.argv:
+        far_names()
+        rewrite(lambda out: out.update(names=name_rooms()))
+        return
     with open(os.path.join(BUILD, "meta.json")) as f:
         meta = json.load(f)
     h = np.load(os.path.join(BUILD, "height_dm.npy"))
@@ -285,16 +317,15 @@ def main():
     z_per_dm = K.EXAG / 10.0 / 1000.0 / KM_PER_UNIT  # stored decimetre -> metre of model
     road, tale = story(meta, h, z_per_dm)
     ox, oy = pixel_origin()
-    geo = dict(n=TILE << ZOOM, ox=ox, oy=oy, dw=dw, dh=dh, upp=upp)  # for the page: longitude, latitude -> sheet
+    geo = dict(n=TILE << ZOOM, ox=ox, oy=oy, dw=dw, dh=dh, upp=upp, grid=GRATICULE_DEG)  # for the page: longitude, latitude -> sheet, and the graticule
 
     if "--story" in sys.argv:  # only the road and the story changed: keep every picture and the light read from them
-        with open(os.path.join(WEB, "map.json")) as f:
-            out = json.load(f)
-        out.update(route=road, story=tale, geo=geo, ship=dict(length=V.SHIP_KM / KM_PER_UNIT))
-        if "rivers" not in out or not os.path.exists(os.path.join(WEB, "colchis.png")):
-            out["rivers"] = colchis(meta, h)
-        with open(os.path.join(WEB, "map.json"), "w") as f:
-            json.dump(out, f, separators=(",", ":"))
+        def retold(out):
+            out.update(route=road, story=tale, geo=geo, ship=dict(length=V.SHIP_KM / KM_PER_UNIT))
+            if "rivers" not in out or not os.path.exists(os.path.join(WEB, "colchis.png")):
+                out["rivers"] = colchis(meta, h)
+
+        rewrite(retold)
         print("map.json rewritten")
         return
 
@@ -302,11 +333,7 @@ def main():
     ground = h[:ny * WEB_STEP, :nx * WEB_STEP].reshape(ny, WEB_STEP, nx, WEB_STEP).mean(axis=(1, 3))
     water = (h[:ny * WEB_STEP, :nx * WEB_STEP] == 0).reshape(ny, WEB_STEP, nx, WEB_STEP).mean(axis=(1, 3))
     if "--shade" in sys.argv:  # only the sun map: the pictures and the light read from them are kept
-        with open(os.path.join(WEB, "map.json")) as f:
-            out = json.load(f)
-        out["light"].update(sun_map(Image.open(os.path.join(WEB, "lit.jpg")), ground, water, WEB_STEP * upp, z_per_dm, out["light"]))
-        with open(os.path.join(WEB, "map.json"), "w") as f:
-            json.dump(out, f, separators=(",", ":"))
+        rewrite(lambda out: out["light"].update(sun_map(Image.open(os.path.join(WEB, "lit.jpg")), ground, water, WEB_STEP * upp, z_per_dm, out["light"])))
         return
 
     with open(os.path.join(BUILD, "bake", "plan.json")) as f:
@@ -314,6 +341,7 @@ def main():
     lit = join(plan, "ground", 3)
     lit.save(os.path.join(WEB, "lit.jpg"), quality=88, subsampling=0)
     join(plan, "names", 4).save(os.path.join(WEB, "names.png"), compress_level=6)
+    far_names()
     print("textures", lit.size)
 
     ground.round().astype("<u2").tofile(os.path.join(WEB, "terrain.bin"))
@@ -326,7 +354,7 @@ def main():
         size=[wu, hu], z_per_dm=z_per_dm, label_lift=K.LABEL_LIFT, geo=geo,
         terrain=dict(nx=nx, ny=ny, cell=WEB_STEP * upp), sheet=dict(nx=sheet.shape[1], ny=sheet.shape[0], cell=meta["sheet_cell"] * thin * upp),
         lit=list(lit.size), light=light(lit, h == 0), ship=dict(length=V.SHIP_KM / KM_PER_UNIT), route=road, story=tale,
-        rivers=colchis(meta, h),
+        rivers=colchis(meta, h), names=name_rooms(),
     )
     out["light"].update(sun_map(lit, ground, water, WEB_STEP * upp, z_per_dm, out["light"]))
     with open(os.path.join(WEB, "map.json"), "w") as f:

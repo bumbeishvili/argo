@@ -11,7 +11,8 @@
   The ground and the lettering carry the light Cycles gave them (web/lit.jpg, web/names.png, made by
   tools/build_scene.py -- --bake and tools/build_web.py). What is lit here, per frame, to match that
   light: the ship, the pieces of the story (story/kit.js, story/scenes.js), the shadows they throw
-  on the sheet, the water the ship moves, the gold of Colchis, and the lens blur.
+  on the sheet, the water the ship moves, the gold of Colchis, the graticule, the larger names that
+  take over in the wide views (web/names_far.png), and the lens blur.
 
   Open through a local server (browsers will not read the map files from a double-clicked page):
       python3 -m http.server 8000      then  http://localhost:8000/
@@ -40,12 +41,10 @@
   #head { padding: 8px 30px 10px; text-align: center; white-space: nowrap; opacity: 0; transition: opacity .3s ease;
           text-shadow: 0 1px 2px rgba(0, 0, 0, .8), 0 0 4px rgba(0, 0, 0, .65), 0 0 22px rgba(0, 0, 0, .5); }
   #head.on { opacity: 1; transition: opacity .5s ease; }
-  #head .n { font: 400 17px/1 var(--caps); letter-spacing: .14em; text-indent: .14em; color: var(--red); }
-  #head h1, #head h2 { margin: 7px 0 0; font: 400 clamp(36px, 4.3vw, 62px)/1.05 var(--display); }
-  #head h1 { margin-top: 12px; font-size: clamp(42px, 6.4vw, 96px); line-height: 1.0; }
+  #head h1, #head h2 { margin: 0; font: 400 clamp(36px, 4.3vw, 62px)/1.05 var(--display); }
+  #head h1 { font-size: clamp(42px, 6vw, 90px); line-height: 1.0; }
   #head hr { width: 64px; height: 1px; margin: 9px auto 7px; border: 0; background: rgba(241, 237, 227, .55); }
   #head .today { font: italic 400 18px/1.2 var(--text); color: var(--dim); }
-  #head.on .n { animation: rise .6s ease both; }
   #head.on h1, #head.on h2 { animation: name 1s cubic-bezier(.2, .7, .2, 1) .08s both; }
   #head.on hr { animation: rule .8s cubic-bezier(.2, .7, .2, 1) .35s both; }
   #head.on .today { animation: rise .7s ease .5s both; }
@@ -152,6 +151,9 @@ const SETTLE_MS = 130;                // how long the view must rest before the 
 const FOLLOW_S = 0.26;                // how softly the story follows the scroll bar (seconds to close most of the gap)
 const LENS = { story: 0.5, explore: 0.25 };            // how strongly what lies before and behind the action is blurred (1 was the first, too strong)
 const ROAM = { near: 0.13, tiltNear: 48, tiltFar: 12, wheel: 0.0016, glide: 0.16 };   // "Explore the map": nearest distance, tilt close in and far out (degrees from straight down), wheel speed, how long a push carries on (s)
+const GRID = { sea: 0.34, land: 0.06, km: 0.32 };       // the graticule: how much it darkens the sea and the land, and how wide a line is on the sheet (km; never under about a pixel)
+const FAR_NAMES = { above: 1.0, below: 0.93, fade: 0.22, lift: 0.6 };   // the larger names of the wide views: the camera height (sheet units) above which they take over and below which they hand back, how long the change takes (s), and the part of the sun they keep in shade
+const NAMES_GONE = 32;                                  // how many pieces of the map's lettering can be out of the way of the page's words at once
 const LEAN = { yaw: 0.085, pitch: 0.04, soft: 0.45 };   // how far the mouse leans the camera (radians), and how softly
 const SCREENS_PER_LEG = 240;          // km of sailing per screen of scrolling, before the limits below
 const STROKE_KM = 13;                 // the oars make one stroke every this many km of map
@@ -181,7 +183,7 @@ const controls = { target: new THREE.Vector3() };   // what the camera looks at
 
 // How much of the map has come. Each file counts by its size (taken from the server where it says, otherwise from this
 // table of what the files weigh, in bytes); the downloads fill the first nine tenths and setting the map up the rest.
-const WEIGH = { 'web/lit.jpg': 28.4e6, 'web/terrain.bin': 7.8e6, 'web/figures.bin': 6.3e6, 'web/names.png': 1.8e6, 'web/shade.png': 1.14e6,
+const WEIGH = { 'web/lit.jpg': 28.4e6, 'web/terrain.bin': 7.8e6, 'web/figures.bin': 6.3e6, 'web/names.png': 1.8e6, 'web/names_far.png': 0.62e6, 'web/shade.png': 1.14e6,
                 'web/ship.bin': 0.93e6, 'web/sheet.bin': 0.86e6, 'web/colchis.png': 9e3 };
 const coming = { got: {}, setUp: 0, shown: 0, t0: performance.now(), pct: document.getElementById('pct'), bar: document.getElementById('bar') };
 function progress(setUp) {
@@ -316,6 +318,13 @@ const RELIGHT = /* glsl */`
     t = clamp(t + log2(max(k, vec3(1e-3))) / (uToneStops.y - uToneStops.x), 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
     return vec3(texture2D(uTone, vec2(t.r, 0.5)).r, texture2D(uTone, vec2(t.g, 0.5)).r, texture2D(uTone, vec2(t.b, 0.5)).r);
   }`;
+// The baked picture's own tone curve, so that whatever the page lights itself lands on the same tones.
+// (uTone and uToneStops are declared by whoever uses it.)
+const TONE = /* glsl */`
+  vec3 tone(vec3 lin) {
+    vec3 t = clamp((log2(max(lin, 1e-6) / 0.18) - uToneStops.x) / (uToneStops.y - uToneStops.x), 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
+    return vec3(texture2D(uTone, vec2(t.r, 0.5)).r, texture2D(uTone, vec2(t.g, 0.5)).r, texture2D(uTone, vec2(t.b, 0.5)).r);
+  }`;
 const NOISE = /* glsl */`
   float sq(float x) { return x * x; }          // never sq(x): it has no answer for a negative x
   float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -348,6 +357,7 @@ const GROUND_FRAG = /* glsl */`
   uniform sampler2D uMap, uShade, uGoldMap, uHide;
   uniform vec3 uTable, uSunE, uSky;
   uniform vec2 uSize, uGoldFrom;
+  uniform vec4 uGrid, uGridInk;
   uniform mat4 uHideMat;
   uniform float uGold, uTime;
   varying vec2 vUv;
@@ -361,11 +371,22 @@ const GROUND_FRAG = /* glsl */`
     float past = max(max(e.x, e.y), 0.0);     // how far beyond the sheet's edge, in sheet widths
     vec3 c = texture2D(uMap, clamp(vUv, 0.0, 1.0)).rgb;
     if (past > 0.0) c = mix(c, uTable * (1.0 - 0.6 * exp(-past / 0.004)), smoothstep(0.0, 0.0006, past));
+    float land = smoothstep(0.0002, 0.0011, vWorld.y);
+
+    // The graticule is drawn here and not left to the baked picture, where a hairline is lost in a wide view
+    // and goes soft in a close one. It is as wide as a printed line would be, but never under about a pixel,
+    // and it is ink: it multiplies the paper, so it keeps the paper's grain and shade. Clear on the sea, a whisper on land.
+    vec2 deg = vec2(uGrid.x + vWorld.x * uGrid.y, degrees(atan(sinh(uGrid.z - vWorld.z * uGrid.w)))) / uGridInk.x;   // in lines
+    vec2 perPx = max(fwidth(deg), 1e-7);
+    vec2 wide = clamp(uGridInk.w / perPx, 0.6, 1.4);                                        // half a line's width, in pixels
+    vec2 off = abs(fract(deg + 0.5) - 0.5) / perPx;                                         // pixels to the nearest line each way
+    vec2 on = 1.0 - smoothstep(wide - 0.5, wide + 0.5, off);
+    c *= 1.0 - max(on.x, on.y) * mix(uGridInk.y, uGridInk.z, land) * step(past, 0.0);
 
     // Colchis turns to gold: it spreads from the river mouth like leaf being laid, keeps the relief's own
     // light and shade, and glints as the eye moves over it.
     if (uGold > 0.0) {
-      float m = texture2D(uGoldMap, vUv).r * smoothstep(0.0002, 0.0011, vWorld.y);
+      float m = texture2D(uGoldMap, vUv).r * land;
       if (m > 0.004) {
         vec2 d = (vUv - uGoldFrom) * vec2(uSize.x / uSize.y, 1.0);                    // in sheet heights
         float far = length(d) + (vnoise(vUv * vec2(520.0, 232.0)) - 0.5) * 0.034 + (vnoise(vUv * vec2(1900.0, 850.0)) - 0.5) * 0.012;
@@ -409,18 +430,40 @@ const GROUND_FRAG = /* glsl */`
     gl_FragColor = vec4(c, vDist);            // alpha = distance from the lens
   }`;
 const NAMES_FRAG = /* glsl */`
-  uniform sampler2D uMap, uShade;
+  uniform sampler2D uMap, uFar, uShade;
   uniform vec3 uSunE, uSky;
-  uniform float uSunUp;
+  uniform vec4 uGone[${NAMES_GONE}], uGoneTurn[${NAMES_GONE}];
+  uniform int uGoneN;
+  uniform float uSunUp, uFarMix, uFarLift;
   varying vec2 vUv;
   varying vec3 vWorld;
   ${SHADOW}
   ${RELIGHT}
+  ${TONE}
   void main() {
-    vec4 t = texture2D(uMap, vUv);
+    // Two sets of names. The one Cycles lit is sized for the close views; from far off it is too small to read,
+    // so a larger set takes its place there: plain ink, given the light the sheet has at this spot.
+    vec4 t = texture2D(uMap, vUv) * (1.0 - uFarMix);
+    vec4 f = texture2D(uFar, vUv) * uFarMix;
+    if (t.a + f.a < 0.004) discard;
+    // A name gives way, all of it, where the page's own words stand, so that no text lies on other text. uGone is
+    // the room of each name that is out of the way just now (its centre on the sheet, half its length and height);
+    // uGoneTurn the way it runs, how far gone it is, and which of the two sets it belongs to.
+    vec2 gone = vec2(0.0);
+    for (int i = 0; i < ${NAMES_GONE}; i++) {
+      if (i >= uGoneN) break;
+      vec4 turn = uGoneTurn[i];
+      vec2 d = vWorld.xz - uGone[i].xy;
+      vec2 q = abs(vec2(d.x * turn.x + d.y * turn.y, d.y * turn.x - d.x * turn.y)) - uGone[i].zw;
+      if (max(q.x, q.y) < 0.0) gone = max(gone, turn.w < 0.5 ? vec2(turn.z, 0.0) : vec2(0.0, turn.z));
+    }
+    t *= 1.0 - gone.x; f *= 1.0 - gone.y;
+    vec3 sun = uSunE * uSunUp * texture2D(uShade, vUv).r;                       // the sun this ground had in the bake
+    // (in deep shade the larger names keep a part of the sun, as print has to stay readable there)
+    if (f.a > 0.0) t = vec4(tone(pow(f.rgb / f.a, vec3(2.2)) * (max(sun, uSunE * uSunUp * uFarLift) + uSky)) * f.a, f.a) + t * (1.0 - f.a);
     if (t.a < 0.004) discard;
     float s = shipShadow(vWorld, 0.0005);       // a shadow that crosses a name darkens the name as well
-    if (s > 0.0) { vec3 sun = uSunE * uSunUp * texture2D(uShade, vUv).r; float l = max(dot(t.rgb, vec3(0.2126, 0.7152, 0.0722)) / t.a, 0.004); t.rgb *= relit(vec3(l), (sun * (1.0 - s) + uSky) / (sun + uSky)) / l; }
+    if (s > 0.0) { float l = max(dot(t.rgb, vec3(0.2126, 0.7152, 0.0722)) / t.a, 0.004); t.rgb *= relit(vec3(l), (sun * (1.0 - s) + uSky) / (sun + uSky)) / l; }
     gl_FragColor = t;
   }`;
 // The road sailed so far, as red ink: it multiplies what is under it, so it takes the paper's grain and shade.
@@ -707,10 +750,7 @@ const LIT_FRAG = /* glsl */`
     varying float vThin;
   #endif
   ${SHADOW}
-  vec3 tone(vec3 lin) {                        // the baked picture's own tone curve, so everything lands on the same tones
-    vec3 t = clamp((log2(max(lin, 1e-6) / 0.18) - uToneStops.x) / (uToneStops.y - uToneStops.x), 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
-    return vec3(texture2D(uTone, vec2(t.r, 0.5)).r, texture2D(uTone, vec2(t.g, 0.5)).r, texture2D(uTone, vec2(t.b, 0.5)).r);
-  }
+  ${TONE}
   void main() {
     vec3 n = normalize(vNormal);
     #ifdef TWO_FACED
@@ -827,6 +867,7 @@ function resize() {
   fast = targets(Math.round(pw * k), Math.round(ph * k));
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  told.hint = null;
   changed = true;
 }
 
@@ -874,7 +915,6 @@ const smooth = t => t * t * (3 - 2 * t);
 const smoother = t => t * t * t * (t * (t * 6 - 15) + 10);       // rests at both ends: the ship lies still at a stop
 const rad = THREE.MathUtils.degToRad;
 const ease = (dt, s) => 1 - Math.exp(-dt / s);                    // how much of a gap to close this frame
-const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV'];
 
 let world = null;                     // everything start() builds: road, keys, ship, uniforms
 let u = 0;                            // where the story is (0 = the opening view, 1 = the first stop, ...)
@@ -1084,6 +1124,7 @@ const headEl = document.getElementById('head'), capEl = document.getElementById(
 const leadLines = leadEl.querySelectorAll('line');
 const SIDES = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0], ne: [1, -1], nw: [-1, -1], se: [1, 1], sw: [-1, 1] };
 const ROUND = ['e', 'ne', 'n', 'nw', 'w', 'sw', 's', 'se'];
+let farNames = null;                           // whether the larger names of the wide views are up (null until the first frame)
 const told = { key: -2, text: '', x: 0, y: 0, w: 0, h: 0, hw: 0, hh: 0, hx: 0, hy: 0, fresh: true, headFresh: true, headAt: -1, capAt: -1 };
 const spot = { x: 0.5, y: 0.5, r: 0.45, k: 0 }, aim = { at: new THREE.Vector3(), k: 0, r: 1 };
 const scr = new THREE.Vector3(), pt = { x: 0, y: 0 };
@@ -1164,9 +1205,11 @@ function words(dtReal) {
     headEl.classList.remove('on');
     if (on >= 0) {
       const k = keys[on];
-      headEl.innerHTML = k.title ? `<div class="n">${esc(k.label)}</div><h1>${esc(k.name)}</h1>`
-        : `<div class="n">${esc(k.label)}</div><h2>${esc(k.name)}</h2><hr><div class="today">${esc(k.today)}</div>`;
+      headEl.innerHTML = k.title ? `<h1>${esc(k.name)}</h1>`
+        : `<h2>${esc(k.name)}</h2><hr><div class="today">${esc(k.today)}</div>`;
       told.hw = headEl.offsetWidth; told.hh = headEl.offsetHeight; told.headFresh = true; told.headAt = -1;
+      const pad = getComputedStyle(headEl);
+      told.hpad = ['Left', 'Top', 'Right', 'Bottom'].map(side => parseFloat(pad['padding' + side]));
       headEl.classList.add('on');
     }
     goEl.classList.toggle('on', on === 0);
@@ -1181,7 +1224,7 @@ function words(dtReal) {
     const k = keys[on], w = told.hw, h = told.hh, fit = (x, y) => [within(x, 12, vw - w - 58), within(y, 12, vh - h - 80)];
     // where it may stand, best first: where the scene asks, then over the action, beside it, under it
     const mid = act.n ? (act.x0 + act.x1) / 2 : vw / 2, spots = [];
-    if (k.title || narrow || !act.n) spots.push(fit(vw / 2 - w / 2, Math.max(18, vh * (k.title ? 0.40 : 0.22) - h)));
+    if (k.title || narrow || !act.n) spots.push(fit(vw / 2 - w / 2, Math.max(18, vh * (k.title ? 0.37 : 0.22) - h)));
     if (k.head && !narrow) { toScreen(k.head, pt); spots.push(fit(pt.x - w / 2, pt.y - h)); }
     if (act.n) spots.push(fit(mid - w / 2, act.y0 - h - 26), fit(act.x0 - w * 0.3, act.y0 - h - 26), fit(act.x1 - w * 0.7, act.y0 - h - 26), fit(act.x0 - w - 30, act.y0 - h * 0.2), fit(act.x1 + 30, act.y0 - h * 0.2),
       fit(vw / 2 - w / 2, 18), fit(24, 18), fit(vw - w - 70, 18), fit(mid - w / 2, act.y1 + 30));
@@ -1238,6 +1281,43 @@ function words(dtReal) {
       for (const l of leadLines) { l.setAttribute('x1', a.x.toFixed(1)); l.setAttribute('y1', a.y.toFixed(1)); l.setAttribute('x2', nx.toFixed(1)); l.setAttribute('y2', ny.toFixed(1)); }
     }
   }
+
+  // the map's own names give way where these words stand
+  const [padL, padT, padR, padB] = told.hpad || [0, 0, 0, 0], hint = on === 0 ? told.hint ||= goEl.getBoundingClientRect() : null;
+  giveWay([on >= 0 && [told.hx + padL, told.hy + padT, told.hx + told.hw - padR, told.hy + told.hh - padB],
+           text && [told.x, told.y, told.x + told.w, told.y + told.h],
+           hint && [hint.left, hint.top, hint.right, hint.bottom]].filter(Boolean), dtReal);
+}
+
+/** Whether a four-cornered shape on the screen (x, y four times) comes within m pixels of a rectangle [x0, y0, x1, y1]. */
+function touches(quad, [x0, y0, x1, y1], m) {
+  const box = [x0 - m, y0 - m, x1 + m, y0 - m, x1 + m, y1 + m, x0 - m, y1 + m];
+  const span = (pts, ax, ay) => { let lo = Infinity, hi = -Infinity; for (let k = 0; k < 8; k += 2) { const v = pts[k] * ax + pts[k + 1] * ay; lo = Math.min(lo, v); hi = Math.max(hi, v); } return [lo, hi]; };
+  const apart = (ax, ay) => { const [a0, a1] = span(quad, ax, ay), [b0, b1] = span(box, ax, ay); return a1 < b0 || b1 < a0; };
+  if (apart(1, 0) || apart(0, 1)) return false;
+  for (let k = 0; k < 8; k += 2) if (apart(quad[(k + 3) % 8] - quad[k + 1], quad[k] - quad[(k + 2) % 8])) return false;   // across each of its sides
+  return true;
+}
+
+/**
+ * The map's own names give way to the page's words (rects: where those stand, in window pixels): a name that would
+ * lie under them fades out whole, with its dot and leader line, and comes back when they have gone.
+ */
+const quad = new Float32Array(8);
+function giveWay(rects, dtReal) {
+  const N = world.namesU, far = N.uFarMix.value, e = still ? 1 : ease(dtReal, 0.18);
+  let n = 0;
+  for (const r of world.rooms) {
+    const shown = r.far ? far > 0.02 : far < 0.98;
+    let under = shown && rects.length > 0;
+    if (under) {
+      for (let k = 0; k < 4 && under; k++) { toScreen(r.corners[k], pt); quad[k * 2] = pt.x; quad[k * 2 + 1] = pt.y; under = scr.z < 1; }   // not behind the eye
+      under &&= rects.some(q => touches(quad, q, 8));
+    }
+    r.gone = !shown || (!under && r.gone < 0.004) ? 0 : r.gone + ((under ? 1 : 0) - r.gone) * e;
+    if (r.gone > 0) for (const b of r.boxes) if (n < NAMES_GONE) { N.uGone.value[n].set(b[0], b[1], b[2], b[3]); N.uGoneTurn.value[n++].set(b[4], b[5], r.gone, r.far ? 1 : 0); }
+  }
+  N.uGoneN.value = n;
 }
 
 /**
@@ -1415,6 +1495,11 @@ function step(now) {
   gold.now = THREE.MathUtils.clamp(gold.now + (goldWant ? dtReal / GOLD_S : -dtReal / 1.1), 0, 1);
   if (still) gold.now = goldWant;
   world.groundU.uGold.value = Math.max(smooth(gold.now), fx.gold || 0);
+  // which set of names is up: the larger one from far off. The two limits keep it from flickering where they meet
+  const wasFar = farNames;
+  farNames = camera.position.y > (farNames ? FAR_NAMES.below : FAR_NAMES.above);
+  const mix = world.namesU.uFarMix, to = farNames ? 1 : 0;
+  mix.value = still || wasFar === null || Math.abs(to - mix.value) < 0.004 ? to : mix.value + (to - mix.value) * ease(dtReal, FAR_NAMES.fade);
   world.shared.uTime.value = time;
   world.shared.uNight.value = outMat.uniforms.uNight.value = fx.night;
   outMat.uniforms.uFlash.value = fx.flash;
@@ -1448,8 +1533,8 @@ async function start() {
   const map = await (await fetch('web/map.json')).json();
   const [W, H] = map.size;
   await Promise.all(['400 20px Fell', 'italic 400 18px Fell', '400 17px "Fell SC"', '400 60px "Fell Display"'].map(f => document.fonts.load(f))).catch(() => {});
-  const [lit, names, goldMap, ground, sheet, shipInfo, shipBytes, shadeImg, figInfo, figBytes] = await Promise.all([
-    loadTexture('web/lit.jpg', false), loadTexture('web/names.png', true), loadTexture('web/colchis.png', false),
+  const [lit, names, namesFar, goldMap, ground, sheet, shipInfo, shipBytes, shadeImg, figInfo, figBytes] = await Promise.all([
+    loadTexture('web/lit.jpg', false), loadTexture('web/names.png', true), loadTexture('web/names_far.png', true), loadTexture('web/colchis.png', false),
     loadBytes('web/terrain.bin').then(b => new Uint16Array(b)), loadBytes('web/sheet.bin').then(b => new Uint16Array(b)),
     fetch('web/ship.json').then(r => r.json()), loadBytes('web/ship.bin'), loadImage('web/shade.png'),
     fetch('web/figures.json').then(r => r.json()), loadBytes('web/figures.bin'),
@@ -1463,11 +1548,21 @@ async function start() {
   const G = map.geo, { nx, ny, cell } = map.terrain;
   const xy = (lon, lat) => [((lon + 180) / 360 * G.n - G.ox - G.dw / 2) * G.upp,
                             (G.dh / 2 - ((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * G.n - G.oy)) * G.upp];   // x east, y north
-  const groundY = (x, z) => {                 // the sheet's height at a point, between the four cells round it
+  const heightOn = (heights, nx, ny, cell) => (x, z) => {     // a height field at a point, between the four cells round it
     const fx = THREE.MathUtils.clamp((x + W / 2) / cell - 0.5, 0, nx - 1.001), fz = THREE.MathUtils.clamp((z + H / 2) / cell - 0.5, 0, ny - 1.001);
-    const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j, at = (a, b) => ground[b * nx + a];
+    const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j, at = (a, b) => heights[b * nx + a];
     return lerp(lerp(at(i, j), at(i + 1, j), tx), lerp(at(i, j + 1), at(i + 1, j + 1), tx), tz) * map.z_per_dm;
   };
+  const groundY = heightOn(ground, nx, ny, cell);              // the sheet's height
+  // the room each of the map's names takes (see giveWay): boxes on the sheet as centre x, z, half length, half height
+  // and the way they run; the first is the name itself, whose corners are kept to find it on the screen
+  const sheetY = heightOn(sheet, map.sheet.nx, map.sheet.ny, map.sheet.cell);
+  const roomsOf = (names, far) => names.map(boxes => {
+    const made = boxes.map(([cx, cy, hw, hh, deg]) => [(cx - G.dw / 2) * G.upp, (cy - G.dh / 2) * G.upp, hw * G.upp, hh * G.upp, Math.cos(deg * Math.PI / 180), -Math.sin(deg * Math.PI / 180)]);
+    const [x, z, hw, hh, tx, tz] = made[0], y = sheetY(x, z) + map.label_lift;
+    return { far, boxes: made, gone: 0, corners: [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => new THREE.Vector3(x + i * hw * tx - j * hh * tz, y, z + i * hw * tz + j * hh * tx)) };
+  });
+  const rooms = [...roomsOf(map.names.near, false), ...roomsOf(map.names.far, true)];
   const ll = (lon, lat, out = new THREE.Vector3()) => { const [x, y] = xy(lon, lat); return out.set(x, groundY(x, -y), -y); };
 
   // ---- the sun, everywhere: a small picture the shaders read (how much reaches the ground, the height at which it
@@ -1529,7 +1624,11 @@ async function start() {
   const goldFrom = xy(...map.story.stops.find(s => s.name === 'Phasis').place);
   const groundU = { uSize, uMap: { value: lit }, uShade: { value: shadeTex }, uSunE: { value: sunE }, uSky: { value: skyE },
     uTable: { value: new THREE.Vector3(0.105, 0.098, 0.09) }, uGoldMap: { value: goldMap }, uGold: { value: 0 }, uTime: shared.uTime,
-    uGoldFrom: { value: new THREE.Vector2(goldFrom[0] / W + 0.5, goldFrom[1] / H + 0.5) }, ...shadowU, ...hideU, ...toneU };
+    uGoldFrom: { value: new THREE.Vector2(goldFrom[0] / W + 0.5, goldFrom[1] / H + 0.5) },
+    // longitude at x = 0 and degrees per unit of x; Mercator's northing at z = 0 and its change per unit of z
+    uGrid: { value: new THREE.Vector4((G.ox + G.dw / 2) * 360 / G.n - 180, 360 / (G.n * G.upp), Math.PI * (1 - 2 * (G.oy + G.dh / 2) / G.n), 2 * Math.PI / (G.n * G.upp)) },
+    // degrees between lines, the ink on sea and on land, and half a line's width in lines
+    uGridInk: { value: new THREE.Vector4(G.grid, GRID.sea, GRID.land, GRID.km / 2000 * 360 / (G.n * G.upp) / G.grid) }, ...shadowU, ...hideU, ...toneU };
   const groundMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: GROUND_FRAG, uniforms: groundU });
   const terrain = new THREE.Mesh(gridGeometry(nx, ny, cell, ground, map.z_per_dm, 0, W, H), groundMat);
   {
@@ -1552,7 +1651,8 @@ async function start() {
 
   // Lettering: blended over the ground by its own coverage, but leaving the stored distance alone.
   const namesMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: NAMES_FRAG,
-    uniforms: { uSize, uMap: { value: names }, uShade: { value: shadeTex }, uSunE: { value: sunE }, uSky: { value: skyE }, uSunUp: { value: sunDir.y }, ...shadowU, ...toneU },
+    uniforms: { uSize, uMap: { value: names }, uFar: { value: namesFar }, uFarMix: { value: 0 }, uFarLift: { value: FAR_NAMES.lift },
+      uGone: { value: Array.from({ length: NAMES_GONE }, () => new THREE.Vector4()) }, uGoneTurn: { value: Array.from({ length: NAMES_GONE }, () => new THREE.Vector4()) }, uGoneN: { value: 0 }, uShade: { value: shadeTex }, uSunE: { value: sunE }, uSky: { value: skyE }, uSunUp: { value: sunDir.y }, ...shadowU, ...toneU },
     transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -1855,10 +1955,10 @@ async function start() {
   const St = map.story, at = v => new THREE.Vector3(v[0], v[2], -v[1]);
   const end = St.stops.at(-1).km;
   const place = v => { const [x, y] = xy(v[0], v[1]); return new THREE.Vector3(x, groundY(x, -y) + 0.0005, -y); };
-  const keys = [{ wide: -1, km: 0, title: true, label: St.kicker, name: St.title, lines: St.intro, place: place(St.stops[0].place) },
-    ...St.stops.map((s, i) => ({ km: s.km, cam: s.cam, look: s.look && at(s.look), label: 'Stop ' + ROMAN[i], name: s.name, today: 'today ' + s.today, lines: s.lines, place: place(s.place) })),
-    { km: end, cam: St.outro.cam, look: at(St.outro.look), label: 'Afterword', name: St.outro.name, today: St.outro.today, lines: St.outro.lines, after: true },
-    { wide: 1, km: end, head: place([33.4, 38.0]), label: 'The voyage', name: 'The road to Colchis', today: `about ${Math.round(end / 50) * 50} km by sea, from Iolcus to the Phasis` }];
+  const keys = [{ wide: -1, km: 0, title: true, name: St.title, lines: St.intro, place: place(St.stops[0].place) },
+    ...St.stops.map(s => ({ km: s.km, cam: s.cam, look: s.look && at(s.look), name: s.name, today: 'today ' + s.today, lines: s.lines, place: place(s.place) })),
+    { km: end, cam: St.outro.cam, look: at(St.outro.look), name: St.outro.name, today: St.outro.today, lines: St.outro.lines, after: true },
+    { wide: 1, km: end, head: place([33.4, 37.85]), name: 'The road to Colchis', today: `about ${Math.round(end / 50) * 50} km by sea, from Iolcus to the Phasis` }];
   // what the widest view must hold: the whole road and all of Georgia (west, east, north, south on the sheet)
   const gSW = xy(St.georgia[0], St.georgia[1]), gNE = xy(St.georgia[2], St.georgia[3]);
   const voyage = [Math.min(...road.x) - len * 0.7, gNE[0] + 0.014, -Math.max(gNE[1], ...road.y) - 0.014, -Math.min(gSW[1], ...road.y) + len * 0.7];
@@ -1887,7 +1987,7 @@ async function start() {
     return b;
   });
 
-  world = { size: new THREE.Vector2(W, H), stage, shipAt, road, keys, ship, shipU, roadU, groundU, shared, len, shipKm: len * 1e6 / 1000, water, frame, scenes: [], berths: [], lead: null, voyage,
+  world = { size: new THREE.Vector2(W, H), stage, shipAt, road, keys, ship, shipU, roadU, groundU, namesU: namesMat.uniforms, rooms, shared, len, shipKm: len * 1e6 / 1000, water, frame, scenes: [], berths: [], lead: null, voyage,
             goldKey: 1 + St.stops.findIndex(s => s.name === 'Phasis'), dots, fill: rail.querySelector('.fill'), uOf, scrollOf, coarse: false };
   world.hullWater = hullWater; world.wake = wake;
   world.scenes = makeScenes(stage);

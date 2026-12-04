@@ -374,15 +374,6 @@ export function marker() {
   b.box(0.02, 0.32, 0.11, at(0, 0.84, 0), C.wood, {});
   return b.done({ shade: 0 });
 }
-/** A smelting furnace of the Chalybes, 1 high, its mouth glowing towards +x. */
-export function furnace() {
-  const b = new Build();
-  b.lathe([[0.50, 0.0], [0.47, 0.35], [0.33, 0.78], [0.20, 1.0], [0.13, 1.0]], I(), v => mixc([0.30, 0.22, 0.17], [0.52, 0.36, 0.25], v.y), { rough: 0.95 }, 10);
-  b.ball(0.17, at(0.44, 0.17, 0, 0, 0, 0, 0.5, 1, 1), C.flame, { glow: 1 }, 7, 5);
-  b.ball(0.13, at(0, 1.0, 0, 0, 0, 0, 1, 0.3, 1), C.fire, { glow: 0.9 }, 7, 4);
-  b.box(0.28, 0.14, 0.2, at(0.95, 0.07, 0.1), C.dark, { rough: 0.5 });                                                   // the anvil
-  return b.done({ shade: 0.3 });
-}
 /** A tuft of reeds, 1 high. */
 export function reed() {
   const b = new Build();

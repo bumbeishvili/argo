@@ -95,10 +95,19 @@
           font: italic 400 15px/1 var(--text); color: var(--dim); opacity: 0; transition: opacity .4s; pointer-events: none; white-space: nowrap; }
   .explore .hint { opacity: 1; }
 
-  #msg { position: fixed; inset: 0; display: grid; place-items: center; text-align: center;
-         font: italic 400 17px/1.6 var(--text); color: #9c978b; transition: opacity .5s; padding: 24px; line-height: 2; background: #141311; }
+  /* while the map loads: how far it has come, and something to read meanwhile */
+  #msg { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; text-align: center; overflow-y: auto; overscroll-behavior: contain;
+         font: italic 400 17px/1.6 var(--text); color: #9c978b; transition: opacity .6s; padding: 28px 24px; line-height: 2; background: #141311; }
   #msg code { text-transform: none; letter-spacing: 0; font: 12px ui-monospace, Menlo, monospace; color: #e9e5db; }
   .ready #msg { opacity: 0; pointer-events: none; }
+  #msg .wait { width: min(30em, 100%); }
+  #tale { display: grid; place-items: center; min-height: 2.7em; margin: 0 0 18px; font: 400 clamp(22px, 2.5vw, 30px)/1.3 var(--display); color: var(--ink); transition: opacity .35s; }
+  #tale.out { opacity: 0; }
+  #load { margin: 0 auto; width: min(22em, 100%); }
+  #load .bar { height: 2px; background: rgba(241, 237, 227, .14); }
+  #load .bar i { display: block; height: 100%; background: var(--red); transform-origin: 0 50%; transform: scaleX(0); transition: transform .3s linear; }
+  #load .line { display: flex; justify-content: space-between; align-items: center; min-height: 34px; margin-top: 10px; font: italic 400 16px/1.3 var(--text); color: #9c978b; }
+  #pct { font-style: normal; font-variant-numeric: tabular-nums; color: var(--ink); }
   @media (max-width: 640px) {
     body { font-size: 14px; }
     #cap { font-size: 18px; max-width: 88vw; }
@@ -119,13 +128,20 @@
 <div id="go" aria-hidden="true"><i></i>Scroll to follow the voyage</div>
 <nav id="rail" aria-label="Stops of the voyage"><div class="fill"></div></nav>
 <button id="mode" type="button">Explore the map</button>
-<div class="hint">Drag to orbit, scroll to zoom, right-drag to move</div>
+<div class="hint">Drag to move the map, scroll to zoom</div>
 <div id="scroll"></div>
-<div id="msg">Loading the map…</div>
+<div id="msg">
+  <div class="wait">
+    <p id="tale">The Golden Fleece hangs on an oak in Colchis.</p>
+    <div id="load">
+      <div class="bar" id="bar" role="progressbar" aria-label="Loading the map" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+      <div class="line"><span id="note">Loading the map</span><span id="pct">0%</span></div>
+    </div>
+  </div>
+</div>
 
 <script type="module">
 import * as THREE from 'three';
-import { OrbitControls } from './web/vendor/OrbitControls.js';
 import * as K from './story/kit.js';
 import { makeScenes } from './story/scenes.js';
 
@@ -134,6 +150,8 @@ const MOVING_SCALE = 0.64;            // while the view moves, draw at this frac
 const MOVING_PIXELS = 2.3e6;          // ...and never more than this many pixels, however large the window
 const SETTLE_MS = 130;                // how long the view must rest before the sharp picture
 const FOLLOW_S = 0.26;                // how softly the story follows the scroll bar (seconds to close most of the gap)
+const LENS = { story: 0.5, explore: 0.25 };            // how strongly what lies before and behind the action is blurred (1 was the first, too strong)
+const ROAM = { near: 0.13, tiltNear: 48, tiltFar: 12, wheel: 0.0016, glide: 0.16 };   // "Explore the map": nearest distance, tilt close in and far out (degrees from straight down), wheel speed, how long a push carries on (s)
 const LEAN = { yaw: 0.085, pitch: 0.04, soft: 0.45 };   // how far the mouse leans the camera (radians), and how softly
 const SCREENS_PER_LEG = 240;          // km of sailing per screen of scrolling, before the limits below
 const STROKE_KM = 13;                 // the oars make one stroke every this many km of map
@@ -157,14 +175,66 @@ renderer.autoClear = false;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(FOV, 1, 0.02, 40);
 camera.layers.enable(1);                // the pieces of the story are on layer 1
-const controls = new OrbitControls(camera, canvas);
-Object.assign(controls, { enabled: false, enableDamping: true, dampingFactor: 0.16, screenSpacePanning: false, zoomToCursor: true,
-  rotateSpeed: 0.5, zoomSpeed: 0.9, minDistance: 0.09, maxDistance: 6, minPolarAngle: 0.0005, maxPolarAngle: THREE.MathUtils.degToRad(TILT_MAX) });
+const controls = { target: new THREE.Vector3() };   // what the camera looks at
 
 // ---------------------------------------------------------------- loading
 
+// How much of the map has come. Each file counts by its size (taken from the server where it says, otherwise from this
+// table of what the files weigh, in bytes); the downloads fill the first nine tenths and setting the map up the rest.
+const WEIGH = { 'web/lit.jpg': 28.4e6, 'web/terrain.bin': 7.8e6, 'web/figures.bin': 6.3e6, 'web/names.png': 1.8e6, 'web/shade.png': 1.14e6,
+                'web/ship.bin': 0.93e6, 'web/sheet.bin': 0.86e6, 'web/colchis.png': 9e3 };
+const coming = { got: {}, setUp: 0, shown: 0, t0: performance.now(), pct: document.getElementById('pct'), bar: document.getElementById('bar') };
+function progress(setUp) {
+  if (setUp !== undefined) coming.setUp = setUp;
+  let have = 0, all = 0;
+  for (const k in WEIGH) { const g = coming.got[k]; all += WEIGH[k]; if (g) have += WEIGH[k] * Math.min(1, g.have / Math.max(g.all, g.have, 1)); }
+  const p = Math.max(coming.shown, Math.min(100, Math.floor(have / all * 90 + coming.setUp * 10)));
+  if (p === coming.shown || !coming.pct?.isConnected) return;
+  coming.shown = p;
+  coming.pct.textContent = p + '%';
+  coming.bar.setAttribute('aria-valuenow', p);
+  coming.bar.firstElementChild.style.transform = `scaleX(${p / 100})`;
+}
+const breathe = () => new Promise(r => setTimeout(r, 30));     // lets the page draw the new figure before the next heavy step
+// One short line to read at a time while the map comes: how the Fleece came to be in Colchis.
+const TALE = ['The Golden Fleece hangs on an oak in Colchis.', 'A flying ram once carried Phrixus there from Greece.', 'His sister Helle fell into the strait below.',
+  'It is called the Hellespont after her.', 'Phrixus gave the ram\'s fleece to King Aeëtes.', 'A dragon that never sleeps guards it.',
+  'In Iolcus, King Pelias sends Jason to fetch it.', 'Jason builds the Argo and gathers a crew.'];
+coming.tale = setInterval(() => {
+  const el = document.getElementById('tale');
+  if (!el || document.body.classList.contains('ready')) return clearInterval(coming.tale);
+  coming.line = ((coming.line || 0) + 1) % TALE.length;
+  el.classList.add('out');
+  setTimeout(() => { el.textContent = TALE[coming.line]; el.classList.remove('out'); }, 360);
+}, 4200);
+
+async function loadBytes(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ' ' + r.status);
+  const g = coming.got[url] = { have: 0, all: (!r.headers.get('content-encoding') && +r.headers.get('content-length')) || WEIGH[url] || 0 };
+  if (!r.body) { const b = await r.arrayBuffer(); g.have = g.all = b.byteLength; progress(); return b; }
+  const reader = r.body.getReader(), parts = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); g.have += value.length; progress();
+  }
+  g.all = g.have; progress();
+  const out = new Uint8Array(g.have);
+  let o = 0;
+  for (const part of parts) { out.set(part, o); o += part.length; }
+  return out.buffer;
+}
+
+async function loadImage(url) {       // fetched as bytes, so that its coming can be counted, then handed to the browser to read
+  const src = URL.createObjectURL(new Blob([await loadBytes(url)], { type: url.endsWith('.png') ? 'image/png' : 'image/jpeg' })), img = new Image();
+  try { await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error(url + ' could not be read')); img.src = src; }); }
+  finally { URL.revokeObjectURL(src); }
+  return img;
+}
+
 async function loadTexture(url, premultiplied) {
-  let tex = await new THREE.TextureLoader().loadAsync(url);
+  let tex = new THREE.Texture(await loadImage(url));
   const max = renderer.capabilities.maxTextureSize;
   if (tex.image.width > max || tex.image.height > max) {       // older GPUs: shrink to what they can hold
     const k = max / Math.max(tex.image.width, tex.image.height);
@@ -180,12 +250,6 @@ async function loadTexture(url, premultiplied) {
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   tex.needsUpdate = true;
   return tex;
-}
-
-async function loadBytes(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(url + ' ' + r.status);
-  return r.arrayBuffer();
 }
 
 /** A height field as a mesh. heights[row * nx + col], row 0 on the north edge. x east, y up, z south. */
@@ -219,22 +283,38 @@ function gridGeometry(nx, ny, cell, heights, zScale, lift, W, H) {
 
 // The shadows the ship and the pieces throw: looked up in a depth picture of them taken from the sun.
 const SHADOW = /* glsl */`
-  uniform sampler2D uShadowMap;
+  uniform highp sampler2DShadow uShadowMap;    // "is this point behind what the sun sees here": answered already smoothed between neighbours
+  uniform sampler2D uShadowFar;                // the same picture as plain distances, to learn how far off the thing in the way stands
+  uniform sampler2D uShadowNear;               // a small picture of it: the nearest thing to the sun anywhere round each place
   uniform mat4 uShadowMat;
-  uniform float uShadowTexel, uShadowSoft;
+  uniform float uShadowTexel, uShadowSoft, uShadowDepth;
+  const vec2 SUN_TAPS[16] = vec2[16](vec2(0.1768, 0.0000), vec2(-0.2258, 0.2068), vec2(0.0346, -0.3938), vec2(0.2846, 0.3712), vec2(-0.5222, -0.0924), vec2(0.4947, -0.3147), vec2(-0.1655, 0.6155), vec2(-0.3156, -0.6076), vec2(0.6846, 0.2500), vec2(-0.7123, 0.2940), vec2(0.3434, -0.7337), vec2(0.2537, 0.8089), vec2(-0.7647, -0.4432), vec2(0.8971, -0.1972), vec2(-0.5475, 0.7788), vec2(-0.1265, -0.9761));
+  // How much of the sun the ship or a piece keeps off this point (0..1). bias: metres of the model.
+  // Sixteen looks in a fixed even disc, each one smooth in itself: no grain, so nothing crawls or flickers when the view moves.
   float shipShadow(vec3 world, float bias) {
     vec4 sc = uShadowMat * vec4(world, 1.0);
     if (sc.x <= 0.0 || sc.x >= 1.0 || sc.y <= 0.0 || sc.y >= 1.0 || sc.z >= 1.0) return 0.0;
-    float gap = max(sc.z - texture2D(uShadowMap, sc.xy).r, 0.0);
-    float spread = 1.2 + min(gap * uShadowSoft, 7.0);            // further from what casts it, softer
-    float s = 0.0, a = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
-    for (int i = 0; i < 12; i++) {
-      float r = sqrt((float(i) + 0.5) / 12.0);
-      vec2 o = vec2(cos(a), sin(a)) * r * spread * uShadowTexel;
-      s += step(texture2D(uShadowMap, sc.xy + o).r + bias, sc.z);
-      a += 2.39996323;
-    }
-    return s / 12.0;
+    float z = sc.z - bias / uShadowDepth;
+    // most of the sheet has nothing between it and the sun anywhere near: one look settles that, and the rest is skipped
+    if (z <= textureLod(uShadowNear, sc.xy, 0.0).r - 0.001) return 0.0;
+    // further from what casts it, softer: the distance is looked for at the point and at four places round it
+    float gap = max(z - textureLod(uShadowFar, sc.xy, 0.0).r, 0.0);
+    for (int i = 0; i < 4; i++) gap = max(gap, z - textureLod(uShadowFar, sc.xy + SUN_TAPS[3 + i * 4] * 4.5 * uShadowTexel, 0.0).r);
+    float spread = 1.3 + min(gap * uShadowSoft, 7.0);
+    float lit = 0.0;
+    for (int i = 0; i < 16; i++) lit += textureLod(uShadowMap, vec3(sc.xy + SUN_TAPS[i] * spread * uShadowTexel, z), 0.0);
+    return 1.0 - lit / 16.0;
+  }`;
+// A colour of the baked picture as it would have come out had its light been k times what it was: back through
+// the bake's own tone curve, and forward again. A shadow drawn this way is as dark as the bake would have made it.
+const RELIGHT = /* glsl */`
+  uniform sampler2D uTone, uToneBack;
+  uniform vec2 uToneStops;
+  vec3 relit(vec3 c, vec3 k) {
+    c = clamp(c, 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
+    vec3 t = vec3(texture2D(uToneBack, vec2(c.r, 0.5)).r, texture2D(uToneBack, vec2(c.g, 0.5)).r, texture2D(uToneBack, vec2(c.b, 0.5)).r);
+    t = clamp(t + log2(max(k, vec3(1e-3))) / (uToneStops.y - uToneStops.x), 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
+    return vec3(texture2D(uTone, vec2(t.r, 0.5)).r, texture2D(uTone, vec2(t.g, 0.5)).r, texture2D(uTone, vec2(t.b, 0.5)).r);
   }`;
 const NOISE = /* glsl */`
   float sq(float x) { return x * x; }          // never sq(x): it has no answer for a negative x
@@ -253,25 +333,28 @@ const FACTOR_BLEND = { transparent: true, depthWrite: false, blending: THREE.Cus
 // The sheet is textured straight down, exactly as Blender projected it: u,v come from x,z.
 const VERT = /* glsl */`
   uniform vec2 uSize;
+  attribute float aSun;                        // the ground only: how squarely it faces the sun (0..1)
   varying vec2 vUv;
   varying vec3 vWorld;
-  varying float vDist;
+  varying float vDist, vSun;
   void main() {
     vUv = vec2(position.x / uSize.x + 0.5, 0.5 - position.z / uSize.y);
-    vWorld = position;
+    vWorld = position; vSun = aSun;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vDist = -mv.z;
     gl_Position = projectionMatrix * mv;
   }`;
 const GROUND_FRAG = /* glsl */`
-  uniform sampler2D uMap, uShade, uGoldMap;
-  uniform vec3 uShadeK, uTable;
+  uniform sampler2D uMap, uShade, uGoldMap, uHide;
+  uniform vec3 uTable, uSunE, uSky;
   uniform vec2 uSize, uGoldFrom;
+  uniform mat4 uHideMat;
   uniform float uGold, uTime;
   varying vec2 vUv;
   varying vec3 vWorld;
-  varying float vDist;
+  varying float vDist, vSun;
   ${SHADOW}
+  ${RELIGHT}
   ${NOISE}
   void main() {
     vec2 e = max(-vUv, vUv - 1.0);
@@ -306,14 +389,40 @@ const GROUND_FRAG = /* glsl */`
         c += m * exp(-abs(far - front) / 0.007) * step(uGold, 0.998) * vec3(1.0, 0.82, 0.42) * 0.55;   // the bright edge of the leaf as it is laid
       }
     }
-    float s = shipShadow(vWorld, 0.0015);
-    if (s > 0.0) c *= mix(vec3(1.0), uShadeK, s * texture2D(uShade, vUv).r);   // no darker than the shade already there
+    // What stands on the sheet takes light from it: the sun, where its shadow falls (s), and some of the sky
+    // close round its foot (hide). Each takes away only what the bake put there: on a slope that faces the sun
+    // a shadow is deep, on ground already in shade there is only the sky left to lose.
+    float s = shipShadow(vWorld, 0.0005);
+    vec4 hq = uHideMat * vec4(vWorld, 1.0);
+    float hide = 0.0;
+    if (hq.x > 0.0 && hq.x < 1.0 && hq.y > 0.0 && hq.y < 1.0) {
+      vec4 hv = textureLod(uHide, hq.xy, 0.0);
+      float foot = hv.g * 0.05 - 0.004;                                        // the level those things stand on
+      // never all of the sky: light comes in under a bough or a belly from the sides, and off the ground round about
+      hide = 0.6 * hv.r * (1.0 - smoothstep(0.0012, 0.0050, abs(vWorld.y - foot)));
+    }
+    if (s + hide > 0.0) {
+      vec3 sun = uSunE * vSun * texture2D(uShade, vUv).r;                      // the sun this ground had in the bake
+      float l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.004);                 // by its brightness, so the colour keeps its hue (the gold stays gold)
+      c = mix(c, c * relit(vec3(l), (sun * (1.0 - s) + uSky * (1.0 - hide)) / (sun + uSky)) / l, smoothstep(0.0, 0.03, s + hide));
+    }
     gl_FragColor = vec4(c, vDist);            // alpha = distance from the lens
   }`;
 const NAMES_FRAG = /* glsl */`
-  uniform sampler2D uMap;
+  uniform sampler2D uMap, uShade;
+  uniform vec3 uSunE, uSky;
+  uniform float uSunUp;
   varying vec2 vUv;
-  void main() { vec4 t = texture2D(uMap, vUv); if (t.a < 0.004) discard; gl_FragColor = t; }`;
+  varying vec3 vWorld;
+  ${SHADOW}
+  ${RELIGHT}
+  void main() {
+    vec4 t = texture2D(uMap, vUv);
+    if (t.a < 0.004) discard;
+    float s = shipShadow(vWorld, 0.0005);       // a shadow that crosses a name darkens the name as well
+    if (s > 0.0) { vec3 sun = uSunE * uSunUp * texture2D(uShade, vUv).r; float l = max(dot(t.rgb, vec3(0.2126, 0.7152, 0.0722)) / t.a, 0.004); t.rgb *= relit(vec3(l), (sun * (1.0 - s) + uSky) / (sun + uSky)) / l; }
+    gl_FragColor = t;
+  }`;
 // The road sailed so far, as red ink: it multiplies what is under it, so it takes the paper's grain and shade.
 const ROAD_VERT = /* glsl */`
   attribute vec2 aAlong;                      // km sailed, and -1..1 across the line
@@ -458,9 +567,36 @@ const SHIP_VERT = /* glsl */`
     vDist = -mv.z;
     gl_Position = projectionMatrix * mv;
   }`;
+// What the sun's camera writes: how far off each thing is. Each face is set back by its own slope to the sun, so a face
+// lying nearly along the light (a deck, a rock's flat top, a shoulder) never shades itself in stripes.
+const DEPTH_FRAG = 'void main() { gl_FragColor = vec4(gl_FragCoord.z); }';
+const STAND_OFF = { polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 8 };
+// The nearest thing to the sun in each block of 8 by 8 dots of that picture, and then in the blocks round it: where a
+// point of the sheet is nearer the sun than that, nothing can shade it, and the shader need look no further.
+const NEAR_FRAG = /* glsl */`
+  uniform sampler2D tFar;
+  void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy) * 8;
+    float m = 1.0;
+    for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) m = min(m, texelFetch(tFar, at + ivec2(i, j), 0).r);
+    gl_FragColor = vec4(m);
+  }`;
+const NEAR_SPREAD_FRAG = /* glsl */`
+  uniform sampler2D tNear;
+  uniform ivec2 uWay;
+  void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy), top = textureSize(tNear, 0) - 1;
+    float m = 1.0;
+    for (int k = -2; k <= 2; k++) m = min(m, texelFetch(tNear, clamp(at + uWay * k, ivec2(0), top), 0).r);
+    gl_FragColor = vec4(m);
+  }`;
 const SHIP_DEPTH_VERT = /* glsl */`
   ${SHIP_MOVES}
   void main() { gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(shipPoint(position), 1.0); }`;
+const SHIP_TOP_VERT = /* glsl */`
+  varying vec2 vTop;
+  ${SHIP_MOVES}
+  void main() { vec4 w = modelMatrix * vec4(shipPoint(position), 1.0); vTop = vec2(w.y, 0.0); gl_Position = projectionMatrix * viewMatrix * w; }`;
 // A piece of the story. Many copies of one piece are drawn at once, each with its own place and, where
 // the piece allows it, its own colour; wings beat here.
 const PROP_MOVES = /* glsl */`
@@ -492,9 +628,14 @@ const PROP_MOVES = /* glsl */`
 const PROP_VERT = /* glsl */`
   attribute vec3 aColour, aSurface;
   varying vec3 vNormal, vColour, vSurface, vWorld;
-  varying float vDist, vGlow;
+  varying float vDist, vGlow, vThin;
   ${PROP_MOVES}
   void main() {
+    #ifdef SOFT
+      vThin = aSeed.x;                           // smoke: how far this puff has thinned out
+    #else
+      vThin = 0.0;
+    #endif
     mat4 mm = propMatrix();
     vec4 w = mm * vec4(propPoint(position), 1.0);
     vWorld = w.xyz;
@@ -511,15 +652,60 @@ const PROP_VERT = /* glsl */`
 const PROP_DEPTH_VERT = /* glsl */`
   ${PROP_MOVES}
   void main() { gl_Position = projectionMatrix * viewMatrix * propMatrix() * vec4(propPoint(position), 1.0); }`;
+// The same pieces seen from straight above: how high each point stands over its own foot, and the level of that foot.
+const PROP_TOP_VERT = /* glsl */`
+  varying vec2 vTop;
+  ${PROP_MOVES}
+  void main() { mat4 mm = propMatrix(); vec4 w = mm * vec4(propPoint(position), 1.0); vTop = vec2(w.y - mm[3].y, mm[3].y); gl_Position = projectionMatrix * viewMatrix * w; }`;
+const TOP_FRAG = /* glsl */`
+  varying vec2 vTop;
+  void main() { gl_FragColor = vec4(clamp(vTop.x / 0.03, 0.0, 1.0), clamp((vTop.y + 0.004) / 0.05, 0.0, 1.0), 0.0, 1.0); }`;
+// How much of the sky those pieces hide from the ground round them: from every point, eight ways out, the steepest
+// sight line over anything that stands there. Red: the share of sky hidden; green: the level the things stand on.
+const HIDE_FRAG = /* glsl */`
+  uniform sampler2D tTop;
+  uniform float uPerMetre, uReach;            // picture widths per metre of model; how far round a thing its shade is looked for
+  varying vec2 vUv;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+  void main() {
+    float turn = hash(gl_FragCoord.xy) * 0.7854, jit = hash(gl_FragCoord.yx + 7.3), occ = 0.0, foot = 0.0;
+    for (int d = 0; d < 8; d++) {
+      float a = turn + float(d) * 0.7854, best = 0.0, lvl = 0.0;
+      vec2 dir = vec2(cos(a), sin(a));
+      for (int k = 0; k < 4; k++) {
+        float r = uReach * pow((float(k) + jit) / 4.0, 1.5) + 0.00012;
+        vec4 t = texture2D(tTop, vUv + dir * r * uPerMetre);
+        float h = t.r * 0.03, o = h * h / (h * h + r * r) * (1.0 - r * r / (uReach * uReach));
+        if (o > best) { best = o; lvl = t.g; }
+      }
+      occ += best; foot += best * lvl;
+    }
+    gl_FragColor = vec4(occ / 8.0, occ > 0.0 ? foot / occ : 0.0, 0.0, 1.0);
+  }`;
+const HIDE_SOFT_FRAG = /* glsl */`
+  uniform sampler2D tHide;
+  uniform float uTexel;
+  varying vec2 vUv;
+  void main() {
+    float occ = 0.0, foot = 0.0;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      vec4 t = texture2D(tHide, vUv + vec2(float(i), float(j)) * 1.5 * uTexel);
+      occ += t.r; foot += t.r * t.g;
+    }
+    gl_FragColor = vec4(occ / 9.0, occ > 0.0 ? foot / occ : 0.0, 0.0, 1.0);
+  }`;
 // One light for the ship and the pieces: the bake's own sun, fill and tone curve, in whatever shade the
 // sheet has where they stand.
 const LIT_FRAG = /* glsl */`
   uniform vec3 uSun, uSunE, uSky, uPaper;
   uniform sampler2D uTone, uShade;
   uniform vec2 uToneStops, uSize;
-  uniform float uNight;
+  uniform float uNight, uClear;
   varying vec3 vNormal, vColour, vSurface, vWorld;
   varying float vDist, vGlow;
+  #ifdef SOFT
+    varying float vThin;
+  #endif
   ${SHADOW}
   vec3 tone(vec3 lin) {                        // the baked picture's own tone curve, so everything lands on the same tones
     vec3 t = clamp((log2(max(lin, 1e-6) / 0.18) - uToneStops.x) / (uToneStops.y - uToneStops.x), 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
@@ -533,12 +719,19 @@ const LIT_FRAG = /* glsl */`
     #else
       float seen = vSurface.y;
     #endif
-    float vis = texture2D(uShade, vec2(vWorld.x / uSize.x + 0.5, 0.5 - vWorld.z / uSize.y)).r;
+    // the sun here: what the shade card lets through, once this point stands clear of the relief's own shadow
+    vec3 shade = texture2D(uShade, vec2(vWorld.x / uSize.x + 0.5, 0.5 - vWorld.z / uSize.y)).rgb;
+    float vis = shade.b * smoothstep(-0.0018, -0.0004, vWorld.y - shade.g * uClear);
     float ndl = dot(n, uSun);
-    float sun = vis * (1.0 - shipShadow(vWorld + n * 0.00012, 0.0012));
+    float sun = vis * (1.0 - shipShadow(vWorld + n * 0.00012, 0.0004));
     vec3 albedo = pow(vColour, vec3(2.2));
     vec3 bounce = uPaper * (uSunE * uSun.y * vis + uSky);
-    vec3 light = mix(bounce, uSky, n.y * 0.5 + 0.5) * (0.25 + 0.75 * seen) + uSunE * max(ndl, 0.0) * sun;
+    #ifdef SOFT
+      float facing = (ndl * 0.5 + 0.5) * (ndl * 0.5 + 0.5);                    // smoke has no hard side: the light goes round it
+    #else
+      float facing = max(ndl, 0.0);
+    #endif
+    vec3 light = mix(bounce, uSky, n.y * 0.5 + 0.5) * (0.25 + 0.75 * seen) + uSunE * facing * sun;
     #ifdef TWO_FACED
       if (vSurface.x > 0.9) light += uSunE * max(-ndl, 0.0) * sun * 0.30;      // linen lets some sun through
     #endif
@@ -552,7 +745,7 @@ const LIT_FRAG = /* glsl */`
     #ifdef SOFT
       // smoke, cloud, spray and flame have no hard edge: they thin out towards their outline. The lens keeps
       // the distance of what lies behind them
-      gl_FragColor = vec4(c, pow(abs(dot(n, v)), 1.5) * mix(0.72, 1.0, vGlow));
+      gl_FragColor = vec4(c, pow(abs(dot(n, v)), mix(2.0, 1.5, vGlow)) * mix(0.72, 1.0, vGlow) * (1.0 - vThin));
     #else
       gl_FragColor = vec4(c, vDist);
     #endif
@@ -610,7 +803,7 @@ const OUT_FRAG = LENS_COMMON + /* glsl */`
     gl_FragColor = vec4(c, 1.0);
   }`;
 
-const lens = { focus: 1, amount: 1, band: 0.22, inv: 1, fresh: true };
+const lens = { focus: 1, amount: LENS.story, band: 0.22, inv: 1, fresh: true };
 const fsGeo = new THREE.PlaneGeometry(2, 2);
 const fsCam = new THREE.Camera();
 let sharp = null, fast = null;        // two sets of buffers: full size, and the smaller one used while the view moves
@@ -847,7 +1040,9 @@ function tell(uNow, dt) {
   // a scene may draw the camera towards where its action has moved to
   aim.k += ((fx.aim ? 1 : 0) - aim.k) * ease(dt, 0.8);
   if (fx.aim) { if (aim.k < 0.03) aim.at.copy(fx.aim); else aim.at.lerp(fx.aim, ease(dt, 0.9)); }
-  if (aim.k > 0.002) p.target.lerp(aim.at, 0.5 * aim.k);
+  aim.r += ((fx.near || 1) - aim.r) * ease(dt, 0.8);          // ...and to come closer to it
+  if (aim.k > 0.002) p.target.lerp(aim.at, lerp(0.5, 1, clamp01((1 - aim.r) / 0.35)) * aim.k);
+  p.radius *= aim.r;
   const close = clamp01(1.6 - p.radius);                         // the lean is for the close views; from far off it would swing the whole sheet
   p.theta += lean.x * LEAN.yaw * (0.35 + 0.65 * close);
   p.phi = THREE.MathUtils.clamp(p.phi + lean.y * LEAN.pitch * (0.35 + 0.65 * close), 0.02, 1.37);
@@ -865,7 +1060,7 @@ function tell(uNow, dt) {
 /** Play the scenes: each is on stage while the story is near its stop, and its clock runs from the moment its card shows. */
 function play(dt) {
   for (const k of ['night', 'flash', 'shake', 'furl', 'wind', 'rough', 'calm', 'gold']) fx[k] = 0;
-  fx.aim = null;
+  fx.aim = null; fx.near = 0;
   let lead = null;
   for (const sc of world.scenes) {
     const local = u - sc.key, [lo, hi] = sc.span || [-0.56, 0.56];
@@ -890,7 +1085,7 @@ const leadLines = leadEl.querySelectorAll('line');
 const SIDES = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0], ne: [1, -1], nw: [-1, -1], se: [1, 1], sw: [-1, 1] };
 const ROUND = ['e', 'ne', 'n', 'nw', 'w', 'sw', 's', 'se'];
 const told = { key: -2, text: '', x: 0, y: 0, w: 0, h: 0, hw: 0, hh: 0, hx: 0, hy: 0, fresh: true, headFresh: true, headAt: -1, capAt: -1 };
-const spot = { x: 0.5, y: 0.5, r: 0.45, k: 0 }, aim = { at: new THREE.Vector3(), k: 0 };
+const spot = { x: 0.5, y: 0.5, r: 0.45, k: 0 }, aim = { at: new THREE.Vector3(), k: 0, r: 1 };
 const scr = new THREE.Vector3(), pt = { x: 0, y: 0 };
 const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const within = THREE.MathUtils.clamp;
@@ -1079,20 +1274,124 @@ function attend(dtReal) {
   outMat.uniforms.uSpot.value.set(spot.x, spot.y, spot.r, spot.k);
 }
 
+/**
+ * "Explore the map". A drag moves the sheet with the cursor, the wheel or a pinch zooms on the spot under the cursor,
+ * and that is all: north stays up. The view stands a little steeper over the sheet the further out it is, like the
+ * story's own close and wide views. It keeps the story's rule that the sheet's edge is never seen.
+ */
+const roam = { radius: 1, want: 1, phi: 0.5, theta: 0, pin: null, glide: new THREE.Vector3(), was: new THREE.Vector3(), touch: new Map(), pinch: null, moved: false };
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), hit = new THREE.Vector3(), level = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function under(sx, sy, y, out) {      // the point of the level at height y that shows at this place of the window
+  ndc.set(sx / window.innerWidth * 2 - 1, 1 - sy / window.innerHeight * 2);
+  camera.updateMatrixWorld();
+  ray.setFromCamera(ndc, camera);
+  level.constant = -y;
+  return ray.ray.intersectPlane(level, out);
+}
+function tiltOf(radius) {             // degrees from straight down, as radians
+  const k = smooth(clamp01(Math.log(radius / 0.3) / Math.log(2.2 / 0.3)));
+  return rad(lerp(ROAM.tiltNear, ROAM.tiltFar, k));
+}
+function roamFrom() {                 // take up the view as the story left it
+  const s = new THREE.Spherical().setFromVector3(tmpC.copy(camera.position).sub(controls.target));
+  Object.assign(roam, { radius: s.radius, want: Math.max(s.radius, ROAM.near), phi: s.phi, theta: s.theta, pin: null, pinch: null });
+  roam.glide.set(0, 0, 0); roam.touch.clear();
+}
+function pinAt(sx, sy) {              // hold the spot of the sheet that is under this place of the window
+  const p = under(sx, sy, 0, hit);
+  if (!p) return null;
+  const y = world.stage.groundY(p.x, p.z), q = under(sx, sy, y, new THREE.Vector3());
+  return q && { at: q, sx, sy };
+}
+function explore(dt) {
+  const t = controls.target, k = still ? 1 : ease(dt, 0.12), turn = still ? 1 : ease(dt, 0.3);
+  roam.was.copy(t);
+  roam.radius *= Math.pow(roam.want / roam.radius, k);
+  if (Math.abs(roam.want / roam.radius - 1) < 1e-4) roam.radius = roam.want;
+  roam.theta *= 1 - turn; if (Math.abs(roam.theta) < 1e-4) roam.theta = 0;
+  roam.phi += (tiltOf(roam.radius) - roam.phi) * turn;
+  const down = roam.touch.size > 0;
+  if (!down && roam.glide.lengthSq() > 1e-12) { t.addScaledVector(roam.glide, dt); roam.glide.multiplyScalar(Math.exp(-dt / ROAM.glide)); }
+  t.y = 0;
+  const place = () => { camera.position.setFromSphericalCoords(roam.radius, roam.phi, roam.theta).add(t); camera.lookAt(t); };
+  place();
+  if (roam.pin) {                     // the held spot stays under the cursor whatever else the view does
+    const now = under(roam.pin.sx, roam.pin.sy, roam.pin.at.y, hit);
+    if (now) { t.x += roam.pin.at.x - now.x; t.z += roam.pin.at.z - now.z; }
+    if (!down && roam.radius === roam.want) roam.pin = null;
+  }
+  // the same rule as the story's camera: never out past the sheet's edge
+  const p = confine({ target: t, radius: roam.radius, phi: roam.phi, theta: roam.theta });
+  if (p.radius < roam.radius) { roam.radius = p.radius; roam.want = Math.min(roam.want, p.radius); }
+  roam.phi = p.phi;
+  place();
+  if (down && dt > 0) roam.glide.copy(t).sub(roam.was).divideScalar(dt).multiplyScalar(0.6).addScaledVector(roam.glide, 0.4);
+  if (roam.was.distanceToSquared(t) > 1e-14 || roam.radius !== roam.want || roam.theta !== 0 || Math.abs(tiltOf(roam.radius) - roam.phi) > 1e-4) changed = true;
+}
+function zoomBy(f, sx, sy) {
+  roam.want = THREE.MathUtils.clamp(roam.want * f, ROAM.near, 8);
+  if (!roam.touch.size) { roam.pin = pinAt(sx, sy); roam.glide.set(0, 0, 0); }
+  changed = true;
+}
+function roamInput() {
+  const c = canvas, pts = roam.touch;
+  const mid = () => { const [a, b] = [...pts.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
+  const regrip = () => {              // whatever is under the finger, or between two fingers, is what is held from now on
+    if (pts.size === 1) { const a = [...pts.values()][0]; roam.pin = pinAt(a.x, a.y); roam.pinch = null; }
+    else if (pts.size >= 2) { const m = mid(); roam.pin = pinAt(m.x, m.y); roam.pinch = { d: m.d, radius: roam.want }; }
+  };
+  c.addEventListener('pointerdown', e => {
+    if (!exploring || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    c.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    roam.glide.set(0, 0, 0);
+    regrip();
+    c.classList.add('held'); changed = true;
+  });
+  c.addEventListener('pointermove', e => {
+    const a = pts.get(e.pointerId);
+    if (!a) return;
+    a.x = e.clientX; a.y = e.clientY;
+    if (pts.size === 1 && roam.pin) { roam.pin.sx = a.x; roam.pin.sy = a.y; }
+    else if (pts.size >= 2 && roam.pin && roam.pinch) {
+      const m = mid();
+      roam.pin.sx = m.x; roam.pin.sy = m.y;
+      roam.want = roam.radius = THREE.MathUtils.clamp(roam.pinch.radius * roam.pinch.d / m.d, ROAM.near, 8);
+    }
+    changed = true;
+  });
+  const up = e => {
+    if (!pts.delete(e.pointerId)) return;
+    if (pts.size) regrip(); else { roam.pin = null; roam.pinch = null; c.classList.remove('held'); }
+    changed = true;
+  };
+  c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+  c.addEventListener('wheel', e => {
+    if (!exploring) return;
+    e.preventDefault();
+    const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1);
+    zoomBy(Math.exp(THREE.MathUtils.clamp(px, -400, 400) * ROAM.wheel * (e.ctrlKey ? 6 : 1)), e.clientX, e.clientY);   // ctrl: a pinch on a trackpad
+  }, { passive: false });
+  c.addEventListener('dblclick', e => { if (exploring) zoomBy(0.5, e.clientX, e.clientY); });
+  c.addEventListener('contextmenu', e => { if (exploring) e.preventDefault(); });
+  window.addEventListener('keydown', e => {
+    if (!exploring || e.metaKey || e.ctrlKey || e.altKey) return;
+    const far = roam.radius * 1.5, go = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (go) { roam.pin = null; roam.glide.set(go[0] * far, 0, go[1] * far); changed = true; e.preventDefault(); }
+    else if (e.key === '+' || e.key === '=') zoomBy(0.7, window.innerWidth / 2, window.innerHeight / 2);
+    else if (e.key === '-' || e.key === '_') zoomBy(1 / 0.7, window.innerWidth / 2, window.innerHeight / 2);
+  });
+}
+
 let slow = 0, sharpOk = true;         // a machine that cannot hold the full-size picture while things move on stage keeps to the lighter one
 function step(now) {
   const dtReal = Math.min(0.1, (now - lastT) / 1000 || 0.016), dt = still ? 0 : dtReal;
   lastT = now;
   time += dt;
+  lens.amount += ((exploring ? LENS.explore : LENS.story) - lens.amount) * (still ? 1 : ease(dtReal, 0.35));
   if (exploring) {
-    controls.target.y = Math.max(0, Math.min(controls.target.y, 0.03));
-    controls.update();
-    // the same rule as the story's camera: never out past the sheet's edge
-    const s = new THREE.Spherical().setFromVector3(tmpC.copy(camera.position).sub(controls.target));
-    const p = confine({ target: controls.target, radius: s.radius, phi: s.phi, theta: s.theta });
-    camera.position.setFromSphericalCoords(p.radius, p.phi, p.theta).add(p.target);
-    camera.lookAt(p.target);
-    lens.focus = camera.position.distanceTo(controls.target); lens.band = 0.22; lens.fresh = true;
+    explore(dtReal);
+    lens.focus = camera.position.distanceTo(controls.target); lens.band = 0.3; lens.fresh = true;
     tellShipOnly(dt);
   } else {
     const want = world.uOf(window.scrollY);
@@ -1152,9 +1451,10 @@ async function start() {
   const [lit, names, goldMap, ground, sheet, shipInfo, shipBytes, shadeImg, figInfo, figBytes] = await Promise.all([
     loadTexture('web/lit.jpg', false), loadTexture('web/names.png', true), loadTexture('web/colchis.png', false),
     loadBytes('web/terrain.bin').then(b => new Uint16Array(b)), loadBytes('web/sheet.bin').then(b => new Uint16Array(b)),
-    fetch('web/ship.json').then(r => r.json()), loadBytes('web/ship.bin'), new THREE.ImageLoader().loadAsync('web/shade.png'),
+    fetch('web/ship.json').then(r => r.json()), loadBytes('web/ship.bin'), loadImage('web/shade.png'),
     fetch('web/figures.json').then(r => r.json()), loadBytes('web/figures.bin'),
   ]);
+  progress(0.2); await breathe();
   const uSize = { value: new THREE.Vector2(W, H) };
   const shared = { uTime: { value: 0 }, uNight: { value: 0 } };
   const L = map.light, len = map.ship.length;
@@ -1170,7 +1470,8 @@ async function start() {
   };
   const ll = (lon, lat, out = new THREE.Vector3()) => { const [x, y] = xy(lon, lat); return out.set(x, groundY(x, -y), -y); };
 
-  // ---- how much sun reaches each part of the sea: a small picture the shaders read
+  // ---- the sun, everywhere: a small picture the shaders read (how much reaches the ground, the height at which it
+  // clears the relief, and how much the shade card lets through)
   const sc = document.createElement('canvas');
   sc.width = shadeImg.width; sc.height = shadeImg.height;
   sc.getContext('2d').drawImage(shadeImg, 0, 0);
@@ -1179,22 +1480,70 @@ async function start() {
 
   // ---- shadows: a depth picture of the ship and the pieces from the sun, shared by the ground and by themselves
   const SHADOW_PX = 2048;
-  const shadowRT = new THREE.WebGLRenderTarget(SHADOW_PX, SHADOW_PX, { depthBuffer: true, depthTexture: new THREE.DepthTexture(SHADOW_PX, SHADOW_PX) });
+  // What the sun sees, twice over: as a depth picture that answers "in shadow or not" smoothly between its dots, and
+  // as plain distances, from which the softness of a shadow's edge is taken.
+  const shadowRT = new THREE.WebGLRenderTarget(SHADOW_PX, SHADOW_PX, { format: THREE.RedFormat, type: THREE.HalfFloatType, depthBuffer: true,
+    depthTexture: new THREE.DepthTexture(SHADOW_PX, SHADOW_PX) });
   shadowRT.texture.minFilter = shadowRT.texture.magFilter = THREE.NearestFilter;
-  shadowRT.depthTexture.minFilter = shadowRT.depthTexture.magFilter = THREE.NearestFilter;
+  shadowRT.depthTexture.minFilter = shadowRT.depthTexture.magFilter = THREE.LinearFilter;
+  shadowRT.depthTexture.compareFunction = THREE.LessEqualCompare;
   const sunCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 1);
   const sunDir = new THREE.Vector3(L.sun[0], L.sun[2], -L.sun[1]);
-  const shadowU = { uShadowMap: { value: shadowRT.depthTexture }, uShadowMat: { value: new THREE.Matrix4() },
-    uShadowTexel: { value: 1 / SHADOW_PX }, uShadowSoft: { value: 1 } };
+  const nearRT = [0, 1, 2].map(() => { const t = new THREE.WebGLRenderTarget(SHADOW_PX / 8, SHADOW_PX / 8, { format: THREE.RedFormat, type: THREE.HalfFloatType, depthBuffer: false });
+    t.texture.minFilter = t.texture.magFilter = THREE.NearestFilter; return t; });
+  const nearMat = new THREE.ShaderMaterial({ vertexShader: FULL_VERT, fragmentShader: NEAR_FRAG, depthTest: false, depthWrite: false, uniforms: { tFar: { value: shadowRT.texture } } });
+  const nearSpread = [[1, 0, 0], [0, 1, 1]].map(([x, y, from]) => new THREE.ShaderMaterial({ vertexShader: FULL_VERT, fragmentShader: NEAR_SPREAD_FRAG, depthTest: false, depthWrite: false,
+    uniforms: { tNear: { value: nearRT[from].texture }, uWay: { value: new THREE.Vector2(x, y) } } }));
+  const shadowU = { uShadowMap: { value: shadowRT.depthTexture }, uShadowFar: { value: shadowRT.texture }, uShadowNear: { value: nearRT[2].texture }, uShadowMat: { value: new THREE.Matrix4() },
+    uShadowTexel: { value: 1 / SHADOW_PX }, uShadowSoft: { value: 1 }, uShadowDepth: { value: 1 } };
   const toUv = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+  // ...and the sky: the same things seen from straight above (how high each stands), and from that, how much of the
+  // sky they hide from the ground at their feet
+  const TOP_PX = 1024, HIDE_PX = 512, HIDE_REACH = 0.008;
+  const topRT = new THREE.WebGLRenderTarget(TOP_PX, TOP_PX, { depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  const hideRT = [0, 1].map(() => new THREE.WebGLRenderTarget(HIDE_PX, HIDE_PX, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }));
+  const topCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 1);
+  topCam.up.set(0, 0, -1);
+  const hideU = { uHide: { value: hideRT[1].texture }, uHideMat: { value: new THREE.Matrix4() } };
+  const hideMat = new THREE.ShaderMaterial({ vertexShader: FULL_VERT, fragmentShader: HIDE_FRAG, depthTest: false, depthWrite: false,
+    uniforms: { tTop: { value: topRT.texture }, uPerMetre: { value: 1 }, uReach: { value: HIDE_REACH } } });
+  const hideSoft = new THREE.ShaderMaterial({ vertexShader: FULL_VERT, fragmentShader: HIDE_SOFT_FRAG, depthTest: false, depthWrite: false,
+    uniforms: { tHide: { value: hideRT[0].texture }, uTexel: { value: 1 / HIDE_PX } } });
+
+  // ---- the bake's tone curve, forwards and backwards (light -> picture, picture -> light)
+  const curve = a => {
+    const t = new THREE.DataTexture(Uint16Array.from(a, v => THREE.DataUtils.toHalfFloat(v)), a.length, 1, THREE.RedFormat, THREE.HalfFloatType);
+    t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+    return t;
+  };
+  const toneBack = [];
+  for (let j = 0, i = 0, T = L.tone; j < 256; j++) {
+    const v = j / 255;
+    while (i < T.length - 2 && T[i + 1] < v) i++;
+    toneBack.push((i + (T[i + 1] > T[i] ? Math.min(Math.max((v - T[i]) / (T[i + 1] - T[i]), 0), 1) : 0)) / (T.length - 1));
+  }
+  const toneTex = curve(L.tone), toneU = { uTone: { value: toneTex }, uToneBack: { value: curve(toneBack) }, uToneStops: { value: new THREE.Vector2(...L.tone_stops) } };
+  const sunE = new THREE.Vector3(...L.sun_e), skyE = new THREE.Vector3(...L.sky);
 
   // ---- the sheet
   const goldFrom = xy(...map.story.stops.find(s => s.name === 'Phasis').place);
-  const groundU = { uSize, uMap: { value: lit }, uShade: { value: shadeTex }, uShadeK: { value: new THREE.Vector3(...L.shade_k) },
+  const groundU = { uSize, uMap: { value: lit }, uShade: { value: shadeTex }, uSunE: { value: sunE }, uSky: { value: skyE },
     uTable: { value: new THREE.Vector3(0.105, 0.098, 0.09) }, uGoldMap: { value: goldMap }, uGold: { value: 0 }, uTime: shared.uTime,
-    uGoldFrom: { value: new THREE.Vector2(goldFrom[0] / W + 0.5, goldFrom[1] / H + 0.5) }, ...shadowU };
+    uGoldFrom: { value: new THREE.Vector2(goldFrom[0] / W + 0.5, goldFrom[1] / H + 0.5) }, ...shadowU, ...hideU, ...toneU };
   const groundMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: GROUND_FRAG, uniforms: groundU });
   const terrain = new THREE.Mesh(gridGeometry(nx, ny, cell, ground, map.z_per_dm, 0, W, H), groundMat);
+  {
+    // how squarely each point of the ground faces the sun: a shadow that falls on it takes that much light away
+    const facing = new Uint8Array(nx * ny), k = map.z_per_dm / (2 * cell);
+    for (let j = 0, q = 0; j < ny; j++) {
+      const up = Math.max(j - 1, 0) * nx, down = Math.min(j + 1, ny - 1) * nx;
+      for (let i = 0; i < nx; i++, q++) {
+        const hx = (ground[j * nx + Math.min(i + 1, nx - 1)] - ground[j * nx + Math.max(i - 1, 0)]) * k, hz = (ground[down + i] - ground[up + i]) * k;
+        facing[q] = Math.round(255 * Math.min(Math.max((sunDir.y - hx * sunDir.x - hz * sunDir.z) / Math.sqrt(1 + hx * hx + hz * hz), 0), 1));
+      }
+    }
+    terrain.geometry.setAttribute('aSun', new THREE.BufferAttribute(facing, 1, true));
+  }
   terrain.frustumCulled = false;
   scene.add(terrain);
   const table = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2).translate(0, -0.0005, 0), groundMat);
@@ -1202,7 +1551,8 @@ async function start() {
   scene.add(table);
 
   // Lettering: blended over the ground by its own coverage, but leaving the stored distance alone.
-  const namesMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: NAMES_FRAG, uniforms: { uSize, uMap: { value: names } },
+  const namesMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: NAMES_FRAG,
+    uniforms: { uSize, uMap: { value: names }, uShade: { value: shadeTex }, uSunE: { value: sunE }, uSky: { value: skyE }, uSunUp: { value: sunDir.y }, ...shadowU, ...toneU },
     transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -1253,17 +1603,13 @@ async function start() {
   shipGeo.setAttribute('aSurface', new THREE.InterleavedBufferAttribute(inter, 3, 9));
   shipGeo.setAttribute('aOar', new THREE.InterleavedBufferAttribute(inter, 4, 12));
   shipGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(shipBytes, shipInfo.vertices * F * 4, shipInfo.triangles * 3), 1));
-  const tone = new Uint8Array(L.tone.length * 4);
-  L.tone.forEach((v, i) => tone.fill(Math.round(v * 255), i * 4, i * 4 + 4));
-  const toneTex = new THREE.DataTexture(tone, L.tone.length, 1, THREE.RGBAFormat);
-  toneTex.minFilter = toneTex.magFilter = THREE.LinearFilter; toneTex.needsUpdate = true;
-  const litU = { uSun: { value: sunDir }, uSunE: { value: new THREE.Vector3(...L.sun_e) }, uSky: { value: new THREE.Vector3(...L.sky) },
+  const litU = { uSun: { value: sunDir }, uSunE: { value: sunE }, uSky: { value: skyE },
     uPaper: { value: new THREE.Vector3(...L.paper) }, uTone: { value: toneTex }, uToneStops: { value: new THREE.Vector2(...L.tone_stops) },
-    uShade: { value: shadeTex }, uSize, uNight: shared.uNight, uTime: shared.uTime, ...shadowU };
+    uShade: { value: shadeTex }, uClear: { value: L.clear }, uSize, uNight: shared.uNight, uTime: shared.uTime, ...shadowU };
   const shipU = { ...litU, uPhase: { value: 0 }, uSweep: { value: shipInfo.sweep }, uLift: { value: shipInfo.lift },
     uRest: { value: 1 }, uFill: { value: 0 }, uFurl: { value: 0 } };
   const shipMat = new THREE.ShaderMaterial({ vertexShader: SHIP_VERT, fragmentShader: LIT_FRAG, uniforms: shipU, side: THREE.DoubleSide, defines: { TWO_FACED: 1 } });
-  const shipDepth = new THREE.ShaderMaterial({ vertexShader: SHIP_DEPTH_VERT, fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }', uniforms: shipU, side: THREE.DoubleSide });
+  const shipDepth = new THREE.ShaderMaterial({ vertexShader: SHIP_DEPTH_VERT, fragmentShader: DEPTH_FRAG, uniforms: shipU, side: THREE.DoubleSide, ...STAND_OFF });
   const ship = new THREE.Mesh(shipGeo, shipMat);
   ship.scale.setScalar(len);
   ship.rotation.order = 'YZX';                // heading, then pitch, then roll
@@ -1276,7 +1622,7 @@ async function start() {
   const propMat = new THREE.ShaderMaterial({ vertexShader: PROP_VERT, fragmentShader: LIT_FRAG, uniforms: litU, side: THREE.DoubleSide });
   const propSoft = new THREE.ShaderMaterial({ vertexShader: PROP_VERT, fragmentShader: LIT_FRAG, uniforms: litU, defines: { SOFT: 1 }, transparent: true, depthWrite: false,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
-  const propDepth = new THREE.ShaderMaterial({ vertexShader: PROP_DEPTH_VERT, fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }', uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide });
+  const propDepth = new THREE.ShaderMaterial({ vertexShader: PROP_DEPTH_VERT, fragmentShader: DEPTH_FRAG, uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide, ...STAND_OFF });
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), COL = new THREE.Color();
   /** Copies of one piece, each put where the scene wants it every frame. */
   class Crowd {
@@ -1294,6 +1640,7 @@ async function start() {
       this.solid = !soft && o.cast !== false && o.parent !== ship;      // a figure on the sheet, which words must keep clear of
       if (!piece.boundingBox) piece.computeBoundingBox();
       this.high = piece.boundingBox.max.y;
+      this.wide = Math.max(-piece.boundingBox.min.x, piece.boundingBox.max.x, -piece.boundingBox.min.z, piece.boundingBox.max.z);
       this.count = count;
       for (let i = 0; i < count; i++) { this.hide(i); if (o.tints) this.mesh.setColorAt(i, COL.setRGB(...o.tints[i % o.tints.length])); }
       (o.parent || null)?.add(this.mesh);
@@ -1308,15 +1655,17 @@ async function start() {
     /** Copy i in mid-stride: `phase` in radians along its walk, its limbs swinging `swing` radians either way. */
     gait(i, phase, swing) { this.seed.setXY(i, phase, swing); this.seed.needsUpdate = true; }
     /** Copy i's arms: each turned at the shoulder by so many radians from the way it was sculpted (+ forwards and up). */
+    /** Copy i of a puff of smoke: how far it has thinned out (0 whole, 1 gone). */
+    thin(i, v) { this.seed.setX(i, v); this.seed.needsUpdate = true; }
     arms(i, right = 0, left = right) { this.seed.setZ(i, right); this.seed.setW(i, left); this.seed.needsUpdate = true; }
     done() { this.mesh.instanceMatrix.needsUpdate = true; }
-    /** Tell `note` where each copy now stands (x, foot, z, head), leaving out those within r of `near`. */
+    /** Tell `note` where each copy now stands (x, foot, z, head, how far it reaches sideways), leaving out those within r of `near`. */
     reach(note, near, r) {
       if (!this.solid) return;
       const m = this.mesh.instanceMatrix.array;
       for (let i = 0, o = 0; i < this.count; i++, o += 16) {
         const tall = Math.hypot(m[o + 4], m[o + 5], m[o + 6]);
-        if (tall > 1e-7 && Math.hypot(m[o + 12] - near.x, m[o + 14] - near.z) > r) note(m[o + 12], m[o + 13], m[o + 14], m[o + 13] + tall * this.high);
+        if (tall > 1e-7 && Math.hypot(m[o + 12] - near.x, m[o + 14] - near.z) > r) note(m[o + 12], m[o + 13], m[o + 14], m[o + 13] + tall * this.high, Math.hypot(m[o], m[o + 1], m[o + 2]) * this.wide);
       }
     }
   }
@@ -1361,8 +1710,19 @@ async function start() {
       const mat = new THREE.ShaderMaterial({ vertexShader: DECAL_VERT, fragmentShader: DECAL_FRAG, ...FACTOR_BLEND, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5,
         uniforms: { uColour: { value: new THREE.Vector3(...(o.colour || [1.4, 1.2, 0.9])) }, uPower: { value: o.power ?? 1 }, uInner: { value: o.inner ?? 0 },
                     uRipple: { value: o.ripple ?? 0 }, uSquare: { value: o.square ? 1 : 0 }, uTime: shared.uTime } });
-      const m = new THREE.Mesh(decalGeo, mat);
+      // drape: [along, across] makes it of that many strips, and lay() then sets every corner on the ground under it,
+      // so paint that runs over rough land follows the land and is never half buried in it
+      const geo = o.drape ? new THREE.PlaneGeometry(1, 1, o.drape[0], o.drape[1]).rotateX(-Math.PI / 2) : decalGeo;
+      const m = new THREE.Mesh(geo, mat);
       m.renderOrder = 1; m.frustumCulled = false;
+      if (o.drape) m.lay = (lift = 0.0003) => {
+        const at = geo.attributes.position, c = Math.cos(m.rotation.y), sn = Math.sin(m.rotation.y);
+        for (let i = 0; i < at.count; i++) {
+          const lx = at.getX(i) * m.scale.x, lz = at.getZ(i) * m.scale.z, x = m.position.x + lx * c + lz * sn, z = m.position.z - lx * sn + lz * c;
+          at.setY(i, groundY(x, z) + lift - m.position.y);
+        }
+        at.needsUpdate = true;
+      };
       return m;
     },
     /** Another ship of the same build, `size` times the Argo. */
@@ -1415,35 +1775,80 @@ async function start() {
     hullU.uGo.value = sail.go; hullU.uFast.value = sail.fast; hullU.uDir.value = sail.dir; hullU.uOpen.value = open; hullU.uRough.value = fx.rough || 0;
   };
 
-  // ---- where the sun's camera stands: over the ship, and wide enough to take in the scene on stage
-  const sunFrame = { c: new THREE.Vector3(), r: 0 };
+  // ---- where the sun's camera stands: it takes in the ship and every piece of the scene on stage, however far
+  // apart they are, so that nothing on the sheet is without its shadow. The camera that looks straight down, for
+  // the sky each thing hides from the ground at its foot, takes in the same things.
+  const sunX = new THREE.Vector3(0, 1, 0).cross(sunDir).normalize(), sunY = new THREE.Vector3().copy(sunDir).cross(sunX).normalize();
+  sunCam.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(sunX, sunY, sunDir));
+  const sunFrame = { a: 0, b: 0, r: 0, near: 0, far: 0, x: 0, z: 0, top: 0, R: 0, T: 0 }, box = new Float64Array(10);
+  // Both pictures keep to a grid: their size changes only in steps and their place only by whole dots, so a shadow's
+  // edge lies on the same dots of the picture from one frame to the next and does not shimmer while the figures walk.
+  const stepUp = v => Math.pow(1.12, Math.ceil(Math.log(v) / Math.log(1.12)));
+  const inSteps = (was, v) => (v > was || v < was / 1.3 ? stepUp(v) : was);
+  const take = (x, y, z, r) => {
+    const a = x * sunX.x + y * sunX.y + z * sunX.z, b = x * sunY.x + y * sunY.y + z * sunY.z, d = x * sunDir.x + y * sunDir.y + z * sunDir.z;
+    box[0] = Math.min(box[0], a - r); box[1] = Math.max(box[1], a + r); box[2] = Math.min(box[2], b - r); box[3] = Math.max(box[3], b + r);
+    box[4] = Math.min(box[4], d - r); box[5] = Math.max(box[5], d + r);
+    box[6] = Math.min(box[6], x - r); box[7] = Math.max(box[7], x + r); box[8] = Math.min(box[8], z - r); box[9] = Math.max(box[9], z + r);
+  };
+  const noteCopy = (x, y, z, top, wide) => { take(x, y, z, wide); take(x, top, z, wide); };
   const frame = (sc, dt) => {
-    const mid = tmpA.copy(shipAt), own = len * 0.66;
-    let r = own;
-    if (sc) { const d = tmpB.copy(sc.centre).sub(shipAt); r = Math.max(own, d.length() / 2 + Math.max(sc.radius, own)); mid.addScaledVector(d, 0.5); }
-    mid.y += len * 0.2;
-    const k = sunFrame.r ? ease(dt || 1, 0.3) : 1;
-    sunFrame.c.lerp(mid, k); sunFrame.r += (r - sunFrame.r) * k;
-    const R = sunFrame.r;
-    sunCam.left = -R; sunCam.right = R; sunCam.top = R; sunCam.bottom = -R; sunCam.far = R * 2 + len * 5;
+    box.set([Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
+    for (const s of fleet.children) { take(s.position.x, s.position.y, s.position.z, len * 0.6); take(s.position.x, s.position.y + len * 0.42, s.position.z, len * 0.3); }
+    if (sc) for (const k of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) k.reach(noteCopy, shipAt, -1);
+    const k = sunFrame.r ? ease(dt || 1, 0.3) : 1, to = (key, v) => { sunFrame[key] += (v - sunFrame[key]) * k; };
+    to('a', (box[0] + box[1]) / 2); to('b', (box[2] + box[3]) / 2); to('r', Math.max(box[1] - box[0], box[3] - box[2]) * 0.52 + len * 0.05);
+    to('near', box[5]); to('far', box[4]);
+    to('x', (box[6] + box[7]) / 2); to('z', (box[8] + box[9]) / 2); to('top', Math.max(box[7] - box[6], box[9] - box[8]) * 0.5 + HIDE_REACH * 1.1);
+    const R = sunFrame.R = inSteps(sunFrame.R, sunFrame.r), dot = 2 * R / SHADOW_PX;
+    const depth = sunFrame.near - sunFrame.far + 0.17;                           // far enough behind the last piece for the longest shadow to land
+    sunCam.left = -R; sunCam.right = R; sunCam.top = R; sunCam.bottom = -R; sunCam.near = 0.001; sunCam.far = depth + 0.021;
     sunCam.updateProjectionMatrix();
-    sunCam.position.copy(sunFrame.c).addScaledVector(sunDir, R * 2);
-    sunCam.lookAt(sunFrame.c);
+    sunCam.position.set(0, 0, 0).addScaledVector(sunX, Math.round(sunFrame.a / dot) * dot).addScaledVector(sunY, Math.round(sunFrame.b / dot) * dot).addScaledVector(sunDir, sunFrame.near + 0.02);
     sunCam.updateMatrixWorld();
     shadowU.uShadowMat.value.multiplyMatrices(toUv, sunCam.projectionMatrix).multiply(sunCam.matrixWorldInverse);
+    shadowU.uShadowDepth.value = sunCam.far - sunCam.near;
     shadowU.uShadowSoft.value = (sunCam.far - sunCam.near) * 0.028 / (2 * R / SHADOW_PX);
+    const T = sunFrame.T = inSteps(sunFrame.T, sunFrame.top), cell = 2 * T / HIDE_PX, tx = Math.round(sunFrame.x / cell) * cell, tz = Math.round(sunFrame.z / cell) * cell;
+    topCam.left = -T; topCam.right = T; topCam.top = T; topCam.bottom = -T; topCam.near = 0.001; topCam.far = 0.2;
+    topCam.updateProjectionMatrix();
+    topCam.position.set(tx, 0.1, tz);
+    topCam.lookAt(tx, 0, tz);
+    topCam.updateMatrixWorld();
+    hideU.uHideMat.value.multiplyMatrices(toUv, topCam.projectionMatrix).multiply(topCam.matrixWorldInverse);
+    hideMat.uniforms.uPerMetre.value = 1 / (2 * T);
+  };
+  const shipTop = new THREE.ShaderMaterial({ vertexShader: SHIP_TOP_VERT, fragmentShader: TOP_FRAG, uniforms: shipU, side: THREE.DoubleSide });
+  const propTop = new THREE.ShaderMaterial({ vertexShader: PROP_TOP_VERT, fragmentShader: TOP_FRAG, uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide });
+  const pieces = (cam, shipWith, propWith) => {
+    cam.layers.set(0);
+    for (const s of fleet.children) s.material = shipWith;
+    renderer.render(fleet, cam);
+    for (const s of fleet.children) s.material = shipMat;
+    cam.layers.set(2);                        // the pieces
+    scene.overrideMaterial = propWith;
+    renderer.render(scene, cam);
+    scene.overrideMaterial = null;
   };
   shadowPass = () => {
+    renderer.setClearColor(0xffffff, 1);          // nothing there: as far off as can be
     renderer.setRenderTarget(shadowRT);
     renderer.clear();
-    sunCam.layers.set(0);
-    for (const s of fleet.children) s.material = shipDepth;
-    renderer.render(fleet, sunCam);
-    for (const s of fleet.children) s.material = shipMat;
-    sunCam.layers.set(2);                     // the pieces
-    scene.overrideMaterial = propDepth;
-    renderer.render(scene, sunCam);
-    scene.overrideMaterial = null;
+    pieces(sunCam, shipDepth, propDepth);
+    fsQuad.material = nearMat; renderer.setRenderTarget(nearRT[0]); renderer.render(fsQuad, fsCam);
+    fsQuad.material = nearSpread[0]; renderer.setRenderTarget(nearRT[1]); renderer.render(fsQuad, fsCam);
+    fsQuad.material = nearSpread[1]; renderer.setRenderTarget(nearRT[2]); renderer.render(fsQuad, fsCam);
+    renderer.setClearColor(0x000000, 0);
+    renderer.setRenderTarget(topRT);
+    renderer.clear();
+    pieces(topCam, shipTop, propTop);
+    renderer.setClearColor(0x141311, 0);
+    fsQuad.material = hideMat;
+    renderer.setRenderTarget(hideRT[0]);
+    renderer.render(fsQuad, fsCam);
+    fsQuad.material = hideSoft;
+    renderer.setRenderTarget(hideRT[1]);
+    renderer.render(fsQuad, fsCam);
   };
 
   // ---- the story: keys (opening view, each stop, the afterword, the closing view) and how much scrolling lies between them
@@ -1490,23 +1895,22 @@ async function start() {
   for (const s of world.scenes) { s.t = 0; s.live = false; s.p = 0; const k = keys[s.key]; if (k && s.head) k.head ||= s.head; if (k && s.headSpan) k.headSpan = s.headSpan; }
   for (const s of world.scenes) reachOf(s);       // where each scene's figures will go, so that its words can be set clear of them
 
-  // ---- a free look round: the same map, orbited by hand
+  // ---- a free look round: the same map, moved and zoomed by hand
   const mode = document.getElementById('mode');
   mode.addEventListener('click', () => {
     exploring = !exploring;
     document.body.classList.toggle('explore', exploring);
     document.documentElement.style.overflow = exploring ? 'hidden' : '';
     mode.textContent = exploring ? 'Back to the story' : 'Explore the map';
-    controls.enabled = exploring;
-    if (!exploring) {
+    canvas.classList.remove('held');
+    if (exploring) roamFrom();
+    else {
       const s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
       comeBack = { t0: performance.now(), from: { target: controls.target.clone(), radius: s.radius, phi: s.phi, theta: s.theta } };
     }
     changed = true;
   });
-  controls.addEventListener('change', () => { if (exploring) changed = true; });
-  controls.addEventListener('start', () => canvas.classList.add('held'));
-  controls.addEventListener('end', () => canvas.classList.remove('held'));
+  roamInput();
   window.addEventListener('pointermove', e => {
     if (e.pointerType === 'touch') return;
     mouse.x = (e.clientX / window.innerWidth) * 2 - 1; mouse.y = (e.clientY / window.innerHeight) * 2 - 1;
@@ -1519,9 +1923,12 @@ async function start() {
   tell(u, 0);
   frame(null, 0);
   const show = on => { for (const s of world.scenes) { s.group.visible = on; s.also?.forEach(m => { m.visible = on; }); } };
+  progress(0.6); await breathe();
   show(true);                                                  // so every shader is ready before the first scene comes on
   renderer.compile(scene, camera);
   show(false);
+  progress(1);
+  clearInterval(coming.tale);
   document.body.classList.add('ready');
   window.__map = { world, stage, camera, controls, lens, renderer, draw, keys, scrollOf, scrollMax, sail, fx, gold,
     seek: v => { window.scrollTo(0, scrollOf(v) * scrollMax()); u = v; changed = true; sail.first = true; },

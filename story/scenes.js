@@ -168,6 +168,15 @@ export function makeScenes(S) {
       c.put(first + k, x + rise * wx * f * f + size * 0.25 * Math.sin(k * 2.4), y + rise * f, z + rise * wz * f * f, k * 2.1 + time * 0.15, s);
     }
   }
+  /** A furnace's smoke: many small puffs close together, so it reads as one stream that leans with the wind, widens and thins out to nothing. */
+  function plume(c, first, n, x, y, z, time, o = {}) {
+    const rise = o.rise ?? 28 * U, size = o.size ?? 1.5 * U, every = o.every ?? 6.5, on = o.on ?? 1, wx = o.wx ?? 0.5, wz = o.wz ?? -0.12;
+    for (let k = 0; k < n; k++) {
+      const f = (time / every + k / n + (o.seed || 0)) % 1, up = 1 - (1 - f) * (1 - f), side = size * 0.9 * f * (rnd(k, 31) - 0.5);
+      c.put(first + k, x + rise * wx * f * f + side, y + rise * 0.62 * up, z + rise * wz * f * f + side * 0.6, k * 2.1, size * (0.7 + 2.6 * f) * Math.min(1, f * 14) * on);
+      c.thin(first + k, 0.95 * Math.pow(f, 1.15));
+    }
+  }
   const fire = (c, i, x, y, z, size, time) => c.put(i, x, y, z, time * 1.3 + i, size * (0.94 + 0.06 * Math.sin(time * 23 + i * 3)), 0, 0, 1 + 0.2 * Math.sin(time * 17 + i * 2.3) + 0.1 * Math.sin(time * 31 + i));
   /** Which line of the stop's text is being told, and beside what. Beats are [from second, place, side]. */
   function tell(sc, t, local, beats) {
@@ -560,10 +569,24 @@ export function makeScenes(S) {
   {
     const g = S.group();
     const R0 = P(36.34, 41.20), R1 = P(36.60, 41.265), spots = [0, 1, 2, 3, 4].map(k => P(36.665 + 0.066 * k, 41.322 - 0.006 * k));
-    const forges = [[37.43, 41.058], [37.52, 41.032], [37.655, 41.03]].map(q => P(...q)), plain = P(36.80, 41.29), works = P(37.52, 41.045);
+    const plain = P(36.80, 41.29), works = P(37.45, 41.03);
+    // The forges. Each stands in a levelled yard let into the rough land, so that furnace, bellows, anvil and men share
+    // one floor. The furnace's mouth looks south; the bellows and the man at them are on its west, the anvil and the smith
+    // on its east. Distances are in furnace heights from the furnace, as tools/build_figures.py lays the yard out (YARD).
+    const HF = 8.5 * U, YARD = { radius: 1.6, deep: 0.72, cx: 0.05, cz: 0.05 }, STRIKE = [0.43, 0.153, 0.365];   // where the hammer's head comes down, in the smith's own heights: ahead, to his right, up
+    const forges = [[37.28, 41.052], [37.62, 41.0]].map(([lon, lat]) => {
+      const c = P(lon, lat), R = YARD.radius * HF;
+      let floor = 0;                                                             // the yard's level: just over the highest ground it covers
+      for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) { const x = i / 8, z = j / 8; if (x * x + z * z <= 1) floor = Math.max(floor, gy(c.x + x * 0.82 * R, c.z + z * 0.82 * R * YARD.deep)); }
+      floor += 0.25 * U;
+      const at = (dx, dz) => new V(c.x + (dx - YARD.cx) * HF, floor, c.z + (dz - YARD.cz) * HF);
+      const anvil = at(1.1, 0.35), smith = new V(anvil.x - STRIKE[0] * F, floor, anvil.z - STRIKE[1] * F);
+      return { c, floor, R, furnace: at(0, 0), anvil, smith, stoker: new V(at(0, 0).x - 0.80 * HF - 0.155 * F, floor, at(0, 0).z), glow: at(0, 0.78) };
+    });
     const riders = crowd(g, S.fig('amazon'), 5), arrows = crowd(g, K.dart([0.30, 0.24, 0.18], 0), 5, { cast: false }), splash = crowd(g, geo.spray, 5, { cast: false });
-    const furnaces = crowd(g, K.furnace(), 3), smiths = crowd(g, S.fig('smith'), 3), sparks = crowd(g, K.glint(C.flame, 1), 12, { cast: false });
-    const puffs = crowd(g, K.puff([0.62, 0.60, 0.58], 5), 21, { cast: false }), gusts = crowd(g, K.sliver([0.97, 0.97, 0.95]), 8, { cast: false });
+    const yards = crowd(g, S.fig('yard'), 2), furnaces = crowd(g, S.fig('furnace'), 2), anvils = crowd(g, S.fig('anvil'), 2), smiths = crowd(g, S.fig('smith'), 2), stokers = crowd(g, S.fig('stoker'), 2);
+    const sparks = crowd(g, K.glint(C.flame, 1), 12, { cast: false }), puffs = crowd(g, K.puff([0.50, 0.48, 0.46], 5), 28, { cast: false }), gusts = crowd(g, K.sliver([0.97, 0.97, 0.95]), 8, { cast: false });
+    const glows = forges.map(() => { const d = S.decal({ colour: [1.75, 1.30, 0.80], power: 0.4, inner: 0 }); g.add(d); return d; });
     const paths = spots.map(q => new K.Path([R0, R1, q])), w = {}, from = new V(), to = new V(), ridersAt = new V(), forgeAt = new V(), shipAt = new V();
     add({ key: keyOf('Thermodon'), centre: P(37.0, 41.2), radius: 0.075, group: g, head: P(37.08, 41.76), rest: 60, focus: new V(),
       update({ t, local, p, fx, time }) {
@@ -584,26 +607,39 @@ export function makeScenes(S) {
           const sp = clamp01((f - 0.68) / 0.25);
           splash.put(k, to.x, 1.2 * U * sp, to.z, k, there && n >= 0 && sp > 0 && sp < 1 ? 2.2 * U * p * (1 - sp) : 0);
         });
-        // the forges: smoke on the wind, hammers on the anvils
-        const fair = ss(t, 11.5, 13.5);                                        // sparks fly as each hammer lands
+        // the forges: one man works the bellows, the other beats the bloom on the anvil stone; smoke goes off on the wind
+        const fair = ss(t, 11.5, 13.5);
         forges.forEach((q, k) => {
-          const y = gy(q.x, q.z), cyc = beat(t, 1.3, k * 0.37), hit = blow(cyc), hx = q.x + 4.5 * U, hz = q.z + 9.5 * U;
-          furnaces.put(k, q.x, y - 0.4 * U, q.z, -Math.PI / 2, 7 * U * p);
-          smiths.gait(k, 0, 0); smiths.arms(k, -1.5 * hit, 0);                       // the hammer arm comes down on the anvil
-          smiths.put(k, hx, gy(hx, hz), hz, Math.PI * 0.75, 11 * U * p, -0.14 * hit);
-          for (let j = 0; j < 4; j++) { const f = ((cyc - 0.6 + 1) % 1) * 3.2 + j * 0.06, an = j * 1.7 + k; sparks.put(k * 4 + j, q.x + (0.5 + Math.cos(an) * 5 * f) * U, y + (2 + 9 * f * (1 - f * 0.6)) * U, q.z + (8.5 + Math.sin(an) * 4 * f) * U, 0, f < 1 ? 0.75 * U * p * (1 - f) : 0); }
-          smoke(puffs, k * 7, 7, q.x, y + 9 * U, q.z, time, { on: p, rise: 18 * U, size: 3.3 * U, wx: 0.5 + 1.1 * fair, seed: k * 0.31 });
+          const cyc = beat(t, 1.5, k * 0.43), hit = blow(cyc), pump = beat(t, 1.9, k * 0.3), f = q.furnace;
+          yards.put(k, q.c.x, q.floor, q.c.z, 0, q.R * p);
+          furnaces.put(k, f.x, q.floor, f.z, -Math.PI / 2, HF * p);
+          anvils.put(k, q.anvil.x, q.floor, q.anvil.z, 0.6 + k, (STRIKE[2] * F) * p);
+          smiths.gait(k, 0, 0); smiths.arms(k, -2.3 * hit, 0);                       // the hammer comes down on the bloom
+          smiths.put(k, q.smith.x, q.floor, q.smith.z, 0, F * p, -0.2 * hit);
+          stokers.gait(k, 0, 0); stokers.arms(k, -0.72 - 0.14 * Math.cos(pump * TAU), -0.72 + 0.14 * Math.cos(pump * TAU));   // one head down as the other comes up
+          stokers.put(k, q.stoker.x, q.floor, q.stoker.z, 0, F * p);
+          // sparks fly from the bloom as the hammer lands
+          for (let j = 0; j < 6; j++) {
+            const fl = ((cyc - 0.6 + 1) % 1) * 3.4 + j * 0.05, an = j * 1.9 + k;
+            sparks.put(k * 6 + j, q.anvil.x + Math.cos(an) * 3.2 * fl * U, q.floor + (STRIKE[2] * F) + (4.5 * fl * (1 - fl * 0.75)) * U, q.anvil.z + Math.sin(an) * 2.6 * fl * U, 0, fl < 1 ? 0.55 * U * p * (1 - fl) : 0);
+          }
+          plume(puffs, k * 14, 14, f.x, q.floor + HF * 0.98, f.z, time, { on: p, rise: 30 * U, size: 1.5 * U, wx: 0.45 + 0.9 * fair, seed: k * 0.31 });
+          const m = glows[k];                                                        // the light of the mouth on the yard before it
+          m.visible = p > 0.02;
+          m.position.set(q.glow.x, q.floor + 0.12 * U, q.glow.z); m.scale.set(1.5 * HF, 1, 1.1 * HF);
+          m.material.uniforms.uPower.value = p * (0.36 + 0.05 * Math.sin(time * 5.3 + k * 2.1) * Math.sin(time * 3.1 + k));
         });
+        fx.near = lerp(1, 0.56, ss(t, 5.8, 7.4) * (1 - ss(t, 11.4, 13.0)));           // the camera comes close for the forges, and draws back for the wind
         // a fair wind
         fx.wind = Math.max(fx.wind, 0.95 * fair * p);
         for (let k = 0; k < 8; k++) {
           const f = (time * 0.55 + rnd(k, 1)) % 1;
           gusts.put(k, S.shipAt.x + (f - 0.5) * 130 * U, (1.5 + 9 * rnd(k, 2)) * U, S.shipAt.z + (rnd(k, 3) - 0.45) * 60 * U, 0, 7 * U * p * fair * Math.sin(Math.PI * f), 0, 0, 0.35);
         }
-        above(forgeAt, forges[1], 14 * U); above(shipAt, S.shipAt, 13 * U);
+        forgeAt.set((forges[0].furnace.x + forges[1].furnace.x) / 2, forges[0].floor + 1.25 * HF, (forges[0].furnace.z + forges[1].furnace.z) / 2 - 0.6 * HF); above(shipAt, S.shipAt, 13 * U);
         this.focus.copy(plain).lerp(works, ss(t, 5.8, 7.6)).lerp(S.shipAt, ss(t, 11.8, 13.6));
         if (Math.abs(local) < 0.34) fx.aim = this.focus;
-        tell(this, t, local, [[0, ridersAt, 'sw'], [6, forgeAt, 's', 30], [12, shipAt, 'n']]);
+        tell(this, t, local, [[0, ridersAt, 'sw'], [6, forgeAt, 'n', 30], [12, shipAt, 'n']]);
       } });
   }
 
@@ -656,39 +692,31 @@ export function makeScenes(S) {
 
   // ---- IX. Phasis: Prometheus on his crag, the reeds at the river's mouth, and the land of gold
   {
-    const g = S.group(), CR = P(42.10, 42.72), crag = 25 * U, base = CR.y - 3 * U, out = new V(-0.34, 0, 0.94), plain = P(42.18, 42.27), mouth = P(41.69, 42.165);
+    const g = S.group(), CR = P(42.30, 42.74), crag = 24 * U, tall = 13 * U, base = CR.y + 2 * U, plain = P(42.18, 42.27), mouth = P(41.69, 42.165);
+    // the crag's sheer face: which way it looks, how far out from the middle it stands, how far it leans back
+    // (CRAG_WALL in tools/build_figures.py). He hangs against it, leaning as it leans.
+    const out = new V(-0.34, 0, 0.94), FAR = 0.07, lean = 0.24, feet = 0.12;
     const rock = crowd(g, S.fig('crag'));
-    const links = K.chain([0, 0.82, 0.43], [-0.34, 1.22, 0.86], 0.10).merge(K.chain([0, 0.82, -0.43], [-0.34, 1.22, -0.86], 0.10), K.at()).done({ shade: 0 });
-    const titan = crowd(g, S.fig('prometheus')), chains = crowd(g, links), eagle = crowd(g, K.bird({ colour: [0.27, 0.18, 0.11], head: [0.92, 0.9, 0.84], tail: [0.92, 0.9, 0.84], beak: C.gold }), 1, { wings: true });
+    const links = K.chain([-0.015, 1.0, 0.38], [-0.10, 1.32, 0.29], 0.02).merge(K.chain([-0.015, 1.0, -0.38], [-0.10, 1.32, -0.29], 0.02), K.at()).done({ shade: 0 });
+    const titan = crowd(g, S.fig('prometheus')), chains = crowd(g, links), eagle = crowd(g, K.bird({ colour: [0.36, 0.26, 0.18], wing: [0.30, 0.22, 0.15], head: [0.88, 0.86, 0.80], tail: [0.88, 0.86, 0.80], beak: C.gold }), 1, { wings: true });
     const reeds = crowd(g, K.reed(), 20), glints = crowd(g, K.glint(C.gold, 1), 36, { cast: false });
     const reedAt = [...Array(20)].map((_, k) => k < 9 ? P(41.655 + 0.07 * (rnd(k, 1) - 0.5) + 0.02 * (k % 3), 42.03 + 0.036 * k) : P(41.50 + 0.36 * rnd(k, 2), 42.17 + (k % 2 ? 1 : -1) * (0.06 + 0.05 * rnd(k, 3))));
     const goldAt = [...Array(36)].map((_, k) => P(41.74 + 1.15 * rnd(k, 4), 42.04 + 0.47 * rnd(k, 5)));
-    // how far the face of the crag stands out towards the sea, where his feet are and where his shoulders are: he is set
-    // against it, leaning back as it leans, and not sunk into it
-    const cragPos = S.fig('crag').attributes.position, CY = Math.cos(0.9), SY = Math.sin(0.9);
-    const faceAt = (y0, y1) => {
-      let far = 0;
-      for (let k = 0; k < cragPos.count; k++) {
-        const x = cragPos.getX(k), y = cragPos.getY(k), z = cragPos.getZ(k), wx = x * CY + z * SY, wz = -x * SY + z * CY;      // turned as put() turns it
-        if (y > y0 && y < y1 && Math.abs(wx * out.z - wz * out.x) < 0.16) far = Math.max(far, wx * out.x + wz * out.z);
-      }
-      return far;
-    };
-    const feet = faceAt(0.28, 0.46) + 0.025, shoulders = faceAt(0.74, 0.92) + 0.025, lean = Math.max(0, Math.atan2(feet - shoulders, 0.48));
-    const hang = new V(CR.x + out.x * crag * feet, base + crag * 0.36, CR.z + out.z * crag * feet), faceOut = Math.atan2(-out.z, out.x);
+    const off = crag * (FAR - feet * Math.tan(lean)) + tall * 0.10;
+    const hang = new V(CR.x + out.x * off, base + crag * feet, CR.z + out.z * off), faceOut = Math.atan2(-out.z, out.x);
     const titanAt = new V(), shipAt = new V(), plainAt = new V(), e = new V();
     eagle.wing(0, 0.2, 0.55);
     add({ key: keyOf('Phasis'), centre: P(41.85, 42.45), radius: 0.085, group: g, head: P(41.33, 42.70), rest: 60, focus: new V(),
       update({ t, local, p, fx, time }) {
-        rock.put(0, CR.x, base, CR.z, 0.9, crag * p);
+        rock.put(0, CR.x, base, CR.z, 0, crag * p);
         // the eagle comes for him, again and again
         const cyc = (t % 6.5) / 6.5, stoop = Math.pow(bump(cyc, 0.42, 0.95), 0.8), an = time * 0.75;
         e.set(hang.x + out.x * 20 * U + Math.cos(an) * 19 * U, hang.y + 22 * U, hang.z + out.z * 20 * U + Math.sin(an) * 19 * U).lerp(titanAt.set(hang.x + out.x * 5 * U, hang.y + 9 * U, hang.z + out.z * 5 * U), stoop);
         eagle.put(0, e.x, e.y, e.z, turnTo(Math.atan2(-Math.cos(an), -Math.sin(an)), faceOut + Math.PI, stoop), 12 * U * p, -0.3 * stoop, -0.3 * (1 - stoop));
         titan.gait(0, 0, 0); titan.arms(0, 0, 0);
-        titan.put(0, hang.x, hang.y, hang.z, faceOut, 15 * U * p, lean);
-        chains.put(0, hang.x, hang.y, hang.z, faceOut, 15 * U * p, lean);
-        above(titanAt, hang, 17 * U);
+        titan.put(0, hang.x, hang.y, hang.z, faceOut, tall * p, lean);
+        chains.put(0, hang.x, hang.y, hang.z, faceOut, tall * p, lean);
+        above(titanAt, hang, 16 * U);
         // dusk; the sail comes down; she lies among the reeds
         const dusk = ss(t, 4.6, 7.6);
         fx.night = Math.max(fx.night, 0.22 * dusk * p); fx.furl = Math.max(fx.furl, ss(t, 5, 7) * p);
@@ -716,7 +744,7 @@ export function makeScenes(S) {
     const bulls = crowd(g, S.fig('bull'), 2), breath = crowd(g, K.flame(), 2, { cast: false }), plough = crowd(g, K.plough()), teeth = crowd(g, K.sliver(C.white), 6, { cast: false });
     const men = crowd(g, S.fig('earthborn'), 9), stone = crowd(g, S.fig('stone'));
     const oak = crowd(g, S.fig('oak')), body = crowd(g, S.fig('dragon_coil'), 22), headC = crowd(g, S.fig('dragon_head')), fleece = crowd(g, K.fleece(), 1, { cast: false }), charm = crowd(g, K.glint([0.9, 0.6, 1.0], 1), 14, { cast: false });
-    const furrows = lats.map(() => { const d = S.decal({ colour: [0.46, 0.37, 0.28], power: 0.95, inner: 0.5, square: true }); g.add(d); return d; });
+    const furrows = lats.map(() => { const d = S.decal({ colour: [0.46, 0.37, 0.28], power: 0.95, inner: 0.5, square: true, drape: [56, 3] }); g.add(d); return d; });
     const menAt = lats.flatMap((la, r) => [42.20, 42.31, 42.42].map(lo => P(lo + 0.012 * r, la)));
     const kingAt = new V(), medeaAt = new V(), teamAt = new V(), menMid = new V(), dragonAt = new V(), jasonAt = new V(), deck = new V(), bough = new V(), nose = new V(), q = new V(), tip = new V(), w = {}, v = {}, T = {}, T2 = {};
     const treeYaw = 2.3;                                                       // the bough the Fleece hangs on reaches west, towards whoever comes for it
@@ -766,7 +794,8 @@ export function makeScenes(S) {
         rows.forEach(([from, to], k) => {
           const f = clamp01((d - rowAt[k][0]) / (rowAt[k][1] - rowAt[k][0])), m = furrows[k], len = Math.abs(to.x - from.x) * f, cx = from.x + (to.x - from.x) * f / 2;
           m.visible = f > 0.01;
-          m.position.set(cx, Math.max(gy(cx, from.z), gy(from.x, from.z)) + 0.3 * U, from.z); m.scale.set(len + 2 * U, 1, 3.2 * U);
+          m.position.set(cx, gy(cx, from.z), from.z); m.scale.set(len + 2 * U, 1, 3.2 * U);
+          if (m.visible) m.lay(0.3 * U);
           m.material.uniforms.uPower.value = 0.95 * p * (1 - 0.5 * ss(t, 27, 30));
         });
         // Jason: before the king, against the bulls, behind the plough, among the earthborn, and at the oak
@@ -876,7 +905,7 @@ export function makeScenes(S) {
   if (location.search.includes('lineup')) {
     // every piece of the kit, stood in rows on the sea beside the ship at Lemnos, to judge their shapes
     const g = S.group(), base = S.ll(24.86, 39.84), size = 10 * U;
-    const pieces = [geo.hero, geo.jason, geo.heracles, geo.woman, S.fig('bull'), S.fig('boar'), S.fig('amazon'), S.fig('rock_a'), S.fig('crag'), S.fig('medea'), S.fig('jason_sword'), S.fig('dolion'), S.fig('aeetes'), S.fig('pelias'), S.fig('hypsipyle'), S.fig('prometheus'), S.fig('oak'), K.flame(), K.puff(), K.mound(), K.furnace(), K.reed(),
+    const pieces = [geo.hero, geo.jason, geo.heracles, geo.woman, S.fig('bull'), S.fig('boar'), S.fig('amazon'), S.fig('rock_a'), S.fig('crag'), S.fig('medea'), S.fig('jason_sword'), S.fig('dolion'), S.fig('aeetes'), S.fig('pelias'), S.fig('hypsipyle'), S.fig('prometheus'), S.fig('oak'), K.flame(), K.puff(), K.mound(), S.fig('furnace'), S.fig('anvil'), S.fig('stoker'), K.reed(),
       S.fig('dragon_head'), K.fleece(), K.dais(), K.plough(), K.shield(), K.dart(), K.jar(), K.bolt(), K.skin(), S.fig('dragon_coil'), K.glint(), K.marker(), K.logs()];
     const crowds = pieces.map(q => crowd(g, q));
     add({ key: 2, centre: base.clone().add(new V(0.03, 0, 0)), radius: 0.09, group: g, update({ p }) {

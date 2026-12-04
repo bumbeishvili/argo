@@ -1,52 +1,72 @@
-We want to create 3d map, that will look like in image.png, meaning will have realistic lightning.
+# The Voyage of the Argo
 
+![The Argo at Aia, in Colchis](preview.jpg)
 
-We want to do it for Georgia
-
----
-
-# What is here
-
-**The Voyage of the Argo**: a scroll story on a relief map. Scrolling sails Jason's ship from Iolcus in
+A scroll story on a relief map. Scrolling sails Jason's ship from Iolcus in
 Greece, through the Hellespont and the Bosphorus and along the south shore of the Black Sea, to the river
 Phasis in Colchis, today's western Georgia. At each stop the episode is acted out on the map by small
 figures (the crew going aboard at Iolcus, the night fight at Cyzicus, the bulls and the dragon at Aia),
 with one line of the tale at a time set beside it. When the ship reaches Colchis the land turns gold.
 Moving the mouse leans the camera a little.
 
-The map is built from real elevation data and lit in Blender (Cycles) the way the reference is: rough
-matt paper, the land standing up from the sea like a cut-out so every coast and mountain throws a long
+The map is built from real elevation data and lit in Blender (Cycles) like a photographed tabletop
+model: rough matt paper, the land standing up from the sea like a cut-out so every coast and mountain throws a long
 shadow on the water, and the whole sheet crossed by broad soft bands of light and shade.
 
 | | |
 |---|---|
-| `index.html` | the story: scroll to sail, move the mouse to lean the view, "Explore the map" to orbit freely |
+| `index.html` | the story: scroll to sail, move the mouse to lean the view, "Explore the map" to move and zoom the map by hand |
 | `story/scenes.js` | what is acted out at each stop, and which line of the text goes with it |
 | `story/kit.js` | the small props built in the page: fire, smoke, reeds, shields, the gangplank |
 | `tools/build_figures.py` | sculpts the people, animals, trees and rocks into `web/figures.bin` |
-| `renders/voyage.png` | the whole road from straight above, with the route and the ship |
-| `renders/georgia.png` | Georgia from straight above, the Argo arrived |
-| `renders/straits.png`, `pontus.png`, `colchis.png` | angled close-ups with a shallow depth of field |
-| `renders/earlier-georgia-only/` | the stills of the first version, before the map was widened to Greece |
+| `tools/` | everything that builds the map, the ship and the figures (see Rebuilding) |
+| `web/` | what the page loads: the baked sheet, the heights, the ship, the figures, the fonts, three.js |
 
 ## Opening the story
 
 Browsers will not read the map files from a double-clicked page, so serve the folder:
 
 ```sh
-cd world-map-realistic
+git clone https://github.com/bumbeishvili/argo.git
+cd argo
 python3 -m http.server 8000        # then open http://localhost:8000/
 ```
 
+Nothing has to be built or installed for this: the page is plain files, and everything it loads is in
+`web/`. Any static host serves it as it is (on GitHub: Settings, Pages, deploy from the `main` branch,
+folder `/`). The first load fetches about 50 MB, most of it the baked sheet. While it comes the page shows
+how far it has got, in per cent, and one short line at a time of how the Fleece came to be in Colchis.
+
+"Explore the map" leaves the story for a free look: drag to move the map, scroll (or pinch) to zoom on the
+spot under the cursor, double-click to come closer. North stays up; there is no turning.
+
 The page computes almost no light of its own. Cycles renders the whole sheet once from straight above
 (`web/lit.jpg`, 11,264 px wide) and the page lays that picture back over the relief, so what you look at
-is the render. Per frame it adds only the ship (lit with the same sun, fill and tone curve as the bake,
-in whatever shade the sea has where she is), the shadow she throws on the sheet, the red line of the road
-sailed so far, the figures of the scene on stage, and the lens blur. While anything moves the page draws
-at about two-thirds size to stay smooth, and redraws at full size the moment it rests. A machine that
-cannot hold the full-size picture while a scene plays keeps to the lighter one.
+is the render. Per frame it adds only the ship, the figures of the scene on stage, the shadows they
+throw on the sheet, the red line of the road sailed so far, and the lens blur. Ship and figures are lit
+with the same sun, fill and tone curve as the bake. A small picture, `web/shade.png`, tells them how much
+of that sun reaches the place where they stand: how much the shade card lets through there, and the
+height at which the sun clears the mountains to the south-east. So a figure in a valley's shadow is in
+shadow, a tall rock rises out of it into the light, and nothing throws a shadow where the sheet is
+already dark.
+
+Everything that stands on the sheet throws a shadow on it. The ship and the pieces of the scene on stage
+are drawn once more as the sun sees them, and the ground, the lettering and the pieces themselves look
+that picture up; a shadow is soft in proportion to its distance from what casts it, and as dark as the
+bake would have made it (the ground's colour is taken back through the bake's tone curve, relit, and
+brought forward again). A second picture, taken from straight above, gives the soft shade close round
+a hull, a foot or a furnace where the thing hides part of the sky. Both pictures keep to a fixed grid
+and are read with a smooth filter, so shadows do not flicker or crawl while figures walk or the view
+moves. While anything moves the page draws at about two-thirds size to stay smooth, and redraws
+at full size the moment it rests. A machine that cannot hold the full-size picture while a scene plays
+keeps to the lighter one.
 
 ## Rebuilding
+
+Only needed to change the map itself. It takes Python 3 with numpy, scipy and Pillow, Blender 4 for the
+light, and (for the names on the sheet) two fonts that come with macOS, DIN Condensed and Avenir Next
+Condensed; other fonts can be set at the top of `tools/build_maps.py`. The working folders `data/`,
+`build/` and `renders/` are made by these steps and are not in the repository.
 
 ```sh
 B=/Applications/Blender.app/Contents/MacOS/Blender
@@ -54,7 +74,7 @@ B=/Applications/Blender.app/Contents/MacOS/Blender
 python3 tools/fetch_data.py        # once: elevation tiles and Natural Earth vectors into data/        (~1 min)
 python3 tools/build_maps.py        # the printed sheet, the names, the heights, the sea route -> build/ (~40 s)
 
-# stills
+# stills, into renders/
 $B -b --factory-startup --python tools/build_scene.py -- --view voyage --width 4480 --samples 160 --step 2
 $B -b --factory-startup --python tools/build_scene.py -- --view georgia --width 3840 --samples 160 --step 2
 $B -b --factory-startup --python tools/build_scene.py -- --view straits,pontus,colchis --width 1600 --samples 192 --step 2
@@ -62,8 +82,9 @@ $B -b --factory-startup --python tools/build_scene.py -- --view straits,pontus,c
 # the story page: the ship, then the baked light, then pack both for the page
 $B -b --factory-startup --python tools/build_ship.py                                               # a few seconds
 $B -b --factory-startup --python tools/build_scene.py -- --bake 11264 --tiles 3 --samples 64 --step 2   # ~25 min
-python3 tools/build_figures.py     # the people, animals, trees and rocks of the scenes                  (~1.5 min)
-python3 tools/build_web.py         # add --story to rewrite only map.json after editing voyage.py
+python3 tools/build_figures.py     # the people, animals, trees and rocks of the scenes                  (~2 min)
+python3 tools/build_web.py         # --story: only map.json again, after editing voyage.py
+                                   # --shade: only the sun map (web/shade.png) again
 
 node tools/shoot.mjs               # optional: a screenshot of every stop into renders/live/, and the redraw speed
 ```
@@ -83,7 +104,7 @@ For a quick look while changing things: `--width 1000 --samples 48 --step 4` ren
 | What happens at a stop, and when each line of text shows | `story/scenes.js` | nothing |
 | A figure's build, clothes or colours; a new figure | `tools/build_figures.py` (the `cast()` table at the end) | `build_figures.py` |
 | The typeface | the `@font-face` rules at the top of `index.html`, files in `web/fonts/` | nothing |
-| How fast the story scrolls, how far the mouse leans the view | the constants at the top of the script in `index.html` | nothing |
+| How fast the story scrolls, how far the mouse leans the view, how strong the lens blur is (`LENS`), how "Explore the map" behaves (`ROAM`) | the constants at the top of the script in `index.html` | nothing |
 | The area covered | `REGION` in `tools/mapcfg.py` | everything, from `fetch_data.py` |
 
 `build_maps.py` also writes `build/preview_flat.jpg`, the whole sheet with no light on it but with names
@@ -112,11 +133,23 @@ After any change to the sheet or the light, the page needs its bake redone (the 
 - **The ship** is a fifty-oared galley built from numbers in `tools/ship.py`: a waterline model, as if cut
   to stand on a tabletop map. It is 46 km long on the sheet; the real Argo would be invisible.
 - **The figures** are sculpted in `tools/build_figures.py` from rounded forms that melt into each other
-  (limbs, chest, folds of cloth), so a body is one skin and not stacked parts. The tool also works out,
-  for every vertex, how much sky it sees, which gives the soft shade under arms, in folds and near the
-  ground. In the page they are lit by the bake's own sun and stand in the shade the sheet has there, and
-  they throw shadows. A person is 7.5 km tall on the sheet, about twice the Argo's rowers. Legs and
-  arms swing in step with the ground covered. Between ship and shore the crew walk a gangplank.
+  (limbs, chest, folds of cloth), so a body is one skin and not stacked parts. They are meant to look
+  like small models of pale clay standing on the sheet, washed with the sheet's own inks: its red, its
+  dark ink, the olive of its land, a little ochre and gold. Rocks, islets and Prometheus's crag are cut
+  like the relief itself, with sharp crests and gullies, and take the land's tints at their height. The
+  tool also works out, for every vertex, how much sky it sees, which gives the soft shade under arms, in
+  folds and near the ground. A person is 7.5 km tall on the sheet, about twice the Argo's rowers.
+- **The forges of the Chalybes** show how a set piece is put together: a furnace of clay with a stone
+  footing, its mouth and throat lit by the fire inside, two pot bellows, an anvil stone with the bloom
+  on it, and a levelled yard that all of it stands on, so that nothing is half sunk in the rough land.
+  One man works the bellows; the smith's hammer comes down on the bloom itself.
+- **How they move**: legs swing in step with the ground covered, and each arm turns at the shoulder, so
+  a figure can point, greet, strike, carry, lift a shield or let a sword hang. Every movement in a scene
+  is one of those and belongs to the line of the tale beside it; nothing hops, sways or shakes to look
+  alive. The dead fall once and lie still.
+- **Ship and shore**: at a stop where the crew land, the ship is brought in until her side is a few
+  kilometres off the ground, and a gangplank is laid from the rail to the nearest dry spot. It is there
+  only while she lies in that berth. The lens keeps the ship and the figures of the scene sharp.
 - **The sheet is about two thirds as tall as it is wide** (latitude 34.3 to 47.5), more than the story
   needs. That is on purpose: no view, in the story or in "Explore the map", may show the edge of the
   sheet or anything beside it, and the closing view has to hold the whole road and all of Georgia at
@@ -147,4 +180,4 @@ is the king's daughter who knows the healing plants and helps Jason.
 - three.js (MIT) is vendored in `web/vendor/` so the page works offline.
 - IM Fell types by Igino Marini (SIL Open Font License), in `web/fonts/`.
 
-`data/` and `build/` are ignored by git and can be regenerated; `renders/` and `web/` are the results.
+`data/`, `build/` and `renders/` are ignored by git and can be regenerated; `web/` is the result the page runs on.

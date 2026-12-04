@@ -8,12 +8,15 @@ Run after `build_scene.py -- --bake N`:
   web/names.png     the lettering as Cycles lit it, transparent elsewhere
   web/terrain.bin   ground heights for the browser's mesh (uint16, decimetres, row 0 = north)
   web/sheet.bin     heights of the surface the lettering lies on
-  web/shade.png     how much of the sun reaches the sea, everywhere (small): the ship and her shadow follow it
+  web/shade.png     the sun, everywhere (small): red = how much of it reaches the ground or the sea; green = the height
+                    at which it clears the relief; blue = how much the shade card lets through. The ship, the figures
+                    and their shadows follow it, so they stand in the same light as the ground around them.
   web/colchis.png   where Colchis lies (small): the land the page turns to gold when the Argo arrives
   web/map.json      sizes, scales, the light, the Argo's road and the story told along it
 (web/ship.bin comes from build_ship.py.)
 
   python3 tools/build_web.py --story     only map.json again (after editing voyage.py), keeping the pictures
+  python3 tools/build_web.py --shade     only shade.png again (and the light in map.json), from the pictures already there
 """
 import heapq
 import json
@@ -60,8 +63,6 @@ def light(lit, sea):
     y = ndimage.gaussian_filter(y[tuple(idx)], 1.6)  # land takes the nearest sea's value; then smooth the paper grain away
     back = lambda v: np.interp(v, tone, 0.18 * 2.0 ** stops)  # display value -> light
     lo, hi = back(float(np.percentile(y[water], 0.5))), back(float(np.percentile(y[water], 99.5)))  # sea in full shade, sea in full sun
-    vis = np.clip((back(y) - lo) / (hi - lo), 0.0, 1.0)
-    Image.fromarray((vis * 255).round().astype(np.uint8)).save(os.path.join(WEB, "shade.png"))
     # The card that makes the shade pattern also dims the fill light under it, and the paper's grain takes
     # a little off the sun, so the two lights are scaled to what the baked sea actually shows.
     lum = lambda c: float(np.asarray(c) @ (0.2126, 0.7152, 0.0722))
@@ -71,6 +72,64 @@ def light(lit, sea):
     print(f"light: fill x{sky_k:.2f}, sun x{sun_k:.2f} to match the bake; flat paper in sun {np.round(flat_lit * 255)}, in shade {np.round(flat_shade * 255)}")
     return dict(sun=sun, sun_e=sun_e.tolist(), sky=sky.tolist(), paper=paper.tolist(), shade_k=(flat_shade / flat_lit).tolist(),
                 tone=[round(float(v), 4) for v in tone], tone_stops=[-10.0, 6.5])
+
+
+CLEAR_MAX = 0.04  # model metres: the green channel of shade.png runs from the sea up to here
+
+
+def sun_map(lit, ground, sea, cell, z_per_dm, L, width=1536):
+    """web/shade.png. The baked ground already shows where the sun falls; what stands on it must be told.
+    Two things keep the sun off a place: the relief between it and the low sun, which is worked out here from
+    the heights (and which a tall thing can stand clear of), and the shade card, whose soft pools are read back
+    from the baked picture: from the open sea first, where the paper is plain and flat, and from level open
+    ground where the sea is far."""
+    az, el = np.radians(K.SUN_AZIMUTH), np.radians(K.SUN_ELEVATION)
+    y = ground.astype(np.float32) * np.float32(z_per_dm)
+    ny, nx = y.shape
+    # the height at which the sun comes into view: walk towards it, and keep the highest sight line
+    drow, dcol = -np.cos(az), np.sin(az)                                        # row 0 is north
+    clear = y.copy()
+    steps = int(np.ceil(float(y.max()) / np.tan(el) / cell)) + 2
+    for k in range(1, steps):
+        clear = np.maximum(clear, ndimage.shift(y, (-k * drow, -k * dcol), order=1, mode="constant", cval=0.0) - np.float32(k * cell * np.tan(el)))
+    under = clear - y                                                           # how deep in the relief's shadow the ground lies
+    open_ = 1.0 - np.clip((under - 0.0002) / 0.0014, 0.0, 1.0)
+    open_ = open_ * open_ * (3 - 2 * open_)
+
+    # the card: the light the bake shows on open ground, over what plain sun on that ground would give
+    w = 1024
+    hgt = round(w * ny / nx)
+    small = lambda a: np.asarray(Image.fromarray(a.astype(np.float32)).resize((w, hgt), Image.BOX), np.float64)
+    tone = np.asarray(Image.open(os.path.join(BUILD, "bake", "tone.png")).convert("RGB"), np.float64)[0, :, 0] / 255.0
+    back = lambda v: np.interp(v, tone, 0.18 * 2.0 ** np.linspace(-10.0, 6.5, len(tone)))
+    lum = lambda c: np.asarray(c, np.float64) @ (0.2126, 0.7152, 0.0722)
+    got = lum(back(np.asarray(lit.resize((w, hgt), Image.BOX), np.float64) / 255.0))
+    albedo = Image.open(os.path.join(BUILD, "albedo.jpg")).convert("RGB").resize((w, hgt), Image.BOX)
+    paint = np.maximum(lum(lin(np.asarray(albedo, np.float64) / 255.0)), 1e-3)
+    ys, water = small(y), small(sea)
+    gy, gx = np.gradient(ys, cell * nx / w)
+    n = np.stack([-gx, gy, np.ones_like(ys)], -1)                               # east, north, up
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    ndl = n @ np.asarray(L["sun"])
+    sun = np.clip((got / paint - lum(L["sky"])) / (lum(L["sun_e"]) * np.maximum(ndl, 0.05)), 0.0, 1.5)
+    lit_ = small(under) < 0.00005
+    at_sea = ndimage.binary_erosion((water > 0.999) & lit_, iterations=3)
+    ashore = ndimage.binary_erosion((water < 0.001) & lit_ & (np.abs(ndl - np.sin(el)) < 0.03), iterations=1)
+    weight = at_sea * 1.0 + ashore * 0.25                                       # the sea is the surer witness
+    for sigma in (6, 16, 45):                                                   # where no open ground is near, look further
+        a, b = ndimage.gaussian_filter(sun * weight, sigma), ndimage.gaussian_filter(weight, sigma)
+        est = a / np.maximum(b, 1e-6)
+        field = est if sigma == 6 else np.where(have > 0.05, field, est)
+        have = b if sigma == 6 else np.maximum(have, b)
+    card = np.clip(ndimage.gaussian_filter(field, 4), 0.0, 1.0)
+
+    size = (width, round(width * ny / nx))
+    out = lambda a: np.asarray(Image.fromarray(a.astype(np.float32)).resize(size, Image.BOX if a.shape[1] > width else Image.BICUBIC), np.float64)
+    card = np.clip(out(card), 0, 1)
+    rgb = np.stack([card * out(open_), np.clip(out(clear) / CLEAR_MAX, 0, 1), card], -1)
+    Image.fromarray((np.clip(rgb, 0, 1) * 255).round().astype(np.uint8)).save(os.path.join(WEB, "shade.png"), optimize=True)
+    print(f"shade.png {size}: open ground {open_.mean():.2f}, the card lets through {card.mean():.2f} (least {card.min():.2f})")
+    return dict(clear=CLEAR_MAX)
 
 
 def story(meta, h, z_per_dm):
@@ -239,6 +298,17 @@ def main():
         print("map.json rewritten")
         return
 
+    ny, nx = dh // WEB_STEP, dw // WEB_STEP
+    ground = h[:ny * WEB_STEP, :nx * WEB_STEP].reshape(ny, WEB_STEP, nx, WEB_STEP).mean(axis=(1, 3))
+    water = (h[:ny * WEB_STEP, :nx * WEB_STEP] == 0).reshape(ny, WEB_STEP, nx, WEB_STEP).mean(axis=(1, 3))
+    if "--shade" in sys.argv:  # only the sun map: the pictures and the light read from them are kept
+        with open(os.path.join(WEB, "map.json")) as f:
+            out = json.load(f)
+        out["light"].update(sun_map(Image.open(os.path.join(WEB, "lit.jpg")), ground, water, WEB_STEP * upp, z_per_dm, out["light"]))
+        with open(os.path.join(WEB, "map.json"), "w") as f:
+            json.dump(out, f, separators=(",", ":"))
+        return
+
     with open(os.path.join(BUILD, "bake", "plan.json")) as f:
         plan = json.load(f)
     lit = join(plan, "ground", 3)
@@ -246,8 +316,6 @@ def main():
     join(plan, "names", 4).save(os.path.join(WEB, "names.png"), compress_level=6)
     print("textures", lit.size)
 
-    ny, nx = dh // WEB_STEP, dw // WEB_STEP
-    ground = h[:ny * WEB_STEP, :nx * WEB_STEP].reshape(ny, WEB_STEP, nx, WEB_STEP).mean(axis=(1, 3))
     ground.round().astype("<u2").tofile(os.path.join(WEB, "terrain.bin"))
     thin = 4  # the lettering surface is smooth, so the browser needs only every 4th cell of it
     sheet = np.ascontiguousarray(np.load(os.path.join(BUILD, "label_sheet_dm.npy"))[thin // 2::thin, thin // 2::thin])
@@ -260,6 +328,7 @@ def main():
         lit=list(lit.size), light=light(lit, h == 0), ship=dict(length=V.SHIP_KM / KM_PER_UNIT), route=road, story=tale,
         rivers=colchis(meta, h),
     )
+    out["light"].update(sun_map(lit, ground, water, WEB_STEP * upp, z_per_dm, out["light"]))
     with open(os.path.join(WEB, "map.json"), "w") as f:
         json.dump(out, f, separators=(",", ":"))
     for n in sorted(os.listdir(WEB)):

@@ -1,0 +1,117 @@
+/* The page round the map, for every story (engine.js builds its parts). */
+/* The stories are set in the Fell types, cut for the Oxford press in the 1670s (Igino Marini's revival; engine/fonts, OFL). */
+@font-face { font-family: "Fell"; src: url("fonts/IMFeENrm28P.ttf") format("truetype"); }
+@font-face { font-family: "Fell"; font-style: italic; src: url("fonts/IMFeENit28P.ttf") format("truetype"); }
+@font-face { font-family: "Fell SC"; src: url("fonts/IMFeENsc28P.ttf") format("truetype"); }
+@font-face { font-family: "Fell Display"; src: url("fonts/IMFELLDoublePica-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Fell Display"; font-style: italic; src: url("fonts/IMFELLDoublePica-Italic.ttf") format("truetype"); }
+:root { color-scheme: dark; --ink: #f1ede3; --dim: rgba(241, 237, 227, .74); --past: rgba(241, 237, 227, .88); --red: #e89a7e;
+        --text: "Fell", "Hoefler Text", Baskerville, serif; --caps: "Fell SC", "Hoefler Text", Baskerville, serif; --display: "Fell Display", "Fell", "Hoefler Text", Baskerville, serif; }
+html { background: #141311; scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
+body { margin: 0; font: 400 17px/1.4 var(--text); font-synthesis: none; color: var(--ink); -webkit-font-smoothing: antialiased; }
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.explore #c { pointer-events: auto; touch-action: none; cursor: grab; }
+.explore #c.held { cursor: grabbing; }
+#scroll { width: 1px; }                      /* its height is the length of the story */
+
+/* the words: a heading over the place the story has reached, and the tale, each line beside whoever it is about */
+#words { position: fixed; inset: 0; overflow: hidden; pointer-events: none; transition: opacity .35s; }
+#head, #cap li { position: absolute; left: 0; top: 0; margin: 0; will-change: transform; }
+#head::before, #cap li::before { content: ""; position: absolute; z-index: -1; inset: -4px -26px; border-radius: 60px; background: rgba(15, 13, 11, .13); filter: blur(16px); }
+#head { padding: 8px 30px 10px; text-align: center; white-space: nowrap; opacity: 0; transition: opacity .3s ease;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .8), 0 0 4px rgba(0, 0, 0, .65), 0 0 22px rgba(0, 0, 0, .5); }
+#head.on { opacity: 1; transition: opacity .5s ease; }
+#head h1, #head h2 { margin: 0; font: 400 clamp(36px, 4.3vw, 62px)/1.05 var(--display); }
+#head h1 { font-size: clamp(42px, 6vw, 90px); line-height: 1.0; }
+#head hr { width: 64px; height: 1px; margin: 9px auto 7px; border: 0; background: rgba(241, 237, 227, .55); }
+#head .today { font: italic 400 18px/1.2 var(--text); color: var(--dim); }
+#head.on h1, #head.on h2 { animation: name 1s cubic-bezier(.2, .7, .2, 1) .08s both; }
+#head.on hr { animation: rule .8s cubic-bezier(.2, .7, .2, 1) .35s both; }
+#head.on .today { animation: rise .7s ease .5s both; }
+@keyframes rise { from { opacity: 0; transform: translateY(7px); } }
+@keyframes name { from { opacity: 0; transform: translateY(10px) scale(1.07); filter: blur(9px); } }
+@keyframes rule { from { transform: scaleX(0); } }
+/* a line stays where it was told, with its number before it; the one being told is the brightest */
+#cap { margin: 0; padding: 0; list-style: none; }
+#cap li { width: max-content; max-width: min(340px, 80vw); padding: 2px 0 2px 1.15em; font: 400 20px/1.32 var(--text); color: var(--past);
+          text-wrap: pretty; text-shadow: 0 1px 2px rgba(0, 0, 0, .7), 0 0 12px rgba(0, 0, 0, .5); opacity: 0; transition: opacity .25s, color .6s; }
+#cap li.on { opacity: 1; }
+#cap li.now { color: var(--ink); }
+#cap li b { position: absolute; left: 0; font: 400 .9em/1.47 "Times New Roman", Times, serif; color: var(--ink); }      /* the Fell figure one is a small capital I, which reads as a letter before a sentence */
+#cap li span { display: inline-block; opacity: 0; transform: translateY(6px); }
+#cap li.on span { animation: word .5s cubic-bezier(.2, .7, .2, 1) forwards; animation-delay: calc(var(--k) * 45ms); }
+@keyframes word { to { opacity: 1; transform: none; } }
+#lead { position: absolute; inset: 0; width: 100%; height: 100%; }
+#lead g { opacity: 0; transition: opacity .3s; }
+#lead g.on { opacity: .5; }
+#lead g.on.now { opacity: 1; }
+#lead line { stroke: rgba(241, 237, 227, .9); stroke-width: 1.1; }
+#lead line.under { stroke: rgba(0, 0, 0, .42); stroke-width: 3.2; stroke-linecap: round; }
+#go { position: fixed; left: 50%; bottom: clamp(20px, 7vh, 70px); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px;
+      font: 400 17px/1 var(--caps); letter-spacing: .14em; text-indent: .14em; color: var(--ink); text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+      opacity: 0; transition: opacity .5s; pointer-events: none; }
+#go.on { opacity: .95; }
+#go::before { content: ""; position: absolute; z-index: -1; inset: -12px -36px; border-radius: 60px; background: rgba(15, 13, 11, .22); filter: blur(14px); }    /* so that it reads on the pale sea too */
+#go:not(.first) .first, #go.first .next { display: none; }
+/* the mark under the words: an arrowhead that points down the page and nods that way */
+#go i { order: 2; animation: nod 1.7s ease-in-out infinite; }
+#go i::before { content: ""; display: block; width: 10px; height: 10px; border: solid var(--ink); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+@keyframes nod { 0%, 100% { transform: translateY(-4px); opacity: .5; } 50% { transform: translateY(4px); opacity: 1; } }
+/* where you are: a rule down the right edge, with a tick for each stop */
+#rail { position: fixed; right: clamp(14px, 2.4vw, 30px); top: 50%; height: min(64vh, 520px); width: 22px; transform: translateY(-50%);
+        opacity: 0; transition: opacity .6s .3s; }
+.ready #rail { opacity: 1; }
+#rail::before, #rail .fill { content: ""; position: absolute; left: 10px; top: 0; width: 2px; border-radius: 2px; }
+#rail::before { height: 100%; background: rgba(241, 237, 227, .22); }
+#rail .fill { height: 100%; background: var(--ink); transform-origin: top; transform: scaleY(0); }
+#rail button { all: unset; position: absolute; left: 0; width: 22px; height: 22px; margin-top: -11px; cursor: pointer; }
+#rail button::before { content: ""; position: absolute; left: 3px; top: 10px; width: 8px; height: 2px; background: rgba(241, 237, 227, .45); transition: background .25s, width .25s, left .25s; }
+#rail button.past::before { background: var(--ink); }
+#rail button.now::before { background: var(--red); left: -5px; width: 16px; }
+#rail button span { position: absolute; right: 30px; top: 50%; transform: translateY(-50%); white-space: nowrap; padding: 4px 9px; border-radius: 6px; background: rgba(20, 18, 16, .82);
+        font: 400 14px/1.1 var(--caps); letter-spacing: .06em; opacity: 0; transition: opacity .2s; pointer-events: none; }
+#rail button:hover span, #rail button:focus-visible span { opacity: 1; }
+#rail button:focus-visible::before { background: #fff; left: -5px; width: 16px; }
+
+#mode { all: unset; position: fixed; right: clamp(14px, 2.4vw, 30px); bottom: clamp(18px, 4vh, 34px); padding: 8px 15px; border-radius: 999px; cursor: pointer;
+        font: 400 15px/1 var(--caps); letter-spacing: .08em; color: #cfcabe; background: rgba(20, 18, 16, .80); box-shadow: 0 0 0 1px rgba(255, 255, 255, .09);
+        opacity: 0; transition: opacity .6s .3s, color .2s, background .2s; }
+.ready #mode { opacity: 1; }
+#mode:hover { color: #fff; background: rgba(40, 37, 33, .92); }
+#mode:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
+.explore #words, .explore #go, .explore #rail { opacity: 0 !important; pointer-events: none; }
+.whole #rail { opacity: .0 !important; pointer-events: none; }      /* the closing view is all map: nothing stands over it */
+.hint { position: fixed; left: 50%; bottom: clamp(18px, 4vh, 34px); transform: translateX(-50%); padding: 8px 15px; border-radius: 999px; background: rgba(20, 18, 16, .80);
+        font: italic 400 15px/1 var(--text); color: var(--dim); opacity: 0; transition: opacity .4s; pointer-events: none; white-space: nowrap; }
+.explore .hint { opacity: 1; }
+
+/* while the map loads: how far it has come, and something to read meanwhile */
+#msg { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; text-align: center; overflow-y: auto; overscroll-behavior: contain;
+       font: italic 400 17px/1.6 var(--text); color: #9c978b; transition: opacity .6s; padding: 28px 24px; line-height: 2; background: #141311; }
+#msg code { text-transform: none; letter-spacing: 0; font: 12px ui-monospace, Menlo, monospace; color: #e9e5db; }
+.ready #msg { opacity: 0; pointer-events: none; }
+#msg .wait { width: min(30em, 100%); }
+#tale { display: grid; place-items: center; min-height: 2.7em; margin: 0 0 18px; font: 400 clamp(22px, 2.5vw, 30px)/1.3 var(--display); color: var(--ink); transition: opacity .35s; }
+#tale.out { opacity: 0; }
+#load { margin: 0 auto; width: min(22em, 100%); }
+#load .bar { height: 2px; background: rgba(241, 237, 227, .14); }
+#load .bar i { display: block; height: 100%; background: var(--red); transform-origin: 0 50%; transform: scaleX(0); transition: transform .3s linear; }
+#load .line { display: flex; justify-content: space-between; align-items: center; min-height: 34px; margin-top: 10px; font: italic 400 16px/1.3 var(--text); color: #9c978b; }
+#pct { font-style: normal; font-variant-numeric: tabular-nums; color: var(--ink); }
+@media (max-width: 640px) {
+  body { font-size: 14px; }
+  #cap li { font-size: 18px; max-width: 88vw; }
+  #rail { display: none; }
+  #mode { top: 12px; bottom: auto; right: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { #head.on * , #cap li span, #go i { animation: none !important; opacity: 1; transform: none; } }
+
+/* the way back to the list of stories: small, in the corner the rail and the button leave free */
+.home { position: fixed; left: clamp(14px, 2.4vw, 30px); top: clamp(12px, 2.4vh, 24px); z-index: 1; padding: 6px 12px; border-radius: 999px;
+        font: 400 14px/1 var(--caps); letter-spacing: .08em; color: #cfcabe; text-decoration: none; background: rgba(20, 18, 16, .55);
+        opacity: 0; transition: opacity .6s .3s, color .2s, background .2s; }
+.ready .home { opacity: .85; }
+.home:hover { color: #fff; background: rgba(40, 37, 33, .92); }
+.home:focus-visible { outline: 2px solid var(--ink); }
+.explore .home { opacity: 0; pointer-events: none; }

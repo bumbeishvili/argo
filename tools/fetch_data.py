@@ -1,4 +1,6 @@
-"""Download everything the map is built from. Safe to rerun: existing files are kept.
+"""Download everything a story's map is built from. Safe to rerun: existing files are kept.
+
+  python3 tools/fetch_data.py <story>
 
   elevation  Mapzen "terrarium" tiles on AWS Open Data (SRTM underneath, about 225 m per pixel at zoom 9)
   vectors    Natural Earth 1:10m (public domain): countries, rivers, lakes, roads, towns
@@ -9,18 +11,17 @@ import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from mapcfg import DATA, REGION, ZOOM, tile_range
+from mapcfg import DATA, REGION, RIVERS, ZOOM, tile_range
 
 NE = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/"
 NE_FILES = [
     "ne_10m_admin_0_countries.geojson",
     "ne_10m_admin_0_disputed_areas.geojson",
-    "ne_10m_rivers_lake_centerlines.geojson",
-    "ne_10m_rivers_europe.geojson",
     "ne_10m_lakes.geojson",
     "ne_10m_roads.geojson",
     "ne_10m_populated_places_simple.geojson",
     "ne_10m_admin_0_boundary_lines_land.geojson",
+    *(name + ".geojson" for name in RIVERS),
 ]
 TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 

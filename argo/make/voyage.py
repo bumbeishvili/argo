@@ -23,6 +23,18 @@ TITLE = "The Voyage of the Argo"
 INTRO = ["In the Greek myth, Jason sails from Iolcus to Colchis to bring back the Golden Fleece.",
          "Colchis lay at the eastern end of the Black Sea, in what is now western Georgia."]
 
+# One short line at a time while the map loads: how the Fleece came to be in Colchis
+LOADING = ["The Golden Fleece hangs on an oak in Colchis.", "A flying ram once carried Phrixus there from Greece.",
+           "His sister Helle fell into the strait below.", "It is called the Hellespont after her.",
+           "Phrixus gave the ram's fleece to King Aeëtes.", "A dragon that never sleeps guards it.",
+           "In Iolcus, King Pelias sends Jason to fetch it.", "Jason builds the Argo and gathers a crew."]
+HINT = "Scroll to follow the voyage"
+RAIL = "Stops of the voyage"
+# The closing view: its heading, where the heading stands, and its second line ({km}: the road's length, rounded to 50)
+CLOSE = dict(name="The road to Colchis", head=(33.4, 37.85), today="about {km} km by sea, from Iolcus to the Phasis")
+# Colchis turns to gold when the Argo reaches the Phasis: web/colchis.png says where it lies (build_web.py makes it)
+GOLD = dict(picture="colchis.png", stop="Phasis")
+
 STOPS = [
     dict(name="Iolcus", today="Volos, Greece", place=(22.95, 39.37), anchor=(23.02, 39.21),
          label=("stop_pale", 176, 1.3, 40, 2.0, "stop"), cam=(24, 42, 0.22), look=(22.90, 39.36),
@@ -93,6 +105,6 @@ OUTRO = dict(
 )
 
 # The closing view pulls back until the whole road and all of this are in the picture: Georgia, west, south, east, north.
-GEORGIA_BOX = (39.98, 41.05, 46.74, 43.59)
+HOME_BOX = (39.98, 41.05, 46.74, 43.59)
 
 SHIP_KM = 46.0  # length of the model ship on the sheet, in kilometres of ground (the real Argo would be invisible)

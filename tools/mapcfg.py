@@ -1,28 +1,35 @@
 """Shared geometry of the map: the region, the projection, and where files live.
 
-Everything is in Web Mercator, the projection the elevation tiles already come in.
-Over 34-47 N the scale changes by about 20 % from bottom to top, which the eye hardly catches.
+The region and its scale are the story's own (<story>/make/region.py); see story.py for how a story is chosen.
+Everything is in Web Mercator, the projection the elevation tiles already come in. Over a dozen degrees
+of latitude the scale changes by about 20 % from bottom to top, which the eye hardly catches.
 """
 import math
-import os
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.path.join(ROOT, "data")
-BUILD = os.path.join(ROOT, "build")
-RENDERS = os.path.join(ROOT, "renders")
+import story
+from story import BUILD, DATA, RENDERS, ROOT, WEB  # noqa: F401 - handed on to the tools
 
-# The slab that gets modelled (lon west, lat south, lon east, lat north): the whole of the Argo's road,
-# from Thessaly in Greece across the Aegean, the straits and the Black Sea to Georgia. It reaches well
-# north and south of the road on purpose: the sheet has to be about two thirds as tall as it is wide,
-# so that a window can hold the whole road from side to side without looking past the sheet's edge.
-REGION = (21.2, 34.4, 47.6, 47.4)
-ZOOM = 9
+import region as R  # noqa: E402 - the story's own, found once story is imported
+
+REGION = R.REGION
+ZOOM = R.ZOOM
+GRATICULE_DEG = R.GRATICULE_DEG
+REF_LAT = R.REF_LAT
+SUBJECT = R.SUBJECT
+STRAITS = getattr(R, "STRAITS", [])
+LAKES = getattr(R, "LAKES", [])  # waters that are not in Natural Earth (see build_maps.put_lakes)
+RIVERS = getattr(R, "RIVERS", ("ne_10m_rivers_lake_centerlines",))
+ROADS = getattr(R, "ROADS", None)
 TILE = 256
-GRATICULE_DEG = 2  # a line of longitude and of latitude every so many degrees
+
+# The tools were tuned on elevation tiles of zoom 9. A story on finer tiles has FINE times as many pixels to
+# the kilometre, and every size that is given in pixels of ground is multiplied by it.
+FINE = 2 ** (ZOOM - 9)
+TEX_SCALE = getattr(R, "TEX_SCALE", 1.68)  # pixels of the printed sheet per elevation pixel
+WEB_STEP = getattr(R, "WEB_STEP", 4 * FINE)  # the page's ground mesh uses every so many elevation pixels (about 900 m)
 
 # Scene scale: the map is modelled as a tabletop object, 1 Blender metre = 1000 km on the ground,
 # so the whole sheet is about 2.2 m wide and a real lens gives real close-up blur.
-REF_LAT = 42.2
 KM_PER_UNIT = 1000.0
 
 

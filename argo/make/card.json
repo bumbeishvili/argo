@@ -1,0 +1,10 @@
+{
+  "shots": [
+    { "from": 0, "to": "Iolcus", "secs": 2.6 },
+    { "from": "Iolcus", "to": "Iolcus", "secs": 1.0 },
+    { "from": 4.4, "to": 5.45, "secs": 3.2 },
+    { "from": 8.5, "to": "Phasis", "secs": 2.8 },
+    { "from": "Phasis", "to": "Aia", "secs": 2.4 }
+  ],
+  "poster": [4, 0.7]
+}

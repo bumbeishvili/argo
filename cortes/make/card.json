@@ -1,0 +1,9 @@
+{
+  "shots": [
+    { "from": 0, "to": "Cape San Antonio", "secs": 2.6 },
+    { "at": "Potonchán", "clock": [9.2, 12.2], "secs": 3.0 },
+    { "from": 5.2, "to": "Tlaxcala", "secs": 2.8 },
+    { "at": "Tenochtitlan", "clock": [6.5, 11.0], "secs": 3.0 }
+  ],
+  "poster": [1, 0.6]
+}

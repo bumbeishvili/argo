@@ -1,8 +1,15 @@
-"""The Argo for Blender and for the page. Run with Blender:
+"""A story's ship (its make/ship.py) for Blender and for the page. Run with Blender:
 
-  Blender -b --factory-startup --python tools/build_ship.py            writes web/ship.bin and web/ship.json
-  Blender -b --factory-startup --python tools/build_ship.py -- --look  ... and renders renders/ship_look.png,
-                                                                       the model alone on plain paper
+  Blender -b --factory-startup --python tools/build_ship.py -- <story>         writes <story>/web/ship.bin and ship.json
+  Blender -b --factory-startup --python tools/build_ship.py -- <story> --look  ... and renders renders/<story>/ship_look.png,
+                                                                               the model alone on plain paper
+
+A ship module gives build() (the mesh, as plain arrays), pose() (its oars at one moment of the stroke, if it has any),
+and what the page must know of its shape: HULL (the body's stern and bow, half its breadth, how full it is, where the
+stem cuts the water), sheer(x) (the height of the rail), SAILS (for each sail that fills: the height of its yard, how
+far it hangs, half its breadth, where its mast stands, how far it fills out), MASTS, TOP (the masthead), LOW (the height
+of the ends), and SWEEP and LIFT (the oars' stroke; 0 for a ship under sail alone). In build(), each oar's vertices carry
+its pivot and side (+1, -1) and each sail's carry its number and 2.
 
 The page cannot afford Cycles, so the soft shade that parts of the ship cast on each other (under
 the sail, between the rowers, inside the hull) is worked out here once, per vertex and for both
@@ -20,8 +27,8 @@ from mathutils.bvhtree import BVHTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from mapcfg import RENDERS, WEB  # noqa: E402 - first: it picks the story
 import ship as S  # noqa: E402
-from mapcfg import RENDERS, ROOT  # noqa: E402
 
 
 def lin(c):
@@ -100,15 +107,17 @@ def export():
     to3 = lambda a: np.stack([a[:, 0], a[:, 2], -a[:, 1]], 1)  # ship x fwd, y port, z up -> page x fwd, y up, z starboard
     oar = np.concatenate([to3(m["oar"][:, :3]), m["oar"][:, 3:4]], 1)
     block = np.concatenate([to3(m["v"]), to3(m["n"]), m["c"], m["rough"][:, None], ao, oar], 1).astype("<f4")
-    web = os.path.join(ROOT, "web")
-    os.makedirs(web, exist_ok=True)
-    with open(os.path.join(web, "ship.bin"), "wb") as fh:
+    os.makedirs(WEB, exist_ok=True)
+    with open(os.path.join(WEB, "ship.bin"), "wb") as fh:
         fh.write(block.tobytes())
         fh.write(m["f"].astype("<u4").tobytes())
-    with open(os.path.join(web, "ship.json"), "w") as fh:
+    rail = np.linspace(-0.5, 0.5, 51)
+    with open(os.path.join(WEB, "ship.json"), "w") as fh:
         json.dump(dict(vertices=len(block), triangles=len(m["f"]), floats_per_vertex=block.shape[1],
-                       layout="position 3, normal 3, colour 3 (sRGB), roughness 1, sky seen front/back 2, oar pivot 3 + side 1",
-                       sweep=S.SWEEP, lift=S.LIFT), fh, indent=1)
+                       layout="position 3, normal 3, colour 3 (sRGB), roughness 1, sky seen front/back 2, "
+                              "oar pivot 3 + side 1 (or for a sail: its number, 0, 0, 2)",
+                       sweep=S.SWEEP, lift=S.LIFT, hull=S.HULL, rail=[[round(float(x), 3), round(float(S.sheer(x)), 5)] for x in rail],
+                       sails=S.SAILS, masts=S.MASTS, top=list(S.TOP), low=S.LOW), fh, indent=1)
     print(f"ship: {len(block)} vertices, {len(m['f'])} triangles, sky seen {ao.min():.2f}..{ao.max():.2f} (mean {ao.mean():.2f})")
 
 
@@ -119,7 +128,7 @@ def look():
 
     for ob in list(bpy.data.objects):
         bpy.data.objects.remove(ob, do_unlink=True)
-    ob = make_object("argo", 0.038)
+    ob = make_object("ship", 0.038)
     ob.rotation_euler = (0.0, 0.0, math.radians(20.0))
     me = bpy.data.meshes.new("paper")
     me.from_pydata([(-3, -3, 0), (3, -3, 0), (3, 3, 0), (-3, 3, 0)], [], [(0, 1, 2, 3)])

@@ -1,22 +1,23 @@
 """Build the relief map in Blender and render it with Cycles.
 
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/build_scene.py -- \
-      --view hero --width 1920 --samples 96
+      <story> --view voyage --width 1920 --samples 96
 
-The scene is a tabletop model: the sheet is about 2.2 m wide, the relief a few centimetres tall.
+The scene is a tabletop model: the sheet is about 2 m wide, the relief a few centimetres tall.
 One low sun gives the long terrain shadows; a perforated card far above it (the "gobo") breaks that
 sun into soft pools of light and shade, which is what makes the reference look photographed.
 
 Options after the `--`:
-  --view NAME[,NAME]   which camera(s) to render; see VIEWS in look.py. "all" renders every one.
-                       A view may ask for the Argo somewhere along her road, and for the road in red ink.
+  --view NAME[,NAME]   which camera(s) to render; see VIEWS in the story's look.py. "all" renders every one.
+                       A view may ask for the ship somewhere along her road, and for the road in red ink.
   --width N            output width in pixels (height follows the view's aspect)
   --samples N          Cycles samples per pixel
-  --step N             use every Nth elevation pixel (2 = finest practical on 16 GB, 4 = quick tests)
+  --step N             use every Nth elevation pixel (about 15 million points is the most 16 GB holds: 2 for the
+                       Argo's zoom-9 sheet, 3 for a zoom-10 one; twice that for quick tests)
   --set NAME=VALUE     override any dial in look.py for this run, e.g. --set SUN_ELEVATION=20
   --bake N             instead of camera views: render the whole sheet straight down, N pixels wide,
                        as the lit texture for the browser view (then run build_web.py)
-  --save-blend         also write build/georgia.blend (large)
+  --save-blend         also write build/<story>/scene.blend (large)
 """
 import argparse
 import ast
@@ -32,9 +33,9 @@ from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from mapcfg import BUILD, KM_PER_UNIT, RENDERS, lonlat_to_px  # noqa: E402 - first: it picks the story
 import look as K  # noqa: E402
 import voyage as V  # noqa: E402
-from mapcfg import BUILD, KM_PER_UNIT, RENDERS, lonlat_to_px  # noqa: E402
 
 T0 = time.time()
 
@@ -46,7 +47,7 @@ def log(msg):
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
-    ap.add_argument("--view", default="hero")
+    ap.add_argument("--view", default="voyage")
     ap.add_argument("--width", type=int, default=1920)
     ap.add_argument("--samples", type=int, default=96)
     ap.add_argument("--step", type=int, default=3)
@@ -158,7 +159,7 @@ def sheet_material(wu, hu):
     img.interpolation = "Cubic"
     link(mp.outputs["Vector"], img.inputs["Vector"])
 
-    # the Argo's whole road in red ink, for the stills that ask for it (a switch: 0 = bare sheet)
+    # the whole road in red ink, for the stills that ask for it (a switch: 0 = bare sheet)
     road = N("ShaderNodeTexImage")
     road.image = bpy.data.images.load(os.path.join(BUILD, "route.png"))
     road.extension = "CLIP"
@@ -315,10 +316,11 @@ def build_table():
 # ---------------------------------------------------------------- the ship
 
 def ship_place(meta, frac):
-    """Where the Argo is after `frac` (0..1) of her road: x, y, z in metres of model, and her heading in radians."""
+    """Where the ship is after `frac` (0..1) of her road by sea: x, y, z in metres of model, and her heading in radians."""
     with open(os.path.join(BUILD, "route.json")) as f:
         r = json.load(f)
-    px, km, ride = np.asarray(r["px"]), np.asarray(r["km"]), np.asarray(r["ride_m"])
+    end = r.get("land", len(r["km"]))
+    px, km, ride = np.asarray(r["px"][:end]), np.asarray(r["km"][:end]), np.asarray(r["ride_m"][:end])
     s = float(np.clip(frac, 0.0, 1.0)) * km[-1]
     upp = meta["units_per_px"]
     at = lambda q: ((np.interp(q, km, px[:, 0]) - meta["dem_w"] / 2) * upp, (meta["dem_h"] / 2 - np.interp(q, km, px[:, 1])) * upp)
@@ -498,7 +500,7 @@ def main():
     bpy.context.view_layer.update()
 
     if args.save_blend:
-        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(BUILD, "georgia.blend"))
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(BUILD, "scene.blend"))
     if args.bake:
         bake(args.bake, args.tiles, wu, hu, terrain, names, table)
         return
@@ -508,19 +510,19 @@ def main():
     log("scene built")
     os.makedirs(RENDERS, exist_ok=True)
     sc = bpy.context.scene
-    argo = None
+    ship = None
     for n in views:
         v = K.VIEWS[n]
         road_switch.outputs[0].default_value = 1.0 if v.get("route") else 0.0
         if v.get("ship") is not None:
-            if argo is None:
+            if ship is None:
                 import build_ship
-                argo = build_ship.make_object("argo", V.SHIP_KM / KM_PER_UNIT)
+                ship = build_ship.make_object("ship", V.SHIP_KM / KM_PER_UNIT)
             x, y, z, heading = ship_place(meta, v["ship"])
-            argo.location = (x, y, z)
-            argo.rotation_euler = (0.0, 0.0, heading)
-        if argo is not None:
-            argo.hide_render = v.get("ship") is None
+            ship.location = (x, y, z)
+            ship.rotation_euler = (0.0, 0.0, heading)
+        if ship is not None:
+            ship.hide_render = v.get("ship") is None
         sc.camera = cams[n]
         sc.render.resolution_x = args.width
         sc.render.resolution_y = int(round(args.width / K.VIEWS[n]["aspect"] / 2) * 2)

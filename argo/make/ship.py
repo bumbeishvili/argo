@@ -10,11 +10,13 @@ the page reads, build_scene.py into a Blender mesh.
   axes     x forward (bow +), y to port, z up; the ship is 1 unit long and stands on z = 0
   colour   sRGB 0..1 per vertex
   oar      (pivot x, y, z, side) per vertex: side +1 / -1 for the port / starboard oars, 0 for
-           everything that does not row. pose() swings the oars for a moment of the stroke.
+           everything that does not row; the sail's vertices carry (0, 0, 0, 2), sail number 0. pose() swings
+           the oars for a moment of the stroke.
 """
 import math
 
 import numpy as np
+from shipwright import Parts, normals
 
 OARS = 25  # a side
 X0, X1 = -0.44, 0.40  # the hull proper, stern to bow (posts and ram reach beyond)
@@ -45,70 +47,6 @@ def sheer(x):
     """Height of the rail above the sheet: low amidships, rising to both ends, most at the stern."""
     xi = 2.0 * np.clip((np.asarray(x, float) - X0) / (X1 - X0), 0.0, 1.0) - 1.0
     return 0.047 + 0.026 * np.abs(xi) ** 2.2 + 0.022 * np.clip(-xi, 0.0, 1.0) ** 3
-
-
-class Parts:
-    def __init__(self):
-        self.v, self.f, self.c, self.r, self.o = [], [], [], [], []
-        self.n = 0
-
-    def add(self, verts, tris, colour, rough=0.75, oar=None):
-        verts = np.asarray(verts, np.float64).reshape(-1, 3)
-        k = len(verts)
-        colour = np.asarray(colour, np.float64).reshape(-1, 3)
-        self.v.append(verts)
-        self.f.append(np.asarray(tris, np.int64).reshape(-1, 3) + self.n)
-        self.c.append(np.broadcast_to(colour, (k, 3)) if len(colour) == 1 else colour)
-        self.r.append(np.full(k, rough))
-        self.o.append(np.zeros((k, 4)) if oar is None else np.broadcast_to(np.asarray(oar, np.float64), (k, 4)))
-        self.n += k
-
-    def grid(self, P, colour, flip=False, **kw):
-        """A sheet of quads over points P[i, j]; its front faces dP/di x dP/dj (the other way if flip)."""
-        P = np.asarray(P, np.float64)
-        ni, nj = P.shape[:2]
-        i, j = np.meshgrid(np.arange(ni - 1), np.arange(nj - 1), indexing="ij")
-        a = (i * nj + j).ravel()
-        b, c, d = a + nj, a + 1, a + nj + 1
-        tris = np.concatenate([np.stack([a, c, b], 1), np.stack([b, c, d], 1)]) if flip else np.concatenate([np.stack([a, b, c], 1), np.stack([b, d, c], 1)])
-        self.add(P.reshape(-1, 3), tris, colour, **kw)
-
-    def tube(self, path, ra, rb, colour, sides=8, up=(0.0, 0.0, 1.0), caps=True, **kw):
-        """Sweep an ellipse along a path. ra is its half-width across `up`, rb along it; each a number or one per point."""
-        path = np.asarray(path, np.float64)
-        n = len(path)
-        ra = np.broadcast_to(np.asarray(ra, np.float64), (n,))
-        rb = np.broadcast_to(np.asarray(rb, np.float64), (n,))
-        t = np.gradient(path, axis=0)
-        t /= np.linalg.norm(t, axis=1, keepdims=True)
-        ref = np.asarray(up, np.float64)
-        n1 = np.cross(t, ref)
-        bad = np.linalg.norm(n1, axis=1) < 1e-6
-        n1[bad] = np.cross(t[bad], (1.0, 0.0, 0.0))
-        n1 /= np.linalg.norm(n1, axis=1, keepdims=True)
-        n2 = np.cross(t, n1)
-        th = np.linspace(0.0, 2.0 * np.pi, sides + 1)
-        P = path[:, None, :] + ra[:, None, None] * np.cos(th)[None, :, None] * n1[:, None, :] + rb[:, None, None] * np.sin(th)[None, :, None] * n2[:, None, :]
-        self.grid(P, colour, flip=True, **kw)
-        if caps:
-            for end, s in ((0, 1), (n - 1, -1)):
-                ring = P[end, :-1]
-                verts = np.concatenate([path[end][None], ring])
-                k = np.arange(sides)
-                tris = np.stack([np.zeros(sides, int), 1 + k, 1 + (k + 1) % sides], 1)
-                self.add(verts, tris if s > 0 else tris[:, ::-1], colour, **kw)
-
-    def box(self, lo, hi, colour, **kw):
-        (x0, y0, z0), (x1, y1, z1) = lo, hi
-        c = np.array([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]])
-        for q in ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (3, 0, 4, 7)):
-            self.add(c[list(q)], [(0, 1, 2), (0, 2, 3)], colour, **kw)
-
-    def ball(self, centre, radius, colour, **kw):
-        lat = np.linspace(-np.pi / 2, np.pi / 2, 6)
-        lon = np.linspace(0.0, 2.0 * np.pi, 9)
-        P = np.stack([np.cos(lat)[:, None] * np.cos(lon)[None, :], np.cos(lat)[:, None] * np.sin(lon)[None, :], np.sin(lat)[:, None] * np.ones_like(lon)[None, :]], -1)
-        self.grid(np.asarray(centre) + radius * P, colour, flip=True, **kw)
 
 
 def build():
@@ -221,7 +159,7 @@ def build():
     sy = U * half * (0.985 - 0.05 * V)
     seam = np.where(np.isin(np.arange(len(u)), (4, 8, 12, 16)), 0.93, 1.0)[:, None, None]
     cloth = np.asarray(LINEN)[None, None, :] * seam * (1.0 - 0.07 * V[..., None])
-    p.grid(np.stack([sx, sy, sz], -1), cloth, rough=0.95)
+    p.grid(np.stack([sx, sy, sz], -1), cloth, rough=0.95, oar=(0, 0, 0, 2))
     top = np.array([mx, 0.0, 0.408])
     for a, bpt in ((top, dense[-3]), (top, stern[12]), (yard[0], np.array([-0.28, -0.060, 0.058])), (yard[-1], np.array([-0.28, 0.060, 0.058])),
                    (np.array([sx[0, -1], sy[0, -1], sz[0, -1]]), np.array([-0.10, -0.068, 0.052])), (np.array([sx[-1, -1], sy[-1, -1], sz[-1, -1]]), np.array([-0.10, 0.068, 0.052]))):
@@ -233,24 +171,21 @@ def build():
                 rough=np.concatenate(p.r).astype(np.float32), oar=np.concatenate(p.o).astype(np.float32), n=normals(v_all, f_all).astype(np.float32))
 
 
-def normals(v, f):
-    fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
-    n = np.zeros_like(v, dtype=np.float64)
-    for k in range(3):
-        np.add.at(n, f[:, k], fn)
-    ln = np.linalg.norm(n, axis=1, keepdims=True)
-    n = n / np.where(ln > 0, ln, 1.0)
-    n[ln[:, 0] <= 0] = (0.0, 0.0, 1.0)  # a point no real face owns: any direction will do, but not none
-    return n
-
-
 SWEEP, LIFT = 0.40, 0.16  # radians: how far the blades swing fore and aft, and how high they clear on the way back
+
+# What the page needs to know of her shape (tools/build_ship.py explains each), in ship lengths. The page lifts the y
+# of these into its own up.
+HULL = dict(x0=X0, x1=X1, beam=BEAM, power=0.55, stem=0.48)
+SAILS = [dict(top=0.378, drop=0.238, half=0.172, x=0.050, billow=0.024)]
+MASTS = [0.1]
+TOP = (0.13, 0.42)  # the masthead: how far forward, how high
+LOW = 0.13  # how high her ends stand
 
 
 def pose(v, n, oar, phase):
     """Swing the oars to one moment of the stroke. phase 0 = blades forward at the catch, pi = the finish.
     This is the same motion the page's vertex shader does; keep the two in step."""
-    side = oar[:, 3]
+    side = np.where(np.abs(oar[:, 3]) == 1.0, oar[:, 3], 0.0)  # the sail does not row
     yaw = -side * SWEEP * math.cos(phase)
     roll = side * LIFT * max(0.0, -math.sin(phase))
     cy, sy, cr, sr = np.cos(yaw), np.sin(yaw), np.cos(roll), np.sin(roll)

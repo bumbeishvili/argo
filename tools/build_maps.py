@@ -1,19 +1,19 @@
-"""Turn the downloaded data into the two images Blender needs.
+"""Turn the downloaded data into the two images Blender needs. All of it goes to build/<story>/:
 
-  build/height_dm.npy   ground height in decimetres (uint16), sea flattened, land lifted a hair above it
-  build/albedo.jpg      the printed sheet: elevation tints, neighbours in dark ink, rivers, roads,
-                        borders, graticule, town dots, with no shading at all (the light is Blender's job)
-  build/labels.png      every name, on a transparent ground
-  build/labels_far.png  the larger names of the wide views, with their own dots and leader lines
-  build/names_near.json, names_far.json   the room each name takes on the sheet, so that the page can take a
-                        name away where its own words stand
-  build/label_sheet_dm.npy   the smooth surface the names are laid on, resting on the summits
-  build/route.json      the Argo's road by sea, stop to stop (see voyage.py)
-  build/route.png       the same road as ink, for stills that show the whole of it
-  build/preview_flat.jpg     the whole sheet with names and route, for checking placement without rendering
+  height_dm.npy   ground height in decimetres (uint16), sea flattened, land lifted a hair above it
+  albedo.jpg      the printed sheet: elevation tints, neighbours in dark ink, rivers, roads,
+                  borders, graticule, town dots, with no shading at all (the light is Blender's job)
+  labels.png      every name, on a transparent ground
+  labels_far.png  the larger names of the wide views, with their own dots and leader lines
+  names_near.json, names_far.json   the room each name takes on the sheet, so that the page can take a
+                  name away where its own words stand
+  label_sheet_dm.npy   the smooth surface the names are laid on, resting on the summits
+  route.json      the story's road, stop to stop: by sea, and on foot where its stops are inland (see voyage.py)
+  route.png       the same road as ink, for stills that show the whole of it
+  preview_flat.jpg     the whole sheet with names and route, for checking placement without rendering
 
-Run:  python3 tools/build_maps.py            (about a minute; the sea route is only recomputed when its stops change)
-      python3 tools/build_maps.py --far      (a few seconds: only labels_far.png, and build/preview_far.jpg to check it by)
+Run:  python3 tools/build_maps.py <story>          (a minute or two; the road is only recomputed when its stops change)
+      python3 tools/build_maps.py <story> --far    (a few seconds: only labels_far.png, and preview_far.jpg to check it by)
 """
 import json
 import math
@@ -26,23 +26,21 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from scipy import ndimage
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mapcfg  # noqa: E402 - first: it finds the story, whose own labels and voyage are imported next
 import labels as L  # noqa: E402
+import region as R  # noqa: E402
 import voyage as V  # noqa: E402
-from mapcfg import BUILD, DATA, GRATICULE_DEG, REGION, TILE, ZOOM, dem_size, metres_per_px, pixel_origin, tile_range, units_per_px  # noqa: E402
+from mapcfg import (BUILD, DATA, FINE, GRATICULE_DEG, LAKES, REGION, RIVERS, ROADS, STRAITS, SUBJECT, TEX_SCALE, TILE, ZOOM,  # noqa: E402
+                    dem_size, metres_per_px, pixel_origin, tile_range, units_per_px)
 
 Image.MAX_IMAGE_PIXELS = None
 
-TEX_SCALE = 1.68  # texture pixels per elevation pixel
 SS = 2  # line work is drawn this many times larger, then shrunk, for clean edges
 COAST_M = 260.0  # land stands this far above the sea sheet, like a cut-out slab: every coast throws a shadow on the water
-SMOOTH_PX = 0.7  # the ground is softened by this many elevation pixels: rounder forms, fewer needles
-SHEET_CELL = 3  # the label surface is this many elevation pixels per cell
-# The two straits are narrower than this map can hold open by itself. For each: a lon/lat box, and a
-# point of open water at either end; the ground decides the coast there and a channel is kept clear.
-STRAITS = [
-    ((26.1, 39.95, 26.9, 40.55), (26.15, 40.00), (26.80, 40.47)),  # Dardanelles (the Hellespont)
-    ((28.9, 40.95, 29.25, 41.3), (28.99, 40.98), (29.15, 41.27)),  # Bosphorus
-]
+SMOOTH_PX = 0.7 * FINE  # the ground is softened by this many elevation pixels: rounder forms, fewer needles
+SHEET_CELL = 3 * FINE  # the label surface is this many elevation pixels per cell
+LAKE_DROP_M = 60.0  # a lake that is put back (region.LAKES) lies this far below its shore, so the shore shows in the light
+LAND_GAP_KM = 0.01  # where the road leaves the sea, the way ashore counts as this much of it
 
 DW, DH = dem_size()
 TW, TH = int(DW * TEX_SCALE), int(DH * TEX_SCALE)
@@ -55,15 +53,16 @@ PAPER = (212, 206, 196)
 LAKE = (146, 150, 148)
 INK = (30, 27, 25)
 PALE = (226, 223, 214)
-RED = (132, 38, 26)  # the voyage: its stops and its road
+RED = (132, 38, 26)  # the story's stops and its road
 RED_PALE = (240, 190, 160)
 
-# Elevation tints, metres -> sRGB. Georgia gets the colour; everything else is the same land in dark ink.
-RAMP_GEO = [
+# Elevation tints, metres -> sRGB. The story's own country (region.SUBJECT) gets the colour; everything else is the
+# same land in dark ink. A story may bring its own tints (region.RAMP); these were made for Georgia.
+RAMP_HOME = getattr(R, "RAMP", [
     (0, (156, 160, 120)), (150, (168, 168, 124)), (400, (184, 177, 129)), (800, (190, 172, 124)),
     (1200, (184, 158, 112)), (1700, (168, 137, 97)), (2200, (146, 114, 82)), (2800, (122, 92, 68)),
     (3400, (100, 75, 58)), (4200, (84, 63, 51)), (5700, (74, 55, 47)),
-]
+])
 RAMP_NB = [
     (0, (142, 139, 110)), (300, (131, 127, 101)), (800, (113, 108, 88)), (1500, (93, 87, 72)),
     (2500, (74, 68, 59)), (3500, (60, 55, 51)), (5700, (52, 48, 46)),
@@ -540,76 +539,182 @@ def open_straits(dem, land):
         land[y0:y1, x0:x1] = box
 
 
-def sail(soft, height):
-    """The Argo's road by sea: from each anchor to the next, the cheapest way that stays on the water.
+def relax(p, room, km):
+    """A staircase of grid cells, thinned to a point every ~1.4 km and relaxed into curves: gently where `room`
+    (km to the nearest thing the road must keep clear of) is small. Returns the points and the km along them."""
+    p = p[::max(1, round(1.36 / km))].astype(np.float64)
+    if len(p) > 2:
+        d = room[p[:, 1].astype(int), p[:, 0].astype(int)]
+        lam = (0.5 * np.clip(d / 12.0, 0.06, 1.0))[1:-1, None]
+        for _ in range(80):
+            p[1:-1] += lam * (0.5 * (p[:-2] + p[2:]) - p[1:-1])
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))]) * km
+    n = int(s[-1] / 1.5) + 1
+    t = np.linspace(0.0, s[-1], n)
+    return np.stack([np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])], axis=1), t
 
-    "Cheap" keeps her off the rocks (a ship length from shore where there is room) yet within sight
-    of land, the way a galley coasted; through the straits she takes what room there is.
+
+def leg(weight, ok, a, b, what, margin):
+    """The cheapest way from cell a to cell b over the cells where `ok`, searched in a box `margin` cells
+    larger than the two."""
+    (ax, ay), (bx, by) = a, b
+    h, w = ok.shape
+    x0, x1 = max(0, min(ax, bx) - margin), min(w, max(ax, bx) + margin)
+    y0, y1 = max(0, min(ay, by) - margin), min(h, max(ay, by) + margin)
+    way = cheapest_path(weight[y0:y1, x0:x1], ok[y0:y1, x0:x1], (ax - x0, ay - y0), (bx - x0, by - y0))
+    if way is None:
+        raise SystemExit(f"no way to {what}")
+    return way + (x0, y0)
+
+
+def coarse(a, k):
+    """Every k-th cell of a grid, both ways."""
+    return a[::k, ::k] if k > 1 else a
+
+
+def sail(soft, height, dry):
+    """The road by sea: from each anchor to the next, the cheapest way that stays on the water.
+
+    "Cheap" keeps the ship off the rocks (a ship length from shore where there is room) yet within sight
+    of land, the way a galley coasted; through the straits she takes what room there is. The search runs on
+    every FINE-th elevation pixel, cells of about 225-290 m, whatever the zoom of the sheet.
     Returns points along the road in elevation pixels, the distance sailed at each (km), how high the
     ship must ride there to clear the shores of a narrow strait (m), and where each stop falls.
+    `dry` marks ground the road may not cross even where the sea sheet is low (a lake put back).
     """
-    km = metres_per_px() / 1000.0
-    water = soft < 0.5
+    k = FINE
+    km = metres_per_px() / 1000.0 * k
+    water = coarse((soft < 0.5) & ~dry, k)
     off = ndimage.distance_transform_edt(water) * km  # km from the nearest shore
     weight = (1.0 + 6.0 * np.clip(1.0 - off / 14.0, 0.0, 1.0) ** 2 + 0.35 * np.clip((off - 30.0) / 30.0, 0.0, 4.0)).astype(np.float32)
 
     stops = [st for st in V.STOPS if st["anchor"]]
     cells = []
     for st in stops:  # the anchor as typed, moved to the most open water within 4 km of it
-        x, y = (int(round(float(v))) for v in proj(*st["anchor"]))
-        r = 18
+        x, y = (int(round(float(v) / k)) for v in proj(*st["anchor"]))
+        r = round(4.0 / km)
         win = off[y - r:y + r + 1, x - r:x + r + 1]
         if win.max() <= 0:
             raise SystemExit(f"{st['name']}: no water near its anchor {st['anchor']}")
         j, i = np.unravel_index(np.argmax(win), win.shape)
         cells.append((x - r + i, y - r + j))
 
-    road = []
-    for (ax, ay), (bx, by), st in zip(cells[:-1], cells[1:], stops[1:]):
-        m = 620
-        x0, x1 = max(0, min(ax, bx) - m), min(DW, max(ax, bx) + m)
-        y0, y1 = max(0, min(ay, by) - m), min(DH, max(ay, by) + m)
-        way = cheapest_path(weight[y0:y1, x0:x1], water[y0:y1, x0:x1], (ax - x0, ay - y0), (bx - x0, by - y0))
-        if way is None:
-            raise SystemExit(f"no way by sea to {st['name']}")
-        pts = way.astype(np.float64) + (x0, y0)
-        road.append(pts if not road else pts[1:])
-        log(f"  to {st['name']}: {len(way) * km:.0f} km of cells")
-    p = np.concatenate(road)[::6]  # the staircase of cells, thinned to a point every ~1.5 km ...
-    d = off[p[:, 1].astype(int), p[:, 0].astype(int)]
-    lam = (0.5 * np.clip(d / 12.0, 0.06, 1.0))[1:-1, None]
-    for _ in range(80):  # ... and relaxed into curves, gently where the shore is close
-        p[1:-1] += lam * (0.5 * (p[:-2] + p[2:]) - p[1:-1])
-    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))]) * km
-    n = int(s[-1] / 1.5) + 1
-    t = np.linspace(0.0, s[-1], n)
-    p = np.stack([np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])], axis=1)
+    legs = []
+    for a, b, st in zip(cells[:-1], cells[1:], stops[1:]):
+        legs.append(leg(weight, water, a, b, st["name"] + " by sea", round(140.0 / km)))
+        log(f"  to {st['name']}: {len(legs[-1]) * km:.0f} km of cells")
+    p, t = relax(np.concatenate([w if i == 0 else w[1:] for i, w in enumerate(legs)]), off, km)
+    at = [int(np.argmin(np.hypot(p[:, 0] - cx, p[:, 1] - cy))) for cx, cy in cells]
+    at[0], at[-1] = 0, len(p) - 1
+    p *= k
     # how high she must ride: the tallest ground under her, so in a strait she is carried over the shores
-    reach = int(3.5 / km)
+    reach = int(3.5 / (km / k))
     top = ndimage.maximum_filter(height, 2 * reach + 1)[p[:, 1].astype(int), p[:, 0].astype(int)]
     ride = ndimage.gaussian_filter1d(ndimage.maximum_filter1d(top, 9), 6.0)
-    at = [int(np.argmin(np.hypot(p[:, 0] - cx, p[:, 1] - cy))) for cx, cy in cells]
-    at[0], at[-1] = 0, n - 1
     return p, t, ride, at
 
 
+def march(soft, height, dry, start):
+    """The road on foot, from the shore nearest `start` (where the ship last lay, in elevation pixels) through
+    each stop that has a `halt`, by way of the places its `via` lists. The cheapest way over the ground, paying
+    for steep slopes; it may not cross water, nor a lake that has been put back, except on its causeways.
+    Returns points in elevation pixels, km from the shore, the height of the ground under each (m), and the
+    point where each halt falls."""
+    k = FINE
+    km = metres_per_px() / 1000.0 * k
+    ground = coarse(height, k)
+    ok = coarse((soft > 0.5) & ~dry, k)
+    gy, gx = np.gradient(ndimage.gaussian_filter(ground, 1.0), km * 1000.0)
+    weight = (1.0 + 400.0 * (gx * gx + gy * gy)).astype(np.float32)  # a slope of 1 in 10 costs five times the flat
+    room = ndimage.distance_transform_edt(ok) * km
+
+    def cell(lon, lat, what):
+        x, y = (int(round(float(v) / k)) for v in proj(lon, lat))
+        r = round(3.0 / km)
+        win = ok[y - r:y + r + 1, x - r:x + r + 1]
+        if not win.any():
+            raise SystemExit(f"{what}: no dry ground near {lon}, {lat}")
+        jj, ii = np.nonzero(win)
+        n = int(np.argmin((jj - r) ** 2 + (ii - r) ** 2))
+        return x - r + int(ii[n]), y - r + int(jj[n])
+
+    sx, sy = (int(round(v / k)) for v in start)
+    jj, ii = np.nonzero(ok[sy - 60:sy + 61, sx - 60:sx + 61])
+    n = int(np.argmin((jj - 60) ** 2 + (ii - 60) ** 2))
+    shore = (sx - 60 + int(ii[n]), sy - 60 + int(jj[n]))
+    halts, legs, here = [], [], shore
+    for st in (st for st in V.STOPS if st.get("halt")):
+        for lon, lat in [*st.get("via", []), st["halt"]]:
+            there = cell(lon, lat, st["name"])
+            legs.append(leg(weight, ok, here, there, st["name"] + " on foot", round(60.0 / km)))
+            here = there
+        halts.append(here)
+        log(f"  on foot to {st['name']}: {sum(len(w) for w in legs) * km:.0f} km of cells so far")
+    p, t = relax(np.concatenate([w if i == 0 else w[1:] for i, w in enumerate(legs)]), np.minimum(room, 6.0) + 6.0, km)
+    at = [int(np.argmin(np.hypot(p[:, 0] - cx, p[:, 1] - cy))) for cx, cy in halts]
+    at[-1] = len(p) - 1
+    p *= k
+    under = ndimage.map_coordinates(height, [p[:, 1], p[:, 0]], order=1)
+    return p, t, under, at
+
+
 def route_key():
-    return json.dumps([st["anchor"] for st in V.STOPS] + [REGION, ZOOM, COAST_M, "ride 3.5 km"])
+    walk = [[st["name"], st["halt"], st.get("via", [])] for st in V.STOPS if st.get("halt")]
+    return json.dumps([st["anchor"] for st in V.STOPS] + [REGION, ZOOM, COAST_M, "ride 3.5 km"] + ([walk, LAKES, "on foot 1"] if walk else []))
 
 
-def load_route(soft, height):
+def load_route(soft, height, dry):
+    """The road, as route.json keeps it: points in elevation pixels, km at each, the height the traveller rides
+    or walks at (m), the point of each stop that has an anchor or a halt, and `land`: the first point of the
+    road on foot (absent where the whole road is by sea). Worked out again only when its stops change."""
     path = os.path.join(BUILD, "route.json")
     if os.path.exists(path):
         with open(path) as f:
             r = json.load(f)
         if r.get("key") == route_key():
             return r
-    p, t, ride, at = sail(soft, height)
-    r = dict(key=route_key(), px=[[round(float(x), 2), round(float(y), 2)] for x, y in p], km=[round(float(v), 2) for v in t],
+    p, t, ride, at = sail(soft, height, dry)
+    r = dict(key=route_key())
+    if any(st.get("halt") for st in V.STOPS):
+        q, s, under, on = march(soft, height, dry, p[-1])
+        gap = LAND_GAP_KM + float(np.hypot(*(q[0] - p[-1]))) * metres_per_px() / 1000.0
+        r["land"] = len(p)
+        p, t = np.concatenate([p, q]), np.concatenate([t, t[-1] + gap + s])
+        ride, at = np.concatenate([ride, under]), at + [v + r["land"] for v in on]
+    r.update(px=[[round(float(x), 2), round(float(y), 2)] for x, y in p], km=[round(float(v), 2) for v in t],
              ride_m=[round(float(v), 1) for v in ride], stops=at)
     with open(path, "w") as f:
         json.dump(r, f)
     return r
+
+
+def put_lakes(dem):
+    """Lakes that are gone from the elevation data (region.LAKES), put back: inside each outline, less every
+    island and causeway, the ground is levelled a little below the shore. Returns where they lie."""
+    def rings(rs):
+        return np.asarray(raster_polys([[np.asarray(r, np.float64)] for r in rs], (DW, DH), 1.0)) > 0
+
+    dry = Image.new("L", (DW, DH), 0)  # the islands and causeways of every lake
+    d = ImageDraw.Draw(dry)
+    for lake in LAKES:
+        width = max(1, round(lake.get("causeway_km", 0.4) * 1000.0 / metres_per_px()))
+        for line in lake.get("causeways", []):
+            d.line(list(zip(*(v.tolist() for v in proj(*np.asarray(line, np.float64).T)))), fill=255, width=width, joint="curve")
+    dry = (np.asarray(dry) > 0) | rings([r for lake in LAKES for r in lake.get("islands", [])])
+    floor = ndimage.gaussian_filter(dem, FINE) if any("below_m" in lake for lake in LAKES) else dem
+    wet = np.zeros(dem.shape, bool)
+    for lake in LAKES:
+        mine = rings([lake["outline"]])
+        if "below_m" in lake:  # the shore where the ground rises above the old lake floor; specks of water left out
+            low = ndimage.binary_opening(mine & (floor < lake["below_m"]), iterations=FINE)
+            parts_, n = ndimage.label(low)
+            size = ndimage.sum(low, parts_, range(1, n + 1))
+            low = np.isin(parts_, 1 + np.nonzero(size >= (2.0 * 1000.0 / metres_per_px()) ** 2)[0])
+            mine &= low | rings(lake.get("water", []))
+        mine = (ndimage.gaussian_filter(mine.astype(np.float32), 3 * FINE) > 0.5) & ~dry  # no corners in a shore
+        dem[mine] = lake["level_m"] - LAKE_DROP_M
+        wet |= mine
+    return wet
 
 
 # ---------------------------------------------------------------- the build
@@ -618,11 +723,12 @@ def main():
     os.makedirs(BUILD, exist_ok=True)
     dem = stitch_dem()
     log(f"elevation {DW}x{DH}, {dem.min():.0f}..{dem.max():.0f} m; texture {TW}x{TH}")
+    lakes = put_lakes(dem)
 
     countries = load("ne_10m_admin_0_countries")
-    geo_polys = [p for f in countries if f["properties"]["ADM0_A3"] == "GEO" for p in parts(f["geometry"])]
-    other_polys = [p for f in countries if f["properties"]["ADM0_A3"] != "GEO" for p in parts(f["geometry"])]
-    all_polys = geo_polys + other_polys
+    home_polys = [p for f in countries if f["properties"]["ADM0_A3"] == SUBJECT for p in parts(f["geometry"])]
+    other_polys = [p for f in countries if f["properties"]["ADM0_A3"] != SUBJECT for p in parts(f["geometry"])]
+    all_polys = home_polys + other_polys
 
     # ---- land and sea. Natural Earth's coast is a few hundred metres off in places, so wherever it
     # says "sea" but the ground is clearly above water and close to shore, the ground wins.
@@ -643,34 +749,38 @@ def main():
     np.save(os.path.join(BUILD, "label_sheet_dm.npy"), np.clip(np.maximum(sheet, tops) * 10.0, 0, 65535).astype(np.uint16))
     del tops, sheet
     log("height saved")
-    route = load_route(soft, height)
-    log(f"sea route: {route['km'][-1]:.0f} km, rides up to {max(route['ride_m']):.0f} m over the straits")
+    route = load_route(soft, height, lakes)
+    sea_end = route.get("land", len(route["km"]))
+    log(f"sea route: {route['km'][sea_end - 1]:.0f} km, rides up to {max(route['ride_m'][:sea_end]):.0f} m over the straits"
+        + (f"; on foot {route['km'][-1] - route['km'][sea_end]:.0f} km more" if "land" in route else ""))
 
     # ---- elevation tints
     idx = np.clip(dem, 0, 5700).astype(np.uint16)
     tex = Image.fromarray(ramp_lut(RAMP_NB)[idx]).resize((TW, TH), Image.BICUBIC)
-    geo_rgb = Image.fromarray(ramp_lut(RAMP_GEO)[idx]).resize((TW, TH), Image.BICUBIC)
+    home_rgb = Image.fromarray(ramp_lut(RAMP_HOME)[idx]).resize((TW, TH), Image.BICUBIC)
     del idx
     land_t = Image.fromarray((soft * 255).astype(np.uint8)).resize((TW, TH), Image.BILINEAR)
     sea_t = ImageChops.invert(land_t)
 
     big = (TW * SS, TH * SS)
-    geo_m = raster_polys(geo_polys, big, TEX_SCALE * SS).reduce(SS)
+    home_m = raster_polys(home_polys, big, TEX_SCALE * SS).reduce(SS)
     nb_m = raster_polys(other_polys, big, TEX_SCALE * SS, holes=False).reduce(SS)
-    # Georgia's colour also covers the slivers of real coast that lie just outside its drawn outline
-    spill = ImageChops.multiply(Image.fromarray(ndimage.maximum_filter(np.asarray(geo_m), 21)), ImageChops.invert(nb_m))
-    geo_m = ImageChops.lighter(geo_m, spill)
-    tex.paste(geo_rgb, (0, 0), geo_m)
-    del geo_rgb, spill
+    # the home country's colour also covers the slivers of real coast that lie just outside its drawn outline
+    spill = ImageChops.multiply(Image.fromarray(ndimage.maximum_filter(np.asarray(home_m), 21)), ImageChops.invert(nb_m))
+    home_m = ImageChops.lighter(home_m, spill)
+    tex.paste(home_rgb, (0, 0), home_m)
+    del home_rgb, spill
     tex.paste(PAPER, (0, 0), sea_t)
     for f in load("ne_10m_lakes"):
         lake = [p for p in parts(f["geometry"]) if in_region(p[0])]
         if lake:
             tex.paste(LAKE, (0, 0), raster_polys(lake, big, TEX_SCALE * SS).reduce(SS))
+    if LAKES:
+        tex.paste(LAKE, (0, 0), Image.fromarray(lakes.astype(np.uint8) * 255).resize((TW, TH), Image.BILINEAR))
     log("tints done")
 
     ink = Ink()
-    not_geo = ImageChops.invert(geo_m)
+    not_home = ImageChops.invert(home_m)
 
     # ---- graticule: clear on the sea, a whisper on land
     w, s, e, n = REGION
@@ -684,7 +794,7 @@ def main():
     ink.clear()
 
     # ---- rivers
-    for name in ("ne_10m_rivers_lake_centerlines", "ne_10m_rivers_europe"):
+    for name in RIVERS:
         for f in load(name):
             rank = f["properties"].get("scalerank") or 10
             width = {10: 1.8, 11: 1.5, 12: 1.2}.get(int(rank), 2.4)
@@ -692,38 +802,41 @@ def main():
                 if in_region(line):
                     ink.line(line[:, 0], line[:, 1], width)
     river = ImageChops.multiply(ink.mask(), land_t)
-    tex.paste((92, 116, 134), (0, 0), ImageChops.multiply(river.point(lambda v: int(v * 0.9)), geo_m))
-    tex.paste((128, 146, 158), (0, 0), ImageChops.multiply(river.point(lambda v: int(v * 0.30)), not_geo))
+    tex.paste((92, 116, 134), (0, 0), ImageChops.multiply(river.point(lambda v: int(v * 0.9)), home_m))
+    tex.paste((128, 146, 158), (0, 0), ImageChops.multiply(river.point(lambda v: int(v * 0.30)), not_home))
     ink.clear()
+    del river
 
-    # ---- roads
-    for f in load("ne_10m_roads"):
-        p = f["properties"]
-        if p.get("type") == "Ferry Route":
-            continue
-        width = 1.7 if p.get("type") == "Major Highway" or (p.get("scalerank") or 9) <= 4 else 1.2
-        for (line,) in parts(f["geometry"]):
-            if in_region(line) and line[:, 0].max() > 39.5 and line[:, 0].min() < 47.0 and line[:, 1].max() > 40.8 and line[:, 1].min() < 43.8:
-                ink.line(line[:, 0], line[:, 1], width)
-    road = ImageChops.multiply(ink.mask(), land_t)
-    tex.paste((74, 50, 40), (0, 0), ImageChops.multiply(road.point(lambda v: int(v * 0.42)), geo_m))  # Georgia's roads only
-    ink.clear()
-    del river, road
+    # ---- today's roads, in the box region.ROADS gives (lon west, lat south, lon east, lat north), if any
+    if ROADS:
+        w0, s0, e0, n0 = ROADS
+        for f in load("ne_10m_roads"):
+            p = f["properties"]
+            if p.get("type") == "Ferry Route":
+                continue
+            width = 1.7 if p.get("type") == "Major Highway" or (p.get("scalerank") or 9) <= 4 else 1.2
+            for (line,) in parts(f["geometry"]):
+                if in_region(line) and line[:, 0].max() > w0 and line[:, 0].min() < e0 and line[:, 1].max() > s0 and line[:, 1].min() < n0:
+                    ink.line(line[:, 0], line[:, 1], width)
+        road = ImageChops.multiply(ink.mask(), land_t)
+        tex.paste((74, 50, 40), (0, 0), ImageChops.multiply(road.point(lambda v: int(v * 0.42)), home_m))  # the home country's roads only
+        ink.clear()
+        del road
 
-    # ---- borders: neighbours' in pale dashes, Georgia's as one fine dark line
+    # ---- borders: neighbours' in pale dashes, the home country's as one fine dark line
     for f in load("ne_10m_admin_0_boundary_lines_land"):
         for (line,) in parts(f["geometry"]):
             if in_region(line):
                 ink.dashed(line[:, 0], line[:, 1], 1.6, 12, 8)
-    tex.paste(PALE, (0, 0), ink.mask(0.42, not_geo))
+    tex.paste(PALE, (0, 0), ink.mask(0.42, not_home))
     ink.clear()
-    for rings in geo_polys:
+    for rings in home_polys:
         ink.line(rings[0][:, 0], rings[0][:, 1], 2.2)
     tex.paste((46, 38, 34), (0, 0), ink.mask(0.55, land_t))
     ink.clear()
     log("line work done")
 
-    # ---- towns, peaks and the voyage's stops: markers and leader lines first (one pass per ink), names after
+    # ---- towns, peaks and the story's stops: markers and leader lines first (one pass per ink), names after
     marks, placed = lay_names(point_names(), TOWN_STYLE, TEX_SCALE)
     for key, (colour, opacity) in MARK_INK.items():
         draw_marks(ink, marks[key], 1.0)

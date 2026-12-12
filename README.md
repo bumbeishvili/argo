@@ -2,7 +2,7 @@
 
 | [The Voyage of the Argo](https://argo.davidb.dev/argo/) | [The Road to Tenochtitlan](https://argo.davidb.dev/cortes/) |
 |---|---|
-| <a href="https://argo.davidb.dev/argo/"><img src="argo/card.jpg" width="430" alt="The Argo at the mouth of the Phasis, with the land of Colchis turned gold"></a> | <a href="https://argo.davidb.dev/cortes/"><img src="cortes/card.jpg" width="430" alt="Cortés's fleet anchored off Potonchán, with Maya warriors and Spanish riders on the plain"></a> |
+| <a href="https://argo.davidb.dev/argo/"><img src="argo/card.jpg" width="430" alt="The Argo at the mouth of the Phasis, with the land of Colchis turned gold"></a> | <a href="https://argo.davidb.dev/cortes/"><img src="cortes/card.jpg" width="430" alt="The battle at Potonchán: Maya warriors and Spanish foot meet on the plain, the flagship off the shore"></a> |
 
 Scroll stories on relief maps, live at [argo.davidb.dev](https://argo.davidb.dev/). Scrolling moves the story along
 its road, and at each stop small figures act out that part of it beside its lines.

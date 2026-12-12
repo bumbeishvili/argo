@@ -246,6 +246,7 @@ def temple(colour=PLASTER, shrine=(0.62, 0.30, 0.22), roof=THATCH, tiers=3):
     fig = Fig()
     levels = [(0.42 - 0.07 * k, 0.40 - 0.07 * k, 0.16) for k in range(tiers)]
     forms, top = stepped(levels)
+    footing(fig, levels[0][0], levels[0][1], top=0.0, deep=0.16)
     fig.part(blend(forms, 0.004), colour, rough=0.9, mottle=0.08)
     fig.part(stair(levels, top, 0.12, 0.10), (0.74, 0.70, 0.62), rough=0.9, mottle=0.05)
     fig.part(less(box((0.0, top + 0.12, 0), (0.15, 0.12, 0.17), 0.01), box((0.15, top + 0.09, 0), (0.05, 0.08, 0.05))), shrine, rough=0.85, mottle=0.06)
@@ -283,25 +284,10 @@ def great_pyramid():
     return fig
 
 
-def houses(seed, n=5, colour=PLASTER):
-    """A few flat-roofed houses round a yard, plastered white (at Cempoala the scouts took the walls for silver); 1 across."""
-    fig = Fig()
-    rng = np.random.default_rng(seed)
-    blocks = []
-    for k in range(n):
-        a = k / n * 2 * math.pi + rng.uniform(-0.3, 0.3)
-        r = 0.30 + rng.uniform(-0.05, 0.08)
-        w, d, h = rng.uniform(0.09, 0.15), rng.uniform(0.07, 0.11), rng.uniform(0.08, 0.13)
-        c, s = math.cos(a), math.sin(a)
-        blocks.append(box((r * c, h / 2, r * s), (w * abs(s) + d * abs(c), h / 2, w * abs(c) + d * abs(s)), 0.008))
-    fig.part(blend(blocks, 0.0), colour, rough=0.9, mottle=0.06)
-    return fig
-
-
 def hut(colour=STUCCO, roof=THATCH):
     """A house of the coast: walls of wattle and clay, rounded at the ends, under a tall roof of palm thatch. 1 long."""
     fig = Fig()
-    walls = lambda p: 0.9 * np.maximum(np.hypot(np.maximum(np.abs(p[:, 0]) - 0.22, 0), p[:, 2]) - 0.20, np.maximum(-p[:, 1], p[:, 1] - 0.22))
+    walls = lambda p: 0.9 * np.maximum(np.hypot(np.maximum(np.abs(p[:, 0]) - 0.22, 0), p[:, 2]) - 0.20, np.maximum(-0.2 - p[:, 1], p[:, 1] - 0.22))   # into the ground, for a slope
     fig.part(less(walls, box((0.0, 0.08, 0.20), (0.05, 0.08, 0.04))), colour, rough=0.9, mottle=0.08)
     roof_f = lambda p: 0.8 * np.maximum(np.hypot(np.maximum(np.abs(p[:, 0]) - 0.26, 0), p[:, 2]) - (0.27 - 0.62 * (p[:, 1] - 0.20)), np.maximum(0.19 - p[:, 1], p[:, 1] - 0.62))
     fig.part(rough_up(roof_f, 0.01, 36), roof, rough=0.95, mottle=0.14)
@@ -395,6 +381,210 @@ def paddler():
     return seated(fig)
 
 
+# ------------------------------------------------------------------ towns: the pieces a town is built of, house by house
+# (cortes/scenes.js lays them out in streets). Each stands on a footing of stone that reaches well into the ground,
+# so that a house on a slope (set into it, its uphill side a little buried), or on a lake's edge, never stands on air.
+
+FOOTING, DADO, DOOR = (0.60, 0.57, 0.52), (0.64, 0.40, 0.31), (0.16, 0.14, 0.13)
+
+
+def footing(fig, hx, hz, top=0.04, deep=0.22):
+    fig.part(box((0, top - (top + deep) / 2, 0), (hx + 0.025, (top + deep) / 2, hz + 0.025), 0.008), FOOTING, rough=0.95, mottle=0.14)
+
+
+def flat_roof(fig, hx, hz, y, colour):
+    """A flat roof of beaten earth and lime with a low parapet round it."""
+    slab_ = box((0, y + 0.012, 0), (hx + 0.012, 0.012, hz + 0.012), 0.004)
+    rim = less(box((0, y + 0.03, 0), (hx + 0.012, 0.03, hz + 0.012), 0.004), box((0, y + 0.05, 0), (hx - 0.012, 0.03, hz - 0.012)))
+    fig.part(blend([slab_, rim], 0.004), colour, rough=0.92, mottle=0.10)
+
+
+def house(long=1.0, deep=0.62, high=0.34, colour=PLASTER, roof=STUCCO, door=True):
+    """A house of adobe, plastered and whitewashed, with a flat roof, a band of red paint along the foot of its walls
+    and a door on its +x face; `long` along x. On its footing."""
+    fig = Fig()
+    hx, hz = long / 2, deep / 2
+    footing(fig, hx, hz)
+    walls = box((0, 0.04 + high / 2, 0), (hx, high / 2, hz), 0.010)
+    if door:
+        walls = less(walls, box((hx, 0.04 + 0.095, hz * 0.3), (0.04, 0.095, 0.055)))
+        fig.part(box((hx - 0.03, 0.04 + 0.09, hz * 0.3), (0.012, 0.09, 0.05)), DOOR, rough=0.95, mottle=0.02)
+    fig.part(walls, colour, rough=0.9, mottle=0.07)
+    fig.part(less(box((0, 0.04 + 0.028, 0), (hx + 0.004, 0.028, hz + 0.004), 0.004), box((hx, 0.04 + 0.095, hz * 0.3), (0.05, 0.1, 0.055))), DADO, rough=0.9, mottle=0.06)
+    flat_roof(fig, hx, hz, 0.04 + high, roof)
+    return fig
+
+
+def court_house(size=1.0, high=0.30, colour=PLASTER, roof=STUCCO, tree=True):
+    """A larger house: four ranges of rooms round a courtyard open to the sky, a gate on its +x face, and a tree in
+    the yard. `size` across."""
+    fig = Fig()
+    h = size / 2
+    footing(fig, h, h)
+    inner = h * 0.52
+    ring = less(box((0, 0.04 + high / 2, 0), (h, high / 2, h), 0.010), box((0, 0.04 + high / 2, 0), (inner, high, inner)))
+    ring = less(ring, box((h, 0.04 + 0.10, 0), (h - inner + 0.02, 0.10, 0.07)))
+    fig.part(ring, colour, rough=0.9, mottle=0.07)
+    fig.part(box((0, 0.045, 0), (inner, 0.012, inner)), (0.70, 0.64, 0.54), rough=0.95, mottle=0.10)       # the yard's floor
+    rim = less(box((0, 0.04 + high + 0.02, 0), (h + 0.01, 0.02, h + 0.01), 0.004), box((0, 0.04 + high + 0.03, 0), (inner - 0.012, 0.05, inner - 0.012)))
+    rim = less(rim, box((0, 0.04 + high + 0.05, 0), (h - 0.025, 0.03, h - 0.025)))
+    fig.part(blend([rim, less(box((0, 0.04 + high + 0.006, 0), (h + 0.01, 0.006, h + 0.01)), box((0, 0.04 + high, 0), (inner, 0.05, inner)))], 0.003), roof, rough=0.92, mottle=0.1)
+    if tree:
+        fig.part(cap((0.0, 0.05, 0.0), (0.0, 0.26, 0.0), 0.022, 0.016), (0.40, 0.32, 0.24), rough=0.95, mottle=0.1)
+        fig.part(rough_up(blend([ell((0.0, 0.34, 0.0), (0.13, 0.09, 0.13)), ell((0.06, 0.29, 0.05), (0.08, 0.06, 0.08)), ell((-0.06, 0.30, -0.04), (0.08, 0.06, 0.08))], 0.04), 0.02, 22),
+                 LEAVES, rough=0.95, mottle=0.16)
+    return fig
+
+
+def palace(high=0.30):
+    """A lord's house on a low platform: a stair up its +x face and a portico of square pillars before its rooms.
+    1.4 long (x), 1 deep."""
+    fig = Fig()
+    footing(fig, 0.70, 0.50)
+    fig.part(box((0, 0.04 + 0.06, 0), (0.70, 0.06, 0.50), 0.008), STUCCO, rough=0.9, mottle=0.08)
+    fig.part(stair([(0.70, 0.50, 0.12)], 0.16, 0.09, 0.16), (0.74, 0.70, 0.62), rough=0.9, mottle=0.05)
+    base = 0.16
+    fig.part(box((-0.12, base + high / 2, 0), (0.48, high / 2, 0.44), 0.010), PLASTER, rough=0.9, mottle=0.07)
+    fig.part(box((-0.12 + 0.48, base + 0.03, 0), (0.012, 0.03, 0.44)), DADO, rough=0.9, mottle=0.06)
+    for k in range(6):
+        z = -0.37 + 0.148 * k
+        fig.part(box((0.50, base + high / 2, z), (0.03, high / 2, 0.03), 0.004), PLASTER, rough=0.9, mottle=0.06)
+    fig.part(box((0.18, base + high + 0.02, 0), (0.36, 0.02, 0.47), 0.004), STUCCO, rough=0.92, mottle=0.08)      # the portico's roof
+    flat_roof(fig, 0.48, 0.44, base + high, STUCCO)
+    return fig
+
+
+LEAVES = (0.34, 0.40, 0.25)
+
+
+def tree(seed=0):
+    """A broad-leaved tree, an ahuehuete or an ash, about 1 high: a short trunk and a rounded crown in clumps."""
+    fig = Fig()
+    rng = np.random.default_rng(seed)
+    fig.part(blend([cap((0, -0.05, 0), (0.02, 0.42, 0), 0.05, 0.032), cap((0.02, 0.36, 0), (0.12, 0.55, 0.05), 0.025, 0.016), cap((0.01, 0.38, 0), (-0.10, 0.56, -0.06), 0.025, 0.016)], 0.03),
+             (0.38, 0.31, 0.24), rough=0.95, mottle=0.12)
+    clumps = [ell((0.0, 0.70, 0.0), (0.30, 0.22, 0.30))]
+    for k in range(7):
+        a = k / 7 * 2 * math.pi + rng.uniform(-0.3, 0.3)
+        r = rng.uniform(0.14, 0.24)
+        clumps.append(ell((r * math.cos(a), 0.62 + rng.uniform(-0.06, 0.14), r * math.sin(a)), (0.15, 0.12, 0.15)))
+    fig.part(rough_up(blend(clumps, 0.06), 0.035, 14, seed), LEAVES, rough=0.95, mottle=0.18)
+    return fig
+
+
+def chinampa():
+    """A garden plot raised out of the lake on mud and reeds, 1 long and 0.4 wide, planted in rows, with willows
+    along its edge."""
+    fig = Fig()
+    fig.part(box((0, -0.10, 0), (0.5, 0.13, 0.2), 0.02), (0.42, 0.36, 0.27), rough=0.95, mottle=0.14)
+    rows = [cap((-0.44, 0.035, z), (0.44, 0.035, z), 0.018) for z in np.linspace(-0.14, 0.14, 5)]
+    fig.part(rough_up(blend(rows, 0.01), 0.008, 40), (0.46, 0.52, 0.30), rough=0.95, mottle=0.16)
+    for x in (-0.40, 0.0, 0.40):
+        fig.part(cap((x, 0.0, 0.17), (x, 0.20, 0.17), 0.014, 0.010), (0.40, 0.33, 0.25), rough=0.95)
+        fig.part(rough_up(ell((x, 0.26, 0.17), (0.06, 0.10, 0.06)), 0.012, 30), LEAVES, rough=0.95, mottle=0.14)
+    return fig
+
+
+def precinct(gates=True):
+    """The wall round a sacred precinct, 1 across, low and plastered, with a gate in each side."""
+    fig = Fig()
+    wall = less(box((0, 0.045, 0), (0.5, 0.045, 0.5), 0.003), box((0, 0.045, 0), (0.488, 0.1, 0.488)))
+    if gates:
+        for gx, gz in ((0.5, 0), (-0.5, 0), (0, 0.5), (0, -0.5)):
+            wall = less(wall, box((gx, 0.05, gz), (0.03 if gx else 0.04, 0.1, 0.04 if gx else 0.03)))
+    fig.part(wall, PLASTER, rough=0.9, mottle=0.08)
+    fig.part(less(box((0, -0.03, 0), (0.505, 0.03, 0.505)), box((0, -0.03, 0), (0.48, 0.2, 0.48))), FOOTING, rough=0.95, mottle=0.12)
+    return fig
+
+
+def round_temple():
+    """The round temple of Ehecatl, god of the wind: a circular shrine with a conical thatched roof on a round
+    stepped platform, a stair up its +x face. 0.6 high."""
+    fig = Fig()
+    fig.part(blend([lathe_f(0.20, 0.00, 0.07), lathe_f(0.16, 0.07, 0.13), lathe_f(0.13, 0.13, 0.19)], 0.004), STUCCO, rough=0.9, mottle=0.08)
+    fig.part(stair([(0.20, 0.20, 0.19)], 0.19, 0.08, 0.05), (0.74, 0.70, 0.62), rough=0.9, mottle=0.05)
+    fig.part(lathe_f(0.09, 0.19, 0.33), (0.66, 0.30, 0.22), rough=0.85, mottle=0.06)
+    fig.part(rough_up(lambda p: np.maximum(np.hypot(p[:, 0], p[:, 2]) - 0.12 * (0.58 - p[:, 1]) / 0.25, 0.33 - p[:, 1]), 0.006, 40), THATCH, rough=0.95, mottle=0.12)
+    return fig
+
+
+def lathe_f(r, y0, y1):
+    """An upright drum: radius r, from y0 to y1."""
+    return lambda p: np.maximum(np.hypot(p[:, 0], p[:, 2]) - r, np.maximum(y0 - p[:, 1], p[:, 1] - y1))
+
+
+def fort():
+    """Villa Rica de la Vera Cruz as it was first built: a ring of earth and timber with a gate, a church of adobe
+    and a few houses inside; 1 across."""
+    fig = Fig()
+    ring = less(lambda p: np.hypot(p[:, 0], p[:, 2]) - 0.5, lambda p: np.hypot(p[:, 0], p[:, 2]) - 0.46)
+    ring = np.vectorize if False else ring
+    wall = lambda p: np.maximum(ring(p), np.maximum(-0.15 - p[:, 1], p[:, 1] - 0.10))
+    fig.part(rough_up(less(wall, box((0.48, 0.05, 0), (0.06, 0.1, 0.06))), 0.008, 30), (0.52, 0.42, 0.32), rough=0.95, mottle=0.14)
+    for k in range(36):                                                                                   # the stakes of its palisade
+        a = k / 36 * 2 * math.pi
+        if abs(math.atan2(math.sin(a), math.cos(a))) < 0.14:
+            continue
+        x, z = 0.48 * math.cos(a), 0.48 * math.sin(a)
+        fig.extra(tube([(x, 0.08, z), (x, 0.17, z), (x, 0.19, z)], [0.012, 0.011, 0.002], 5), WOOD, rough=0.9)
+    church = less(box((-0.12, 0.13, -0.05), (0.16, 0.13, 0.08), 0.008), box((0.04, 0.06, -0.05), (0.03, 0.06, 0.03)))
+    fig.part(church, PLASTER, rough=0.9, mottle=0.07)
+    fig.part(lambda p: np.maximum(box((-0.12, 0.30, -0.05), (0.17, 0.06, 0.09), 0.004)(p), (p[:, 1] - 0.36) + 0.6 * np.abs(p[:, 2] + 0.05)), (0.55, 0.36, 0.26), rough=0.9, mottle=0.08)
+    fig.extra(tube([(0.10, 0.26, -0.05), (0.10, 0.42, -0.05)], 0.008, 5), WOOD, rough=0.85)
+    fig.extra(tube([(0.10, 0.38, -0.10), (0.10, 0.38, 0.00)], 0.007, 5), WOOD, rough=0.85)
+    for x, z in ((0.18, 0.22), (-0.20, 0.24), (0.20, -0.25)):
+        fig.part(box((x, 0.07, z), (0.08, 0.07, 0.06), 0.006), STUCCO, rough=0.9, mottle=0.08)
+        fig.part(lambda p, x=x, z=z: np.maximum(box((x, 0.16, z), (0.09, 0.03, 0.07), 0.004)(p), (p[:, 1] - 0.19) + 0.5 * np.abs(p[:, 2] - z)), THATCH, rough=0.95, mottle=0.12)
+    return fig
+
+
+# ------------------------------------------------------------------ for the battles
+
+def arquebusier(robe):
+    """A Spanish soldier with an arquebus, holding it levelled at the shoulder to fire, its muzzle towards +x."""
+    fig = spaniard(robe=robe, right="fwd", left="fwd", cuirass=COTTON)
+    r, l = fig.hands["right"], fig.hands["left"]
+    back, muzzle = r + [-0.10, 0.06, 0.0], l + [0.34, 0.04, 0.0]
+    fig.extra(tube([back, r + [0.0, 0.035, 0.0], muzzle], [0.016, 0.014, 0.009], 6), WOOD, limb=fig.held["right"])
+    fig.extra(tube([r + [0.02, 0.05, 0.0], muzzle + [0.0, 0.008, 0.0]], 0.008, 6), IRON, rough=0.45, limb=fig.held["right"])
+    fig.hands["muzzle"] = muzzle + [0.0, 0.008, 0.0]
+    return fig
+
+
+def standard_bearer(robe, cloth, device, pole=1.55, crest=None):
+    """One who carries his company's standard on a long pole held upright in his right hand: a square of cloth or
+    feather-work, and on the cloth its device."""
+    fig = person(robe=robe, right="hold", skin=SKIN_MX if crest else SKIN_SUN, hair=HAIR_MX if crest else HAIR, beard=not crest, bare=bool(crest),
+                 hose=None if crest else HOSE, boots=None if crest else BOOTS, sleeves=None if crest else robe, tint=True, cuirass=COTTON if crest else STEEL)
+    if not crest:
+        morion(fig)
+    r = fig.hands["right"]
+    fig.extra(tube([r + [0, -0.30, 0], r + [0, pole - 0.62, 0]], 0.011, 5), WOOD, limb=fig.held["right"])
+    top = r + [0, pole - 0.66, 0]
+    flag = slab([(0.0, 0.0), (0.0, -0.30), (-0.32, -0.30), (-0.32, 0.0)], -0.004, 0.004)
+    fig.extra((flag[0] + top, flag[1]), cloth, rough=0.9, limb=fig.held["right"])
+    dv = slab([(-0.12, -0.05), (-0.20, -0.05), (-0.20, -0.25), (-0.12, -0.25)], -0.006, 0.006) if not crest else slab([(-0.16 + 0.07 * math.cos(a), -0.15 + 0.07 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 12, endpoint=False)], -0.006, 0.006)
+    fig.extra((dv[0] + top, dv[1]), device, rough=0.85, limb=fig.held["right"])
+    if not crest:
+        bar = slab([(-0.05, -0.12), (-0.27, -0.12), (-0.27, -0.18), (-0.05, -0.18)], -0.006, 0.006)
+        fig.extra((bar[0] + top, bar[1]), device, rough=0.85, limb=fig.held["right"])
+    else:
+        for k, z in enumerate((-0.04, 0.0, 0.04)):
+            feather((-0.03, 0.99, z * 0.6), (-0.11, 1.22, z * 3), 0.034, crest, fig, across=True)
+    return fig
+
+
+def arrow():
+    """An arrow, 1 long, flying towards +x: a cane shaft, a point of obsidian, feathers at its end."""
+    fig = Fig()
+    fig.extra(tube([(-0.5, 0, 0), (0.42, 0, 0)], 0.012, 5), (0.70, 0.62, 0.46), rough=0.9)
+    fig.extra(tube([(0.40, 0, 0), (0.5, 0, 0)], [0.022, 0.002], 5), OBSIDIAN, rough=0.3)
+    for a in (0, 2.1, 4.2):
+        fig.extra(tube([(-0.48, 0, 0), (-0.40, 0.03 * math.cos(a), 0.03 * math.sin(a)), (-0.32, 0.0, 0.0)], [0.002, 0.012, 0.002], 4, squash=0.3), (0.80, 0.76, 0.66), rough=0.9)
+    fig.part(ell((0.0, 0.0, 0.0), (0.02, 0.012, 0.012)), (0.70, 0.62, 0.46), rough=0.9)
+    return fig
+
+
 # ------------------------------------------------------------------ the cast
 
 def cast():
@@ -421,6 +611,9 @@ def cast():
         "moctezuma": moctezuma(),
         "moctezuma_seated": seated(moctezuma(kneel=True)),
         "litter_bearer": mexican(robe=COTTON, cloak=(0.70, 0.60, 0.44), bare=True),
+        "arquebusier": arquebusier(LINEN),
+        "alferez": standard_bearer(LINEN, (0.86, 0.82, 0.72), MADDER),
+        "tlaxcalan_standard": standard_bearer(COTTON, (0.88, 0.86, 0.80), GOLD, crest=MADDER),
     }
     load_on_back(people["porter"])
     out.update({k: (fig, tinted) for k, fig in people.items()})
@@ -433,7 +626,16 @@ def cast():
     out["temple"] = (temple(), dict(h=0.02))
     out["twin_temple"] = (twin_temple(), dict(h=0.018))
     out["great_pyramid"] = (great_pyramid(), dict(h=0.014))
-    out["houses"] = (houses(3), dict(h=0.013))
+    out["house"] = (house(), dict(h=0.032))
+    out["house_long"] = (house(long=1.5, deep=0.55, high=0.30), dict(h=0.034))
+    out["court_house"] = (court_house(), dict(h=0.03))
+    out["palace"] = (palace(), dict(h=0.03))
+    out["tree"] = (tree(4), dict(h=0.03))
+    out["chinampa"] = (chinampa(), dict(h=0.026))
+    out["precinct"] = (precinct(), dict(h=0.0065))
+    out["round_temple"] = (round_temple(), dict(h=0.012))
+    out["fort"] = (fort(), dict(h=0.011))
+    out["arrow"] = (arrow(), dict(h=0.01, ground=False))
     out["hut"] = (hut(), dict(h=0.016))
     out["palm"] = (palm(), dict(h=0.024))
     out["litter"] = (litter(), dict(h=0.022))

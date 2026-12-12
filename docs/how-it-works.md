@@ -162,9 +162,10 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   lies on the ground over ridges and valleys.
 - **The ships** are built from numbers in each story's `ship.py`: waterline models, as if cut to stand on a
   tabletop map. The Argo is a fifty-oared galley 46 km long on the sheet; Cortés's flagship is a three-masted nao
-  of 48 km with a red cross on the mainsail, and the other ten ships of his fleet are smaller copies of her. The
-  fleet anchors round the flagship at each stop on the places of open water that keep clear of the scene and out
-  of the camera's way.
+  of 34 km with a red cross on the mainsail, and the other ten ships of his fleet are smaller copies of her. Under
+  way the fleet sails in line astern of her. At each stop it anchors on open water out of the picture, well apart,
+  so that only the flagship stands by the scene; at Cuba, where the gathering of the fleet is the story, it
+  anchors round her in view. A stop draws the ships to their anchorage only up to halfway to the next stop.
 - **On foot**: where Cortés's road leaves the sea, the flagship stays at Villa Rica and the story goes on with the
   company: Cortés on horseback, the riders, Malintzin and Aguilar, the friar, soldiers, pikemen, the gun, porters
   and Totonac warriors, three abreast, and from Tlaxcala a file of Tlaxcalan warriors beside them. The column
@@ -183,6 +184,11 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   footing, two pot bellows, an anvil stone with the bloom on it, and a levelled yard that all of it stands on, so
   that nothing is half sunk in the rough land. Moctezuma's litter: a seat on two poles under a canopy of green
   feathers, with four bearers who are figures of their own and walk in step under it.
+- **Towns** in the Cortés story are laid out in blocks along streets (`town` in `cortes/scenes.js`): flat-roofed
+  houses, courtyard houses, temples, gardens with a tree, and an open square in the middle, with the places where
+  the action happens left clear. The map's relief is raised, so its plains are seldom flat: a house is set into
+  the slope, its uphill side a little buried, on a stone footing that reaches down to the lowest ground under it.
+  A lot too steep for that becomes a garden.
 - **The burials** at Cyzicus and Heraclea are acted out with tools. The dead man lies where he fell, or is carried
   from the ship on a bier and set down. Two of the crew throw earth on him a spadeful at a time, and the barrow is
   as high as the earth thrown so far. The barrow is laid over the ground (`drape` in `argo/scenes.js`), so it lies
@@ -206,13 +212,16 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
 - **The words** are set where the eye already is. The heading stands by the place; each line of the tale stands
   beside the figure it is about, joined to it by a fine line. A line stays there once it has been told, with its
   number before it, so the lines of a stop can be read again in order while the scene goes on. Every scene is run
-  through once when the page loads to learn where its figures will go, and the words are placed only where none
-  of that comes, so text never covers the action, other text or the way back to the list of stories. The scene
-  whose lines are shown is the one most on stage; of two equally on, the one whose own stop is nearer. The same
-  run tells when a scene's acting is over: once it is, and the last line has been up long enough to read, a small
-  mark at the foot of the window says to scroll on. The map's own names give way to the words: a name that would
-  lie under a heading or a line fades out whole, with its dot and leader line, until the words have gone. A
-  heading is the name of the place and nothing above it.
+  through once when the page loads to learn where its figures will go (a scene that borrows the company on the
+  road counts the company's figures as its own), and the words are placed only where none of that comes, so text
+  never covers the action, other text or the way back to the list of stories. A line's place is chosen once, as
+  the stop's own view sees the scene when the story has come to rest there, and kept: while the view leans or
+  moves the line goes with its figure, and never jumps to another side. The scene whose lines are shown is the
+  one most on stage; of two equally on, the one whose own stop is nearer. The same run tells when a scene's acting
+  is over: once it is, and the last line has been up long enough to read, a small mark at the foot of the window
+  says to scroll on. The map's own names give way to the words: a name that would lie under a heading or a line
+  fades out whole, with its dot and leader line, until the words have gone. So does a name the view turns over
+  (looking south it would read upside down). A heading is the name of the place and nothing above it.
 - **Type**: the Fell types (IM Fell English and Double Pica, Igino Marini's revival of the faces cut for the Oxford
   press in the 1670s), in `engine/fonts/` under the SIL Open Font License (`OFL.txt`).
 

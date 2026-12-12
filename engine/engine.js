@@ -20,11 +20,13 @@ const MOVING_SCALE = 0.64;            // while the view moves, draw at this frac
 const MOVING_PIXELS = 2.3e6;          // ...and never more than this many pixels, however large the window
 const SETTLE_MS = 130;                // how long the view must rest before the sharp picture
 const FOLLOW_S = 0.26;                // how softly the story follows the scroll bar (seconds to close most of the gap)
-const LENS = { story: 0.5, explore: 0.25 };            // how strongly what lies before and behind the action is blurred (1 was the first, too strong)
+const LENS = { story: 0.4, explore: 0.25 };            // how strongly what lies before and behind the action is blurred (1 was the first, too strong; 0.5 still blurred ships the eye was on)
 const ROAM = { near: 0.13, tiltNear: 48, tiltFar: 12, wheel: 0.0016, glide: 0.16 };   // "Explore the map": nearest distance, tilt close in and far out (degrees from straight down), wheel speed, how long a push carries on (s)
 const GRID = { sea: 0.34, land: 0.06, km: 0.32 };       // the graticule: how much it darkens the sea and the land, and how wide a line is on the sheet (km; never under about a pixel)
 const FAR_NAMES = { above: 1.0, below: 0.93, fade: 0.22, lift: 0.6 };   // the larger names of the wide views: the camera height (sheet units) above which they take over and below which they hand back, how long the change takes (s), and the part of the sun they keep in shade
-const NAMES_GONE = 32;                                  // how many pieces of the map's lettering can be out of the way of the page's words at once
+const NAMES_GONE = 48;                                  // how many pieces of the map's lettering in the window can be out of the way at once (of the page's words, or turned over)
+const DIM = 0.05;                                        // how much the rest of the picture dims round the place where a stop's story is acted out
+const PATIENCE = 0.8;                                    // seconds the heading stays where it is while something covers it, before it moves (so it does not jump about as the view leans)
 const NUDGE = { read: 1.2, word: 0.3, rest: 0.8 };      // the hint to scroll on comes once a stop's last line has been up long enough to read (seconds, and seconds a word) and the reader has not scrolled for `rest` seconds
 const DRY = { until: 46, step: 0.5 };                   // the run through each scene when it first comes on stage: how many seconds of it, in what steps
 const LEAN = { yaw: 0.085, pitch: 0.04, soft: 0.45 };   // how far the mouse leans the camera (radians), and how softly
@@ -397,9 +399,10 @@ const HULL_FRAG = /* glsl */`
     float f = 1.0;
     // lying still: slow rings spreading from the hull as she rocks
     float calm = (1.0 - uGo) + uRough;
-    float ring = sin(d * 50.0 - uTime * (1.25 + 2.0 * uRough) + n * 1.8);
-    float lap = calm * exp(-d / (0.20 + 0.2 * uRough)) * smoothstep(0.0, 0.014, d);
-    f += lap * (0.36 * pow(max(ring, 0.0), 1.7) - 0.17 * max(-ring, 0.0)) * (1.0 - 0.7 * uRough);
+    // (faint and close together, broken up by the noise: a strong first ring read as a line drawn round her)
+    float ring = sin(d * 110.0 - uTime * (1.25 + 2.0 * uRough) + n * 4.0);
+    float lap = calm * exp(-d / (0.10 + 0.2 * uRough)) * smoothstep(0.0, 0.02, d) * smoothstep(0.25, 0.65, n);
+    f += lap * (0.12 * pow(max(ring, 0.0), 1.7) - 0.05 * max(-ring, 0.0)) * (1.0 - 0.7 * uRough);
     // in a storm the sea round her is broken water, not rings
     f += uRough * exp(-d / 0.55) * smoothstep(0.0, 0.02, d) * (0.30 * smoothstep(0.52, 0.80, vnoise(vKm * 0.9 + vec2(uTime * 1.1, uTime * 0.6))) - 0.10 * smoothstep(0.55, 0.2, vnoise(vKm * 0.6 - uTime * 0.5)));
     // a line of foam along the hull, always
@@ -631,7 +634,7 @@ const HIDE_SOFT_FRAG = /* glsl */`
 // sheet has where they stand.
 const LIT_FRAG = /* glsl */`
   uniform vec3 uSun, uSunE, uSky, uPaper;
-  uniform sampler2D uTone, uShade;
+  uniform sampler2D uTone, uShade, uLit;
   uniform vec2 uToneStops, uSize;
   uniform float uNight, uClear;
   varying vec3 vNormal, vColour, vSurface, vWorld;
@@ -655,13 +658,19 @@ const LIT_FRAG = /* glsl */`
     float ndl = dot(n, uSun);
     float sun = vis * (1.0 - shipShadow(vWorld + n * 0.00012, 0.0004));
     vec3 albedo = pow(vColour, vec3(2.2));
-    vec3 bounce = uPaper * (uSunE * uSun.y * vis + uSky);
+    // the light thrown up from the ground has the ground's colour: green under a figure on grass, sand on the beach
+    vec2 under = vec2(vWorld.x / uSize.x + 0.5, 0.5 - vWorld.z / uSize.y);
+    vec3 earth = pow(texture2D(uLit, under).rgb, vec3(2.2));
+    float lum = dot(earth, vec3(0.2126, 0.7152, 0.0722));
+    vec3 bounce = mix(uPaper, earth / max(lum, 1e-3) * dot(uPaper, vec3(0.2126, 0.7152, 0.0722)), 0.65) * (uSunE * uSun.y * vis + uSky);
     #ifdef SOFT
       float facing = (ndl * 0.5 + 0.5) * (ndl * 0.5 + 0.5);                    // smoke has no hard side: the light goes round it
     #else
       float facing = max(ndl, 0.0);
     #endif
-    vec3 light = mix(bounce, uSky, n.y * 0.5 + 0.5) * (0.25 + 0.75 * seen) + uSunE * facing * sun;
+    // what the sculptor's pass found hidden from the sky (folds, armpits, between the legs) also loses some of the sun,
+    // which the shadow picture is too coarse to take from it
+    vec3 light = mix(bounce, uSky, n.y * 0.5 + 0.5) * (0.12 + 0.88 * seen * seen) + uSunE * facing * sun * (0.55 + 0.45 * smoothstep(0.15, 0.75, seen));
     #ifdef TWO_FACED
       if (vSurface.x > 0.9) light += uSunE * max(-ndl, 0.0) * sun * 0.30;      // linen lets some sun through
     #endif
@@ -916,6 +925,15 @@ function widePose(side) {             // the whole road in one picture, and all 
   return wide[side] = p;
 }
 
+/** The camera as it stands at key k once the story has come to rest there: no lean, nothing drawing it aside. */
+const restCam = new THREE.PerspectiveCamera(), restPose = {};
+function restView(k) {
+  const p = confine(keyPose(k, restPose));
+  restCam.copy(camera, false);
+  restCam.position.setFromSphericalCoords(p.radius, p.phi, p.theta).add(p.target); restCam.lookAt(p.target); restCam.updateMatrixWorld();
+  return restCam;
+}
+
 const poseA = {}, poseB = {}, poseNow = { target: new THREE.Vector3() };
 function tell(uNow, dt) {
   const keys = world.keys, last = keys.length - 1;
@@ -1015,7 +1033,7 @@ function play(dt) {
     if (!lead || p > lead.p || (p === lead.p && Math.abs(local) < lead.off)) lead = { p, sc, off: Math.abs(local) };
   }
   world.lead = lead ? lead.sc : null;
-  world.frame(lead && lead.sc.radius ? lead.sc : null, dt);
+  world.frame(world.scenes.filter(sc => sc.p > 0 && sc.radius), dt);
 }
 
 // ---------------------------------------------------------------- the words, and where the eye is led
@@ -1026,14 +1044,14 @@ const ROUND = ['e', 'ne', 'n', 'nw', 'w', 'sw', 's', 'se'];
 let farNames = null;                           // whether the larger names of the wide views are up (null until the first frame)
 // what is on the page: the heading (which key, its size and place), the lines of the tale (of which scene, up to which line,
 // and for how long that one has been the last), and the hint to scroll (whether it shows, and the room it takes)
-const told = { key: -2, hw: 0, hh: 0, hx: 0, hy: 0, headFresh: true, headAt: -1, set: -1, upTo: -1, since: 0, notes: [], hinted: null, hint: null, home: null };
+const told = { key: -2, hw: 0, hh: 0, hx: 0, hy: 0, headFresh: true, headAt: -1, headBad: 0, set: -1, upTo: -1, since: 0, notes: [], hinted: null, hint: null, home: null, vw: 0, vh: 0 };
 const NONE = [];
 const spot = { x: 0.5, y: 0.5, r: 0.45, k: 0 }, aim = { at: new THREE.Vector3(), k: 0, r: 1 };
 const scr = new THREE.Vector3(), pt = { x: 0, y: 0 };
 const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const within = THREE.MathUtils.clamp;
-function toScreen(p, out) {
-  scr.copy(p).project(camera);
+function toScreen(p, out, eye = camera) {
+  scr.copy(p).project(eye);
   out.x = (scr.x + 1) / 2 * window.innerWidth; out.y = (1 - scr.y) / 2 * window.innerHeight;
   return out;
 }
@@ -1088,35 +1106,40 @@ function reachOf(sc) {
     sc.ends = ends < DRY.until - DRY.step ? ends : 0;      // a scene that never comes to rest (a smith at his anvil) is over when its last line is told
     ship.position.copy(was.p); ship.rotation.copy(was.r); ship.updateMatrixWorld(); at.copy(was.at); sc.say = was.say; sail.km = was.km; sail.rest = was.rest; world.told = was.told;
   }
-  const pts = new Float32Array(cells.size * 6);
-  let k = 0;
-  for (const [x, y, z, top] of cells.values()) { pts.set([x, y, z, x, top, z], k); k += 6; }
-  return sc.reach = pts;
+  // each place as a column of points from the feet to the top, none further apart than RUNG, so that words are kept
+  // off a tall thing's middle (a ship's sails) as well as off its foot and its top
+  const RUNG = 0.004, pts = [];
+  for (const [x, y, z, top] of cells.values()) {
+    const n = Math.max(1, Math.ceil((top - y) / RUNG));
+    for (let i = 0; i <= n; i++) pts.push(x, y + (top - y) * i / n, z);
+  }
+  return sc.reach = new Float32Array(pts);
 }
-// the action as the window sees it: its points, and the box they fill
+// the action as the window sees it (or as it would through `eye`): its points, and the box they fill
 const act = { xy: new Float32Array(0), n: 0, x0: 0, y0: 0, x1: 0, y1: 0 };
-function seeAction(sc) {
+function seeAction(sc, eye = camera) {
   const pts = sc && sc.reach, n = pts ? pts.length / 3 : 0, at = world.shipAt, len = world.len, vw = window.innerWidth, vh = window.innerHeight;
-  if (act.xy.length < (n + 3) * 2) act.xy = new Float32Array((n + 3) * 2 + 64);
+  if (act.xy.length < (n + 15) * 2) act.xy = new Float32Array((n + 15) * 2 + 64);
   act.n = 0; act.x0 = act.y0 = Infinity; act.x1 = act.y1 = -Infinity;
   const put = (x, y, z) => {
-    scr.set(x, y, z).project(camera);
+    scr.set(x, y, z).project(eye);
     if (scr.z > 1) return;
     const px = (scr.x + 1) / 2 * vw, py = (1 - scr.y) / 2 * vh;
     act.xy[act.n * 2] = px; act.xy[act.n * 2 + 1] = py; act.n++;
     act.x0 = Math.min(act.x0, px); act.x1 = Math.max(act.x1, px); act.y0 = Math.min(act.y0, py); act.y1 = Math.max(act.y1, py);
   };
   for (let k = 0; k < n; k++) put(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2]);
-  const c = Math.cos(sail.yaw || 0), s = -Math.sin(sail.yaw || 0);                 // and the ship where she is now
-  put(at.x + c * len * 0.5, at.y, at.z + s * len * 0.5); put(at.x - c * len * 0.5, at.y, at.z - s * len * 0.5); put(at.x + c * len * world.form.top[0], at.y + len * world.form.top[1], at.z + s * len * world.form.top[0]);
+  const c = Math.cos(sail.yaw || 0), s = -Math.sin(sail.yaw || 0), [top, high] = world.form.top;      // and the ship where she is now: her length, and her sails up to the masthead
+  for (const f of [-0.5, -0.25, 0, 0.25, 0.5]) for (const h of [0, 0.5, 1]) put(at.x + c * len * lerp(f, top, h), at.y + len * high * h * (1 - 0.5 * Math.abs(f - top)), at.z + s * len * lerp(f, top, h));
 }
 /** How badly a box of words would sit at x, y: the action under it, and the other words under it (others: their boxes
-    { x, y, w, h }, of which `skip` is its own). */
+    { x, y, w, h }, of which `skip` is its own). A line of the tale gives way to those told before it, never to those
+    told after (they give way to it), so that a line once set is not pushed about by the next. */
 function clash(x, y, w, h, others = NONE, skip = null, pad = 16) {
   let hits = 0;
   const x0 = x - pad, y0 = y - pad, x1 = x + w + pad, y1 = y + h + pad, xy = act.xy;
   for (let k = 0; k < act.n; k++) { const px = xy[k * 2], py = xy[k * 2 + 1]; if (px > x0 && px < x1 && py > y0 && py < y1) hits++; }
-  for (const o of others) if (o !== skip) hits += Math.max(0, Math.min(x1, o.x + o.w) - Math.max(x0, o.x)) * Math.max(0, Math.min(y1, o.y + o.h) - Math.max(y0, o.y)) / 40;
+  for (const o of others) if (o !== skip && !(o.k > skip?.k)) hits += Math.max(0, Math.min(x1, o.x + o.w) - Math.max(x0, o.x)) * Math.max(0, Math.min(y1, o.y + o.h) - Math.max(y0, o.y)) / 40;
   return hits;
 }
 /** A line of the tale on the page: its number and its words, and the fine line that will lead to them from the piece they are about. */
@@ -1125,27 +1148,36 @@ function noteOf(text, k) {
   el.innerHTML = `<b>${k + 1}</b>` + text.split(' ').map((w, i) => `<span style="--k:${i}">${esc(w)}</span>`).join(' ');
   lead.innerHTML = '<line class="under"/><line/>';
   capEl.append(el); leadEl.append(lead);
-  return { k, el, lead, lines: lead.querySelectorAll('line'), w: el.offsetWidth, h: el.offsetHeight, x: 0, y: 0, sx: 0, sy: 0, at: -1, fresh: true, on: false, now: false };
+  return { k, el, lead, lines: lead.querySelectorAll('line'), w: el.offsetWidth, h: el.offsetHeight, x: 0, y: 0, sx: 0, sy: 0, at: -1, rest: null, fresh: true, on: false, now: false };
+}
+/** Spot i of the places a line of the tale (n) may stand beside a piece seen at ax, ay (side: where the scene would have
+    it; gap: how far off): the sides round it, from that one on, then the same further out. [x, y] where it stands
+    inside the window, and [x, y] where it would without the window's edge. */
+function spotOf(n, ax, ay, side, gap, i) {
+  const vw = window.innerWidth, vh = window.innerHeight, { w, h } = n, first = Math.max(0, ROUND.indexOf(side));
+  const ring = Math.floor(i / 8), turn = i % 8, [ox, oy] = SIDES[ROUND[(first + (turn % 2 ? (turn + 1) / 2 : -turn / 2) + 8) % 8]], off = gap + ring * 46;
+  const x = ax + ox * off - (ox < 0 ? w : ox === 0 ? w / 2 : 0), y = ay + oy * off - (oy < 0 ? h : oy === 0 ? h / 2 : 0);
+  return [within(x, 22, vw - w - 62), within(y, 18, vh - h - 22), x, y];
 }
 /**
- * Set a line of the tale beside the piece it is about (place; side: where the scene would have it; gap: how far off).
- * It stands on that side if it is free: else on the nearest side that is, further out if it must, and never over the
- * action, the heading, another line (boxes), or the window's edge. Where the window is narrow it goes to the foot of it,
- * over the hint to scroll.
+ * Choose where a line of the tale stands beside the piece it is about, once, as the stop's own view (eye) sees the
+ * scene, the action in `act` as that view has it: on the side the scene asks for if it is free, else on the nearest
+ * side that is, further out if it must, and never over the action, the heading, the lines told before it (boxes), or
+ * the window's edge. It keeps to that spot after, however the view leans or moves.
  */
-function setNote(n, place, side, gap, boxes, narrow, dtReal) {
-  const vw = window.innerWidth, vh = window.innerHeight, { w, h } = n, { x: ax, y: ay } = toScreen(place, pt), first = Math.max(0, ROUND.indexOf(side));
-  const spotOf = i => {
-    const ring = Math.floor(i / 8), turn = i % 8, [ox, oy] = SIDES[ROUND[(first + (turn % 2 ? (turn + 1) / 2 : -turn / 2) + 8) % 8]], off = gap + ring * 46;
-    const x = ax + ox * off - (ox < 0 ? w : ox === 0 ? w / 2 : 0), y = ay + oy * off - (oy < 0 ? h : oy === 0 ? h / 2 : 0);
-    const fx = within(x, 22, vw - w - 62), fy = within(y, 18, vh - h - 22);
-    return [fx, fy, clash(fx, fy, w, h, boxes, n) + (Math.abs(fx - x) + Math.abs(fy - y)) / 30 + i * 0.02];
-  };
-  let at = n.at >= 0 ? spotOf(n.at) : null;
-  if (!at || at[2] >= 1) {
-    let best = Infinity;
-    for (let i = 0; i < 48; i++) { const q = spotOf(i); if (q[2] < best) { best = q[2]; n.at = i; at = q; if (best < 1 - 1e-9 && i % 8 === 7) break; } }
+function chooseNote(n, place, side, gap, boxes, eye) {
+  const { x: ax, y: ay } = toScreen(place, pt, eye);
+  let best = Infinity, clean = false;
+  for (let i = 0; i < 88 && !(clean && i % 8 === 0); i++) {
+    const [x, y, ux, uy] = spotOf(n, ax, ay, side, gap, i), hits = clash(x, y, n.w, n.h, boxes, n), c = hits + (Math.abs(x - ux) + Math.abs(y - uy)) / 30 + i * 0.02;
+    if (c < best) { best = c; n.at = i; n.rest = { k: n.k, x, y, w: n.w, h: n.h }; }
+    clean ||= hits < 1;
   }
+}
+/** Set a line of the tale at its spot beside the piece it is about, as the window sees it now. Where the window is
+    narrow it goes to the foot of it, over the hint to scroll. */
+function setNote(n, place, side, gap, narrow, dtReal) {
+  const vw = window.innerWidth, vh = window.innerHeight, { w, h } = n, { x: ax, y: ay } = toScreen(place, pt), at = spotOf(n, ax, ay, side, gap, n.at);
   n.x = narrow ? (vw - w) / 2 : at[0]; n.y = narrow ? Math.min(vh - h - 30, told.hint.y - h - 14) : at[1];
   const e = n.fresh ? 1 : ease(dtReal, 0.2);
   n.sx += (n.x - n.sx) * e; n.sy += (n.y - n.sy) * e; n.fresh = false;
@@ -1196,10 +1228,12 @@ function words(dtReal) {
     if (act.n) spots.push(fit(mid - w / 2, act.y0 - h - 26), fit(act.x0 - w * 0.3, act.y0 - h - 26), fit(act.x1 - w * 0.7, act.y0 - h - 26), fit(act.x0 - w - 30, act.y0 - h * 0.2), fit(act.x1 + 30, act.y0 - h * 0.2),
       fit(vw / 2 - w / 2, 18), fit(24, 18), fit(vw - w - 70, 18), fit(mid - w / 2, act.y1 + 30));
     let pick = told.headAt;
-    if (!(pick >= 0 && pick < spots.length && clash(spots[pick][0], spots[pick][1], w, h, away, null, 6) === 0)) {
+    const kept = pick >= 0 && pick < spots.length;
+    told.headBad = kept && clash(spots[pick][0], spots[pick][1], w, h, away, null, 6) > 0 ? told.headBad + dtReal : 0;
+    if (!kept || (told.headBad > 0 && (still || told.headBad > PATIENCE))) {
       let best = Infinity;
       spots.forEach(([x, y], i) => { const c = clash(x, y, w, h, away, null, 6) + i * 0.01; if (c < best) { best = c; pick = i; } });
-      told.headAt = pick;
+      told.headAt = pick; told.headBad = 0;
     }
     const e = told.headFresh ? 1 : ease(dtReal, 0.22);
     told.hx += (spots[pick][0] - told.hx) * e; told.hy += (spots[pick][1] - told.hy) * e; told.headFresh = false;
@@ -1229,9 +1263,8 @@ function words(dtReal) {
     goEl.classList.toggle('on', hinted);
   }
   told.hint ||= box(goEl);
-  // what a line must keep clear of besides the action: the heading, the hint's place, the way back to all the stories,
-  // and the lines already set
-  const boxes = [head, told.hint, told.home].filter(Boolean);
+  // a window of another size has its lines set again
+  if (vw !== told.vw || vh !== told.vh) { told.vw = vw; told.vh = vh; for (const n of told.notes) n.at = -1; }
   for (const n of told.notes) {
     const shown = n.k <= upTo && (!narrow || n.k === upTo), now = n.k === upTo;
     if (shown !== n.on) {
@@ -1239,12 +1272,19 @@ function words(dtReal) {
       if (shown) { n.fresh = true; n.at = -1; } else n.lead.classList.remove('on');
     }
     if (now !== n.now) { n.now = now; n.el.classList.toggle('now', now); n.lead.classList.toggle('now', now); }
-    if (shown && !n.fresh) boxes.push(n);
   }
+  // each line's spot is chosen as the stop's own view sees the scene, keeping clear of the heading, the hint's place, the
+  // way back to all the stories, and the lines told before it; then it keeps that spot, and never jumps
+  const boxes = [head, told.hint, told.home].filter(Boolean);
+  let eye = null;
   for (const n of told.notes) if (n.on) {
-    const [, place, side = 'ne', gap = 40] = sc.say.beats[n.k], fresh = n.fresh;
-    setNote(n, place, side, gap, boxes, narrow, dtReal);
-    if (fresh) boxes.push(n);
+    const [, place, side = 'ne', gap = 40] = sc.say.beats[n.k];
+    if (n.at < 0) {
+      if (!eye) { eye = restView(keys[sc.key]); seeAction(sc, eye); }
+      chooseNote(n, place, side, gap, boxes, eye);
+    }
+    boxes.push(n.rest);
+    setNote(n, place, side, gap, narrow, dtReal);
   }
 
   // the map's own names give way where these words stand
@@ -1266,18 +1306,21 @@ function touches(quad, [x0, y0, x1, y1], m) {
 
 /**
  * The map's own names give way to the page's words (rects: where those stand, in window pixels): a name that would
- * lie under them fades out whole, with its dot and leader line, and comes back when they have gone.
+ * lie under them fades out whole, with its dot and leader line, and comes back when they have gone. So does a name
+ * the view turns over, its words running more than UPSET from left to right across the window (a view looking south
+ * would have it read upside down).
  */
-const quad = new Float32Array(8);
+const quad = new Float32Array(8), UPSET = Math.cos(THREE.MathUtils.degToRad(110));
 function giveWay(rects, dtReal) {
-  const N = world.namesU, far = N.uFarMix.value, e = still ? 1 : ease(dtReal, 0.18);
+  const N = world.namesU, far = N.uFarMix.value, e = still ? 1 : ease(dtReal, 0.18), view = [0, 0, window.innerWidth, window.innerHeight];
   let n = 0;
   for (const r of world.rooms) {
     const shown = r.far ? far > 0.02 : far < 0.98;
-    let under = shown && rects.length > 0;
+    let under = shown, front = true;
     if (under) {
-      for (let k = 0; k < 4 && under; k++) { toScreen(r.corners[k], pt); quad[k * 2] = pt.x; quad[k * 2 + 1] = pt.y; under = scr.z < 1; }   // not behind the eye
-      under &&= rects.some(q => touches(quad, q, 8));
+      for (let k = 0; k < 4 && front; k++) { toScreen(r.corners[k], pt); quad[k * 2] = pt.x; quad[k * 2 + 1] = pt.y; front = scr.z < 1; }   // not behind the eye
+      const dx = quad[0] - quad[2], dy = quad[1] - quad[3];       // the way its words run across the window, from their start to their end
+      under = front && touches(quad, view, 0) && (dx < UPSET * Math.hypot(dx, dy) || rects.some(q => touches(quad, q, 8)));     // (one out of the window is no matter)
     }
     r.gone = !shown || (!under && r.gone < 0.004) ? 0 : r.gone + ((under ? 1 : 0) - r.gone) * e;
     if (r.gone > 0) for (const b of r.boxes) if (n < NAMES_GONE) { N.uGone.value[n].set(b[0], b[1], b[2], b[3]); N.uGoneTurn.value[n++].set(b[4], b[5], r.gone, r.far ? 1 : 0); }
@@ -1298,12 +1341,13 @@ function focusOn(dtReal) {
   const eye = camera.position, at = world.shipAt, len = world.len, c = Math.cos(sail.yaw || 0) * len * 0.5, s = -Math.sin(sail.yaw || 0) * len * 0.5;
   let near = Infinity, far = 0;
   const see = (x, y, z) => { const d = (x - eye.x) * fwd.x + (y - eye.y) * fwd.y + (z - eye.z) * fwd.z; if (d > 0.02) { near = Math.min(near, d); far = Math.max(far, d); } };
+  see(controls.target.x, controls.target.y, controls.target.z);              // what the camera looks at is never soft
   if (world.told > world.seaEnd) see(goerAt.x, goerAt.y, goerAt.z);         // on the road on foot the story is where the company is
   else { see(at.x + c, at.y, at.z + s); see(at.x - c, at.y, at.z - s); see(at.x, at.y + len * 0.4, at.z); }
   const sc = world.lead;
   if (sc && sc.p > 0.5) for (const k of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) k.reach((x, y, z, top) => { see(x, y, z); see(x, top, z); }, at, 0);
   if (!(far > 0)) return;
-  const inv = (1 / near + 1 / far) / 2, band = Math.min(1.1, Math.max(0.2, (1 / near - 1 / far) / 2 + 0.07)), e = lens.fresh || still ? 1 : ease(dtReal, 0.3);
+  const inv = (1 / near + 1 / far) / 2, band = Math.min(2.6, Math.max(0.2, (1 / near - 1 / far) / 2 + 0.07)), e = lens.fresh || still ? 1 : ease(dtReal, 0.3);
   lens.inv += (inv - lens.inv) * e; lens.band += (band - lens.band) * e; lens.fresh = false;
   lens.focus = 1 / lens.inv;
 }
@@ -1315,9 +1359,10 @@ function attend(dtReal) {
     const f = sc.focus || sc.centre, d = camera.position.distanceTo(f);
     toScreen(f, pt);
     const r = within(sc.radius * 1.2 / d / Math.tan(rad(FOV / 2)) * 0.5 + 0.11, 0.25, 0.5), e = spot.k < 0.02 ? 1 : ease(dtReal, 0.5);
-    spot.x += (pt.x / window.innerWidth - spot.x) * e; spot.y += (1 - pt.y / window.innerHeight - spot.y) * e; spot.r += (r - spot.r) * e;
+    // (kept inside the window: a place of attention off its edge would dim nearly all of the picture)
+    spot.x += (within(pt.x / window.innerWidth, 0.2, 0.8) - spot.x) * e; spot.y += (within(1 - pt.y / window.innerHeight, 0.2, 0.8) - spot.y) * e; spot.r += (r - spot.r) * e;
   }
-  spot.k += ((sc ? sc.p * (sc.dim ?? 0.10) : 0) - spot.k) * (still ? 1 : ease(dtReal, 0.5));
+  spot.k += ((sc ? sc.p * (sc.dim ?? DIM) : 0) - spot.k) * (still ? 1 : ease(dtReal, 0.5));
   outMat.uniforms.uSpot.value.set(spot.x, spot.y, spot.r, spot.k);
 }
 
@@ -1692,7 +1737,7 @@ async function start() {
   shipGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(shipBytes, shipInfo.vertices * F * 4, shipInfo.triangles * 3), 1));
   const litU = { uSun: { value: sunDir }, uSunE: { value: sunE }, uSky: { value: skyE },
     uPaper: { value: new THREE.Vector3(...L.paper) }, uTone: { value: toneTex }, uToneStops: { value: new THREE.Vector2(...L.tone_stops) },
-    uShade: { value: shadeTex }, uClear: { value: L.clear }, uSize, uNight: shared.uNight, uTime: shared.uTime, ...shadowU, ...drapeU };
+    uShade: { value: shadeTex }, uLit: { value: lit }, uClear: { value: L.clear }, uSize, uNight: shared.uNight, uTime: shared.uTime, ...shadowU, ...drapeU };
   const sails = [0, 1, 2, 3].map(k => shipInfo.sails[k] || shipInfo.sails[0]);       // the shader holds four; a ship with fewer repeats the first
   const shipU = { ...litU, uPhase: { value: 0 }, uSweep: { value: shipInfo.sweep }, uLift: { value: shipInfo.lift },
     uRest: { value: 1 }, uFill: { value: 0 }, uFurl: { value: 0 },
@@ -1728,7 +1773,8 @@ async function start() {
       this.mesh.frustumCulled = false;
       this.mesh.layers.set(1);                  // layer 1: what the eye sees of the pieces; layer 2: those that cast a shadow
       if (soft) this.mesh.renderOrder = 4; else if (o.cast !== false) this.mesh.layers.enable(2);
-      this.solid = !soft && o.cast !== false && o.parent !== ship;      // a figure on the sheet, which words must keep clear of
+      this.solid = !soft && o.cast !== false && o.parent !== ship && !o.scenery;      // a figure on the sheet, which words must keep clear of
+      this.casts = !soft && o.cast !== false && o.parent !== ship;      // anything that throws a shadow on the sheet: a figure, or scenery (a town's houses)
       if (!piece.boundingBox) piece.computeBoundingBox();
       this.high = piece.boundingBox.max.y;
       this.wide = Math.max(-piece.boundingBox.min.x, piece.boundingBox.max.x, -piece.boundingBox.min.z, piece.boundingBox.max.z);
@@ -1750,9 +1796,10 @@ async function start() {
     thin(i, v) { this.seed.setX(i, v); this.seed.needsUpdate = true; }
     arms(i, right = 0, left = right) { this.seed.setZ(i, right); this.seed.setW(i, left); this.seed.needsUpdate = true; }
     done() { this.mesh.instanceMatrix.needsUpdate = true; }
-    /** Tell `note` where each copy now stands (x, foot, z, head, how far it reaches sideways), leaving out those within r of `near`. */
-    reach(note, near, r) {
-      if (!this.solid) return;
+    /** Tell `note` where each copy now stands (x, foot, z, head, how far it reaches sideways), leaving out those within r of `near`.
+        Scenery is left out too, unless `all` (for the shadows, which it throws like anything else). */
+    reach(note, near, r, all = false) {
+      if (!(all ? this.casts : this.solid)) return;
       const m = this.mesh.instanceMatrix.array;
       for (let i = 0, o = 0; i < this.count; i++, o += 16) {
         const tall = Math.hypot(m[o + 4], m[o + 5], m[o + 6]), foot = m[o + 13] + (this.drape ? groundY(m[o + 12], m[o + 14]) : 0);
@@ -1791,7 +1838,7 @@ async function start() {
   const decalGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const hullOf = shipInfo.hull;
   const stage = {
-    THREE, K, W, H, len, km: 0.001, ll, xy, groundY, sun: sunDir, rivers: map.rivers, stops: map.story.stops,
+    THREE, K, W, H, len, km: 0.001, ll, xy, groundY, sun: sunDir, rivers: map.rivers, stops: map.story.stops, fov: FOV,
     // the ship's rail at a point along her (in ship lengths, as her ship.py shapes her): half her breadth there, and its height
     beam: x => hullOf.beam * Math.sin(Math.PI * THREE.MathUtils.clamp((x - hullOf.x0) / (hullOf.x1 - hullOf.x0), 0, 1)) ** hullOf.power,
     rail: x => { const r = shipInfo.rail, f = THREE.MathUtils.clamp((x - r[0][0]) / (r[1][0] - r[0][0]), 0, r.length - 1.001), i = Math.floor(f); return lerp(r[i][1], r[i + 1][1], f - i); },
@@ -1886,13 +1933,18 @@ async function start() {
     box[4] = Math.min(box[4], d - r); box[5] = Math.max(box[5], d + r);
     box[6] = Math.min(box[6], x - r); box[7] = Math.max(box[7], x + r); box[8] = Math.min(box[8], z - r); box[9] = Math.max(box[9], z + r);
   };
-  const noteCopy = (x, y, z, top, wide) => { take(x, y, z, wide); take(x, top, z, wide); };
-  const frame = (sc, dt) => {
+  // Only what is in the picture, or near enough to its edge to throw a shadow into it: ships run aground far behind the
+  // company, or the tail of a long column, would stretch both pictures and leave each figure a few coarse dots of them,
+  // whose edges crawl as it walks.
+  const seenAt = new THREE.Vector3(), VIEW = 1.5;
+  const inView = (x, y, z) => { seenAt.set(x, y, z).project(camera); return seenAt.z < 1 && Math.abs(seenAt.x) < VIEW && Math.abs(seenAt.y) < VIEW; };
+  const noteCopy = (x, y, z, top, wide) => { if (inView(x, y, z)) { take(x, y, z, wide); take(x, top, z, wide); } };
+  const frame = (on, dt) => {                   // on: the scenes on stage
     box.set([Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
-    // only the ships on stage: one that waits out of sight for its scene would stretch both pictures all the way to
-    // where it waits, and leave the ship a few dots of them
-    for (const s of fleet.children) if (s.visible) { take(s.position.x, s.position.y, s.position.z, len * 0.6); take(s.position.x, s.position.y + len * shipInfo.top[1], s.position.z, len * 0.3); }
-    if (sc) for (const k of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) k.reach(noteCopy, shipAt, -1);
+    camera.updateMatrixWorld();
+    for (const s of fleet.children) if (s.visible && inView(s.position.x, s.position.y, s.position.z)) { take(s.position.x, s.position.y, s.position.z, len * 0.6); take(s.position.x, s.position.y + len * shipInfo.top[1], s.position.z, len * 0.3); }
+    for (const one of on) for (const k of [...(one.group.userData.crowds || []), ...(one.crowds || [])]) k.reach(noteCopy, shipAt, -1, true);
+    if (!(box[1] > box[0])) take(controls.target.x, controls.target.y, controls.target.z, len);      // nothing in sight: a small picture where the eye is
     const k = sunFrame.r ? ease(dt || 1, 0.3) : 1, to = (key, v) => { sunFrame[key] += (v - sunFrame[key]) * k; };
     to('a', (box[0] + box[1]) / 2); to('b', (box[2] + box[3]) / 2); to('r', Math.max(box[1] - box[0], box[3] - box[2]) * 0.52 + len * 0.05);
     to('near', box[5]); to('far', box[4]);
@@ -2020,7 +2072,7 @@ async function start() {
   resize();
   u = uOf(window.scrollY);
   tell(u, 0);
-  frame(null, 0);
+  frame([], 0);
   const show = on => { for (const s of world.scenes) { s.group.visible = on; s.also?.forEach(m => { m.visible = on; }); } };
   progress(0.6); await breathe();
   show(true);                                                  // so every shader is ready before the first scene comes on

@@ -12,59 +12,50 @@
 <style>
   /* the Fell types, as on the stories (engine/fonts, OFL) */
   @font-face { font-family: "Fell"; src: url("engine/fonts/IMFeENrm28P.ttf") format("truetype"); font-display: swap; }
-  @font-face { font-family: "Fell"; font-style: italic; src: url("engine/fonts/IMFeENit28P.ttf") format("truetype"); font-display: swap; }
   @font-face { font-family: "Fell Display"; src: url("engine/fonts/IMFELLDoublePica-Regular.ttf") format("truetype"); font-display: swap; }
-  :root { color-scheme: dark; --ink: #f1ede3; --dim: rgba(241, 237, 227, .68); --line: rgba(241, 237, 227, .16);
+  :root { color-scheme: dark; --ink: #f1ede3; --ease: cubic-bezier(.2, .7, .2, 1);
           --text: "Fell", "Hoefler Text", Baskerville, serif; --display: "Fell Display", "Fell", "Hoefler Text", Baskerville, serif; }
   html { background: #141311; }
   body { margin: 0; padding: clamp(28px, 6vh, 72px) clamp(18px, 5vw, 64px) 48px; font: 400 18px/1.45 var(--text); color: var(--ink);
          -webkit-font-smoothing: antialiased; font-synthesis: none; }
   main { max-width: 1180px; margin: 0 auto; }
-  header { max-width: 640px; margin-bottom: clamp(28px, 5vh, 52px); }
-  h1 { margin: 0 0 12px; font: 400 clamp(40px, 5.4vw, 68px)/1.02 var(--display); }
-  header p { margin: 0; color: var(--dim); font-size: 20px; text-wrap: pretty; }
+  h1 { margin: 0 0 clamp(28px, 5vh, 52px); font: 400 clamp(40px, 5.4vw, 68px)/1.02 var(--display); }
   ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: clamp(28px, 4vw, 48px); }
   a.story { display: block; color: inherit; text-decoration: none; border-radius: 6px; }
   a.story:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; }
-  .clip { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px; background: #23201c;
-          box-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 12px 36px rgba(0, 0, 0, .35); }
-  .clip img, .clip video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-  .clip video { opacity: 0; transition: opacity .4s; }
+  .clip { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px; background: #23201c; isolation: isolate;
+          box-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 12px 36px rgba(0, 0, 0, .35); transition: transform .4s var(--ease), box-shadow .4s var(--ease); }
+  .clip > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block;
+              transition: opacity .4s, transform .7s var(--ease); }
+  .clip video { opacity: 0; }
   .clip video.on { opacity: 1; }                /* the still stays under it until the clip has its first frame */
-  a.story h2 { margin: 18px 0 6px; font: 400 clamp(28px, 2.6vw, 36px)/1.1 var(--display); }
-  a.story p { margin: 0; color: var(--dim); text-wrap: pretty; }
-  a.story .open { display: inline-block; margin-top: 10px; font-style: italic; color: var(--ink); border-bottom: 1px solid var(--line); transition: border-color .2s; }
-  a.story:hover .open, a.story:focus-visible .open { border-color: var(--ink); }
-  footer { max-width: 1180px; margin: clamp(40px, 7vh, 72px) auto 0; padding-top: 18px; border-top: 1px solid var(--line); color: var(--dim); font-size: 16px; }
-  footer a { color: inherit; }
+  /* a card under the pointer or the keyboard rises a little and its picture draws closer; with less motion, only its shadow deepens */
+  a.story:is(:hover, :focus-visible) .clip { box-shadow: 0 2px 4px rgba(0, 0, 0, .5), 0 22px 52px rgba(0, 0, 0, .55); }
+  @media (prefers-reduced-motion: no-preference) {
+    a.story:is(:hover, :focus-visible) .clip { transform: translateY(-5px); }
+    a.story:is(:hover, :focus-visible) .clip > * { transform: scale(1.035); }
+  }
+  a.story h2 { margin: 18px 0 0; font: 400 clamp(28px, 2.6vw, 36px)/1.1 var(--display); }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <h1>Journeys on relief maps</h1>
-    <p>Scroll, and the ship sails or the column marches along its road. At each stop small figures act out that part of the story beside its lines.</p>
-  </header>
+  <h1>Journeys on relief maps</h1>
   <ul>
     <li>
       <a class="story" href="argo/">
         <div class="clip"><img src="argo/card.jpg" width="800" height="450" alt=""><video muted loop playsinline preload="none" width="800" height="450" aria-hidden="true"><source src="argo/card.mp4" type="video/mp4"></video></div>
         <h2>The Voyage of the Argo</h2>
-        <p>Jason sails from Iolcus in Greece to Colchis, today western Georgia, to bring back the Golden Fleece. The Greek myth as Apollonius of Rhodes told it, in ten stops.</p>
-        <span class="open">Open the story</span>
       </a>
     </li>
     <li>
       <a class="story" href="cortes/">
         <div class="clip"><img src="cortes/card.jpg" width="800" height="450" alt=""><video muted loop playsinline preload="none" width="800" height="450" aria-hidden="true"><source src="cortes/card.mp4" type="video/mp4"></video></div>
         <h2>The Road to Tenochtitlan</h2>
-        <p>In 1519 Hernán Cortés sails from Cuba to the coast of Mexico and marches inland to Tenochtitlan, the island capital of the Mexica, in nine stops.</p>
-        <span class="open">Open the story</span>
       </a>
     </li>
   </ul>
 </main>
-<footer>Each story loads about 50 MB of map when it is opened. <a href="https://github.com/bumbeishvili/argo">How they are made</a>.</footer>
 <script>
   // a story's clip plays only while its card is on screen, and not for those who ask for less motion or to save data:
   // they keep the still

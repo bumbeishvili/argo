@@ -24,7 +24,7 @@ The two stories are `argo/`, the voyage of the Argo, and `cortes/`, Cortés's ro
 
 Nothing has to be built or installed to open the pages: they are plain files. Any static host serves the folder
 as it is (on GitHub: Settings, Pages, deploy from the `main` branch, folder `/`). The list of stories loads about
-2.5 MB: the two stills, three fonts and the two clips, which play only while they are on screen and not at all for
+2 MB: the two stills, one font and the two clips, which play only while they are on screen and not at all for
 someone who asks for less motion or to save data. A story's page fetches about 50 MB when it is opened, most of it
 the baked sheet. While that comes, the page shows how far it has got, in per cent, and one short line at a time
 from the story's own `LOADING` list.

@@ -132,11 +132,11 @@ export function makeScenes(S) {
       theirs: their two ranks (m each, the front first); archers (a) behind them; waiting: where their ranks stand
       before they come on, `back` km further off. */
   const APART = 3.8;
-  function lines(mid, yaw, n, m, a, back = 11) {
-    const away = yaw + Math.PI, wide = rank(step(mid, away, 2.4), yaw, n + 4, APART);
-    const theirs = [...rank(step(mid, yaw, 1.3), away, m, APART), ...rank(step(mid, yaw, 4.4), away, m, APART, 0.6)];
-    return { ours: rank(step(mid, away, 1.3), yaw, n, APART), wings: [wide[0], wide.at(-1)], theirs,
-      archers: rank(step(mid, yaw, 12), away, a, 5), waiting: theirs.map(q => step(q, yaw, back)) };
+  function lines(mid, yaw, n, m, a, back = 11, { apart = APART, second = 4.4, bows = 12 } = {}) {
+    const away = yaw + Math.PI, wide = rank(step(mid, away, 2.4), yaw, n + 4, apart);
+    const theirs = [...rank(step(mid, yaw, 1.3), away, m, apart), ...rank(step(mid, yaw, second), away, m, apart, 0.6)];
+    return { ours: rank(step(mid, away, 1.3), yaw, n, apart), wings: [wide[0], wide.at(-1)], theirs,
+      archers: rank(step(mid, yaw, bows), away, a, 5), waiting: theirs.map(q => step(q, yaw, back)) };
   }
   /** One of the enemy in a battle, the k-th (copy i of crowd c): it stands at `wait`, comes on to q at tOn, trades blows
       there until tBreak if it is in the front rank, and then goes to `off`; or it falls at `fell`, and lies there. yaw:
@@ -258,71 +258,242 @@ export function makeScenes(S) {
   const SOLDIERS = company.members.map((m, k) => m.name === 'soldier' || m.name === 'pikeman' ? k : -1).filter(k => k >= 0);
   const RIDERS = company.members.map((m, k) => m.name === 'rider' ? k : -1).filter(k => k >= 0);
 
-  // ---- the fleet: ten ships besides the flagship, in her company from Cuba to the coast of Mexico. Under way they sail
-  // in line astern of her, on the water she has sailed. At a stop they come to anchor well out, where they stand
-  // neither between the eye and what is done there nor over it. At Cempoala they are run aground, and lie on the beach.
+  // ---- the fleet: ten ships besides the flagship. They keep to one way over the water, each behind the one before her,
+  // so that none can cross another's path or run into another: from the north coast of Cuba, where they come from
+  // Havana, to their anchorage behind the flagship off Cape San Antonio, and from there along her own road, every
+  // other one LANE km to the other side of it. At the cape they lie at anchor CLOSE km apart, and they close up so
+  // again as they come in to Cempoala, where they are run aground. At Cozumel they wait further back along the way,
+  // out of the picture, and come up again once she sails on.
+  // Where each one is hangs only on where the story is: scrolled back, they go back the way they came.
   const fleet = (() => {
     const SIZE = 0.55, N = 10, ships = Array.from({ length: N }, () => S.vessel(SIZE)), long = S.len * SIZE;
+    const LAG = 32, CLOSE = 15, FIRST = 34, LANE = 8, CATCH = 2;   // km apart under way, at anchor; how far behind her the first; to the side; how much faster than her they come up
     const wet = (x, z, yaw, len) => [-0.5, 0, 0.5].every(f => gy(x + Math.cos(yaw) * len * f, z - Math.sin(yaw) * len * f) < LAND * 0.5);
-    // in line: each LAG km behind the one before her, every other one up to SIDE km to one side of the track, as far as
-    // the water there allows
-    const LAG = 30, SIDE = 6, a = new V(), b = new V();
-    function track(km, side, out) {
-      S.onRoad(Math.max(0, km), a); S.onRoad(Math.max(0, km) + 4, b);
+    // The way they keep. In to the cape from the east along the north coast of Cuba (km east and south of where she lies
+    // there); then her road, except where it doubles back on itself (she goes in to a berth and out again the way she
+    // came): there they turn across short of it, on an easy curve. Distances along it are its own (`way` km, 0 where
+    // the road starts, less than 0 on the way in); wayOf(s) is where on it she is when she is s km along her road.
+    const A = S.onRoad(0, new V());
+    let IN = [[0, 0], [25, -55], [70, -120], [150, -170], [250, -195], [340, -215]].map(([e, so]) => near(A, e, so));
+    for (let r = 0; r < 3; r++) IN = [IN[0], ...IN.slice(0, -1).flatMap((q, i) => [q.clone().lerp(IN[i + 1], 0.25), q.clone().lerp(IN[i + 1], 0.75)]), IN.at(-1)];
+    const STEP = 2, road = [];
+    for (let k = 0; k < SEA_END; k += STEP) road.push({ k, p: S.onRoad(k, new V()) });
+    road.push({ k: SEA_END, p: S.onRoad(SEA_END, new V()) });
+    const headOf = (i, j) => facing(road[Math.max(0, Math.min(road.length - 1, i))].p, road[Math.max(0, Math.min(road.length - 1, j))].p);
+    // Where the road doubles back, the way leaves it on the way in at i0 and joins it again on the way out at i1, by the
+    // shortest path that never turns tighter than TURN km and keeps to open water: an arc, a straight and an arc (a
+    // Dubins path), from the pair of places that makes the whole way shortest.
+    const TURN = [24, 18, 13];
+    const sides = [[1, 1], [-1, -1], [1, -1], [-1, 1]];                   // which way each arc turns: 1 left, -1 right
+    function roundTurn(p0, h0, p1, h1, r) {
+      // worked in (x, north); n(s, h): from the middle of an arc turning s to the ship on it heading h
+      const x0 = p0.x, y0 = -p0.z, x1 = p1.x, y1 = -p1.z, nx = (s, h) => s * Math.sin(h), ny = (s, h) => -s * Math.cos(h), mod = a => ((a % TAU) + TAU) % TAU;
+      let best = null;
+      for (const [s0, s1] of sides) {
+        const ax = x0 - r * nx(s0, h0), ay = y0 - r * ny(s0, h0), bx = x1 - r * nx(s1, h1), by = y1 - r * ny(s1, h1), d = Math.hypot(bx - ax, by - ay), psi = Math.atan2(by - ay, bx - ax);
+        const tries = s0 === s1 ? [psi] : d < 2 * r ? [] : [1, -1].flatMap(e => [psi + Math.PI / 2 + e * Math.acos(2 * r / d), psi - Math.PI / 2 + e * Math.acos(2 * r / d)]);
+        for (const phi of tries) {
+          const tx0 = ax + r * nx(s0, phi), ty0 = ay + r * ny(s0, phi), tx1 = bx + r * nx(s1, phi), ty1 = by + r * ny(s1, phi);
+          const L = (tx1 - tx0) * Math.cos(phi) + (ty1 - ty0) * Math.sin(phi), off = (tx1 - tx0) * Math.sin(phi) - (ty1 - ty0) * Math.cos(phi);
+          if (L < 0 || Math.abs(off) > 1e-7) continue;
+          const sw0 = s0 > 0 ? mod(phi - h0) : mod(h0 - phi), sw1 = s1 > 0 ? mod(h1 - phi) : mod(phi - h1), len = r * (sw0 + sw1) + L;
+          if (!best || len < best.len) best = { len, s0, s1, ax, ay, bx, by, phi, sw0, sw1, tx0, ty0, L };
+        }
+      }
+      if (!best) return null;
+      const { s0, s1, ax, ay, bx, by, phi, sw0, sw1, tx0, ty0, L } = best, out = [], every = 2 * U;
+      const put = (x, y, h) => out.push(Object.assign(new V(x, 0, -y), { yaw: h }));
+      for (let a = every / r; a < sw0; a += every / r) { const h = h0 + s0 * a; put(ax + r * nx(s0, h), ay + r * ny(s0, h), h); }
+      for (let m = 0; m <= L; m += every) put(tx0 + Math.cos(phi) * m, ty0 + Math.sin(phi) * m, phi);
+      for (let a = 0; a < sw1 - 0.5 * every / r; a += every / r) { const h = phi + s1 * a; put(bx + r * nx(s1, h), by + r * ny(s1, h), h); }
+      return { len: best.len, pts: out };
+    }
+    // open water: a ship on it, her length along and a lane to either side, is afloat
+    const open = q => [-0.6, 0, 0.6].every(f => [-5, 0, 5].every(o => {
+      const x = q.x + Math.cos(q.yaw) * long * f + Math.sin(q.yaw) * o * U, z = q.z - Math.sin(q.yaw) * long * f + Math.cos(q.yaw) * o * U;
+      return gy(x, z) < LAND * 0.5;
+    }));
+    const turns = [];
+    for (let i = 10; i < road.length - 10; i++) {
+      const turn = Math.abs(Math.atan2(Math.sin(headOf(i + 2, i + 10) - headOf(i - 10, i - 2)), Math.cos(headOf(i + 2, i + 10) - headOf(i - 10, i - 2))));
+      if (turn <= 2.1) continue;
+      const last = turns.at(-1);
+      if (last && i <= last.a1 + 1) last.a1 = i; else turns.push({ a0: i, a1: i });
+    }
+    const cut = new Array(road.length).fill(-1), pts = IN.slice(1).reverse(), at = [];   // (cut: which turn a road point is cut by)
+    turns.forEach((tn, n) => {
+      for (const r of TURN) {
+        let best = null;
+        for (let i0 = Math.max(4, tn.a0 - 40); i0 <= tn.a0; i0 += 2) for (let i1 = tn.a1; i1 <= Math.min(road.length - 5, tn.a1 + 40); i1 += 2) {
+          const way = roundTurn(road[i0].p, headOf(i0 - 3, i0), road[i1].p, headOf(i1, i1 + 3), r * U);
+          if (!way || (best && way.len / U + road[i0].k - road[i1].k >= best.score) || !way.pts.every(open)) continue;
+          best = { score: way.len / U + road[i0].k - road[i1].k, i0, i1, pts: way.pts };
+        }
+        if (best) { Object.assign(tn, best); break; }
+      }
+      if (tn.pts) for (let j = tn.i0 + 1; j < tn.i1; j++) cut[j] = n;
+    });
+    for (let i = 0; i < road.length; i++) {
+      if (cut[i] < 0) { at.push(pts.length); pts.push(road[i].p); continue; }
+      if (cut[i - 1] === cut[i]) continue;
+      const tn = turns[cut[i]], base = pts.length - 1;
+      pts.push(...tn.pts);
+      for (let j = tn.i0 + 1; j < tn.i1; j++) at.push(base + (j - tn.i0) / (tn.i1 - tn.i0) * (tn.pts.length + 1));   // (in proportion along it)
+    }
+    const wayKm = [0];
+    for (let i = 1; i < pts.length; i++) wayKm.push(wayKm[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) / U);
+    const zero = wayKm[IN.length - 1];
+    for (let i = 0; i < wayKm.length; i++) wayKm[i] -= zero;
+    const kmAtPoint = f => { const i = Math.floor(f); return i >= wayKm.length - 1 ? wayKm.at(-1) : lerp(wayKm[i], wayKm[i + 1], f - i); };
+    const wayOf = s => { const f = Math.max(0, Math.min(road.length - 1.001, s / STEP)), i = Math.floor(f); return lerp(kmAtPoint(at[i]), kmAtPoint(at[i + 1]), f - i); };
+    /** The point k km along the fleet's way. */
+    function onWay(k, out) {
+      let lo = 0, hi = wayKm.length - 1;
+      k = Math.max(wayKm[0], Math.min(wayKm[hi], k));
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (wayKm[mid] <= k) lo = mid; else hi = mid; }
+      const f = (k - wayKm[lo]) / ((wayKm[hi] - wayKm[lo]) || 1);
+      return out.set(lerp(pts[lo].x, pts[hi].x, f), 0, lerp(pts[lo].z, pts[hi].z, f));
+    }
+    const a = new V(), b = new V();
+    /** A ship k km along the way, `side` km to the right of it (less where the water there is too shallow for her). */
+    function placeOn(k, side, out) {
+      onWay(k - 8, a); onWay(k + 8, b);
       const yaw = facing(a, b), px = Math.sin(yaw) * U, pz = Math.cos(yaw) * U;
+      onWay(k, out);
       let lo = 0, hi = 1;
-      if (wet(a.x + px * side, a.z + pz * side, yaw, long)) lo = 1;
-      else for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if (wet(a.x + px * side * m, a.z + pz * side * m, yaw, long)) lo = m; else hi = m; }
-      out.set(a.x + px * side * lo, 0, a.z + pz * side * lo); out.yaw = yaw;
+      if (wet(out.x + px * side, out.z + pz * side, yaw, long)) lo = 1;
+      else for (let r = 0; r < 6; r++) { const m = (lo + hi) / 2; if (wet(out.x + px * side * m, out.z + pz * side * m, yaw, long)) lo = m; else hi = m; }
+      out.x += px * side * lo; out.z += pz * side * lo; out.yaw = yaw;
       return out;
     }
-    // Where they anchor at a stop: of the places on the water in rings round where she comes in (RINGS km out, ROUND to a
-    // ring), the nearest ones out of the picture there; a place in it counts SEEN times as far, and one near a place the
-    // scene keeps clear (the way a canoe crosses) FAR times; no two nearer than APART km. At the first stop, where the
-    // fleet gathering is the story, the other way about: the nearest in the picture.
-    const RINGS = Array.from({ length: 12 }, (_, i) => 44 + 21 * i), ROUND = 40, SEEN = 12, FAR = 4, APART = 1.4 * long / U;
-    const anchorages = new Map(), kept = new Map();
-    function anchorage(stop) {
-      if (anchorages.has(stop)) return anchorages.get(stop);
-      const A = S.onRoad(stop.km, new V()), fore = S.onRoad(stop.km + 7, new V()), aft = S.onRoad(Math.max(0, stop.km - 7), new V());
-      const yaw = facing(aft, fore), { seen } = sight(stop.name), gather = stop === S.stops[0], keep = kept.get(stop.name) || [], mast = 0.6 * long, bx = Math.cos(yaw) * long * 0.6, bz = -Math.sin(yaw) * long * 0.6;
-      const spots = RINGS.flatMap(r => Array.from({ length: ROUND }, (_, i) => ({ x: A.x + Math.cos(TAU * i / ROUND) * r * U, z: A.z + Math.sin(TAU * i / ROUND) * r * U, r })))
-        .filter(o => wet(o.x, o.z, yaw, long * 1.3))
-        .map(o => {
-          const inView = seen(o.x + bx, 0, o.z + bz) || seen(o.x - bx, 0, o.z - bz) || seen(o.x, mast, o.z), clash = keep.some(([q, km]) => Math.hypot(o.x - q.x, o.z - q.z) < km * U);
-          return { ...o, yaw, score: o.r * (inView !== gather ? SEEN : 1) * (clash ? FAR : 1) };
-        })
-        .sort((m, n) => m.score - n.score);
-      const chosen = spots.reduce((got, o) => got.length < N && got.every(e => Math.hypot(e.x - o.x, e.z - o.z) > APART * U) ? [...got, o] : got, []);
-      anchorages.set(stop, chosen);
-      return chosen;
+    const sideOf = j => (j % 2 ? -1 : 1) * LANE;
+    // how far apart they keep: LAG under way, closing up to CLOSE over the last of the way to Cempoala
+    const lagAt = s => lerp(LAG, CLOSE, ss(s, SEA_END - 150, SEA_END - 10));
+    // At Cozumel, where a canoe crosses the strait behind her, they would stand among what is done: there the first of
+    // them comes no further along the way than keeps every one of them out of the picture (and off its edges). At
+    // the other stops they lie in line behind her, out on the water (at Ulúa Moctezuma's painters draw them).
+    const q = new V();
+    const unseen = (stop, Q) => {
+      const { seen } = sight(stop.name), lag = lagAt(stop.km);
+      return ships.every((_, j) => {
+        placeOn(Q - j * lag, sideOf(j), q);
+        const bx = Math.cos(q.yaw) * long / 2, bz = -Math.sin(q.yaw) * long / 2;
+        return !seen(q.x + bx, 0, q.z + bz) && !seen(q.x - bx, 0, q.z - bz) && !seen(q.x, 0.67 * long, q.z);
+      });
+    };
+    const holds = S.stops.filter(st => st.name === 'Cozumel').map(st => {
+      let Q = wayOf(st.km) - FIRST;
+      while (Q > wayOf(st.km) - 600 && !unseen(st, Q)) Q -= 4;
+      return [st.km, Q];
+    });
+    // Where the first of them is when she is s km along her road: FIRST km behind her, or held back at a stop; once she
+    // sails on from it they come up CATCH times as fast as she goes, till they are in their places behind her again.
+    // Worked out every km, and smoothed, so that they slow, stop and set off again gently.
+    const HOLD_W = 30, n = Math.ceil(SEA_END) + 1, raw = new Float32Array(n), lead = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let v = wayOf(i) - FIRST;
+      for (const [K, Q] of holds) v = Math.min(v, i <= K + HOLD_W / 2 ? Q : Q + (1 + CATCH) * (wayOf(i) - wayOf(K + HOLD_W / 2)));
+      raw[i] = v;
     }
-    const ANCHOR = [15, 120], sea = S.stops.filter(st => st.km <= SEA_END);   // over how many km before a stop (and after it) they come to anchor
-    /** Ship j's place now: in line astern of the flagship under way (before her turn comes, at anchor off the cape where
-        the fleet gathered), and at her anchorage near each stop, eased between the two over ANCHOR km, or over less where
-        the next stop is near: a stop's pull ends halfway to the stop beside it, so that none reaches into another's. */
-    function station(j, out) {
-      const km = S.sail.km - (j + 1) * LAG, home = anchorage(sea[0])[j];
-      track(km, (j % 2 ? 1 : -1) * SIDE, out);
-      if (home) { const f = ss(km, -12, 12); out.x = lerp(home.x, out.x, f); out.z = lerp(home.z, out.z, f); out.yaw = turnTo(home.yaw, out.yaw, f); }
-      for (const [n, stop] of sea.entries()) {
-        const d = S.sail.km - stop.km, gap = d < 0 ? (n ? stop.km - sea[n - 1].km : Infinity) : (n < sea.length - 1 ? sea[n + 1].km - stop.km : Infinity);
-        const far = Math.min(ANCHOR[1], gap / 2), w = 1 - ss(Math.abs(d), Math.min(ANCHOR[0], 0.6 * far), far), spot = w > 0 && anchorage(stop)[j];
-        if (spot) { out.x = lerp(out.x, spot.x, w); out.z = lerp(out.z, spot.z, w); out.yaw = turnTo(out.yaw, spot.yaw, w); }
-      }
-      return true;
-    }
+    const box = (src, dst) => {
+      const h = HOLD_W / 2, get = i => i < 0 ? src[0] + i : src[Math.min(n - 1, i)];       // (before the road starts she is still)
+      let sum = 0;
+      for (let i = -h; i <= h; i++) sum += get(i);
+      for (let i = 0; i < n; i++) { dst[i] = sum / (2 * h + 1); sum += get(i + h + 1) - get(i - h); }
+    };
+    box(raw, lead); box(lead, raw);
+    const leadAt = s => { const f = Math.max(0, Math.min(n - 1.001, s)), i = Math.floor(f); return lerp(raw[i], raw[i + 1], f - i); };
+    // The gathering at the cape: ship j comes in along the way from FAR km out, starting T_IN + EVERY * j seconds into
+    // the scene there and taking SAIL seconds, and anchors CLOSE km behind the one before her. She weighs anchor when
+    // her place in the line behind the flagship comes up to her, and goes out along the way the others went.
+    const T_IN = 4.6, EVERY = 0.7, SAIL = 5.0, FAR = 220, R = 8, GATHERED = T_IN + EVERY * (N - 1) + SAIL;
+    const soft = x => x <= -R ? 0 : x >= R ? x : (x + R) * (x + R) / (4 * R);    // 0, and then x, with the corner rounded
+    const anchor = j => -FIRST - j * CLOSE;
+    const kmAt = (j, s, gathered) => {
+      const line = leadAt(s) - j * lagAt(s), k = anchor(j) + soft(line - anchor(j));
+      return k - FAR * (1 - sm(seg(gathered, T_IN + EVERY * j, T_IN + EVERY * j + SAIL)));
+    };
     /** Put ship j at x, z heading yaw, heeled over by `heel` and settled by `sink` (of her length). */
-    function sit(j, x, z, yaw, p, time, heel = 0, sink = 0) {
+    function sit(j, x, z, yaw, on, time, heel = 0, sink = 0) {
       const v = ships[j];
-      v.visible = p > 0;
+      v.visible = on;
       v.position.set(x, -long * (0.010 + sink) + long * 0.0012 * Math.sin(time * 1.2 + j * 1.9) * (1 - Math.min(1, heel * 4)), z);
       v.rotation.set(heel + 0.02 * Math.sin(time * 0.8 + j) * (1 - Math.min(1, heel * 4)), yaw, 0);
-      v.scale.setScalar(long * p);
+      v.scale.setScalar(long);
     }
-    /** A scene keeps the anchored fleet off places of its own (the way a canoe crosses): [[place, km], ...]. */
-    const keepClear = (name, places) => kept.set(name, places);
-    return { ships, station, sit, SIZE, keepClear };
+    // Run aground at Cempoala: from where she lies at anchor there, ship j turns in to the shore on the landward side
+    // and is driven up until her bow is well up the sand; the nearest to the flagship first.
+    const grounding = [];
+    const groundOf = j => grounding[j] ||= (() => {
+      const from = placeOn(kmAt(j, SEA_END, GATHERED), sideOf(j), new V());
+      let best = null;
+      for (const turn of [1, -1]) {
+        const yaw = from.yaw + turn * Math.PI / 2, dx = Math.cos(yaw), dz = -Math.sin(yaw);
+        let m = 0;
+        while (m < 60 * U && gy(from.x + dx * m, from.z + dz * m) < LAND * 0.2) m += 0.5 * U;
+        if (m < 60 * U && (!best || m < best.m)) best = { m, yaw, dx, dz };
+      }
+      const g = best || { m: 0, yaw: from.yaw, dx: 0, dz: 0 }, in_ = g.m + 0.12 * long;
+      return { from, to: new V(from.x + g.dx * in_, 0, from.z + g.dz * in_), yaw: g.yaw + (j % 3 - 1) * 0.04, mid: new V(from.x + Math.cos(from.yaw) * 0.45 * in_, 0, from.z - Math.sin(from.yaw) * 0.45 * in_) };
+    })();
+    // and nothing ever stands in another: ships nearer than their hulls allow are eased apart (the flagship keeps her
+    // place); a ship that would be put on land stays where she was
+    const hulls = [], hull = (x, z, yaw, len) => ({ x, z, cx: Math.cos(yaw) * len * 0.35, cz: -Math.sin(yaw) * len * 0.35, r: len * 0.14 });
+    const near2 = (p, q) => {
+      // the nearest points of two hulls (segments), as the gap between them and the way from q to p
+      let best = { d: Infinity };
+      for (const [u, v, f] of [[p, q, 1], [q, p, -1]]) for (const e of [-1, 1]) {
+        const px = u.x + u.cx * e, pz = u.z + u.cz * e, l = v.cx * v.cx + v.cz * v.cz, t = Math.max(-1, Math.min(1, ((px - v.x) * v.cx + (pz - v.z) * v.cz) / (l || 1)));
+        const dx = (px - v.x - v.cx * t) * f, dz = (pz - v.z - v.cz * t) * f, d = Math.hypot(dx, dz);
+        if (d < best.d) best = { d, dx, dz };
+      }
+      return best;
+    };
+    function keepApart(her) {
+      hulls.length = 0;
+      hulls.push(her ? hull(her.position.x, her.position.z, her.rotation.y, S.len) : hull(S.shipAt.x, S.shipAt.z, S.sail.yaw, S.len));
+      ships.forEach(v => hulls.push(v.visible ? hull(v.position.x, v.position.z, v.rotation.y, long) : null));
+      let moved = 0;
+      for (let pass = 0; pass < 4; pass++) for (let i = 0; i < hulls.length; i++) for (let k = i + 1; k < hulls.length; k++) {
+        const p = hulls[i], o = hulls[k];
+        if (!p || !o) continue;
+        const { d, dx, dz } = near2(o, p), want = p.r + o.r + 3 * U;
+        if (d >= want || d < 1e-9) continue;
+        const push = (want - d) / d, share = i === 0 ? 1 : 0.5;          // (the flagship is 0, and is not moved)
+        for (const [h, sgn, f] of [[o, 1, share], [p, -1, i === 0 ? 0 : 0.5]]) {
+          if (!f) continue;
+          const x = h.x + dx * push * f * sgn, z = h.z + dz * push * f * sgn;
+          if (gy(x, z) < LAND * 0.5) { h.x = x; h.z = z; moved++; }
+        }
+      }
+      ships.forEach((v, j) => { const h = hulls[j + 1]; if (h) { v.position.x = h.x; v.position.z = h.z; } });
+      return moved;
+    }
+    const state = { gathered: 0, aground: 0, pushed: 0 };
+    /** Every ship, now: `gathered` how far on the clock of the cape the gathering is, `aground` 0..1 how far the
+        running aground at Cempoala; `on` whether they are on stage; `her`: the flagship as she is shown, when that is
+        not where the story has her (run aground). */
+    function update(gathered, aground, on, time, her) {
+      ships.forEach((_, j) => {
+        placeOn(kmAt(j, S.sail.km, gathered), sideOf(j), q);
+        let x = q.x, z = q.z, yaw = q.yaw, heel = 0, sink = 0;
+        const f = aground > 0 ? clamp01(aground * 1.6 - 0.6 * j / (N - 1)) : 0;
+        if (f > 0) {
+          // along a curve from where she lay, turning in towards the shore, and up the beach
+          const G = groundOf(j), e = sm(f), u1 = 1 - e;
+          x = u1 * u1 * G.from.x + 2 * u1 * e * G.mid.x + e * e * G.to.x; z = u1 * u1 * G.from.z + 2 * u1 * e * G.mid.z + e * e * G.to.z;
+          const tx = 2 * u1 * (G.mid.x - G.from.x) + 2 * e * (G.to.x - G.mid.x), tz = 2 * u1 * (G.mid.z - G.from.z) + 2 * e * (G.to.z - G.mid.z);
+          yaw = e < 0.999 ? turnTo(q.yaw, Math.atan2(-tz, tx), ss(f, 0, 0.15)) : G.yaw;
+          if (e >= 0.95) yaw = turnTo(Math.atan2(-tz, tx), G.yaw, ss(f, 0.95, 1));
+          heel = 0.32 * ss(f, 0.75, 1); sink = 0.02 * ss(f, 0.75, 1);
+        }
+        sit(j, x, z, yaw, on, time, heel, sink);
+      });
+      state.pushed = on ? keepApart(her) : 0;
+    }
+    /** Where the gathered fleet lies at anchor: the place of the n-th of them. */
+    const anchoredAt = (k, out) => placeOn(anchor(k), sideOf(k), out);
+    return { ships, update, state, anchoredAt, anchor, FAR, onWay: (k, side, out) => placeOn(k, side * LANE, out), GATHERED, T_IN, EVERY, SAIL, kmAt, holds, long };
   })();
 
   // ---- the opening view: where the fleet gathers, and where the road ends
@@ -339,167 +510,174 @@ export function makeScenes(S) {
       } });
   }
 
-  // ---- I. Cape San Antonio: the fleet gathers at the western tip of Cuba
+  // ---- I. Cape San Antonio: the fleet comes in from Havana along the north coast of Cuba, one ship after another, and
+  // anchors in two lines behind the flagship
   const cape = { t: 0 };
   {
-    const g = S.group(), CAPE = P(-84.952, 21.866), EAST = P(-85.10, 21.74);
-    const T_IN = 4.6, EVERY = 0.75, SAIL = 3.6;       // when the first of the ships comes up from the south-east, how long after one another the rest, how long each takes
-    const from = fleet.ships.map((_, j) => P(-84.58 - 0.04 * (j % 4), 21.50 - 0.035 * Math.floor(j / 4)));
-    const shipAt = new V(), fleetAt = new V(), lastAt = new V(), q = new V(), w = {};
-    add({ key: keyOf('Cape San Antonio'), centre: P(-85.02, 21.86), radius: 0.06, group: g, head: P(-85.20, 22.15), rest: 16, focus: new V(),
-      update({ t, local, p, time }) {
-        cape.t = t;
+    const g = S.group(), shipAt = new V(), comeAt = new V(), lineAt = new V();
+    const MIDDLE = fleet.anchoredAt(fleet.ships.length * 0.45, new V()).clone();
+    // words keep off where the ships will lie at anchor, and the way they come in by, though they are not there yet
+    // when the words are set
+    const keep = [];
+    for (let k = fleet.anchor(fleet.ships.length - 1) - fleet.FAR; k <= fleet.anchor(0); k += 6) for (const side of [-1, 1]) {
+      const q = fleet.onWay(k, side, new V());
+      for (const h of [0, 0.35, 0.7]) keep.push(q.x, h * fleet.long, q.z);
+    }
+    add({ key: keyOf('Cape San Antonio'), centre: P(-85.02, 21.86), radius: 0.06, group: g, head: P(-85.20, 22.15), rest: fleet.GATHERED + 1.5, focus: new V(), keep,
+      update({ t, local, dry }) {
+        if (!dry) cape.t = t;              // (not while the page runs through the scene to learn where it goes: the fleet would take it for the real clock)
         above(shipAt, S.shipAt, 12 * U);
-        // the ships come in round the cape one after another and take their places about the flagship
-        fleet.ships.forEach((_, j) => {
-          const f = seg(t, T_IN + EVERY * j, T_IN + EVERY * j + SAIL);
-          if (!fleet.station(j, q)) { fleet.sit(j, 0, 0, 0, 0, time); return; }
-          const half = clamp01(f * 2), rest = clamp01(f * 2 - 1);
-          if (f < 0.5) between(from[j], EAST, sm(half), w); else between(EAST, q, sm(rest), w);
-          const yaw = f >= 1 ? q.yaw : turnTo(w.yaw, q.yaw, ss(f, 0.8, 1));
-          fleet.sit(j, w.x, w.z, yaw, p * (f > 0 ? 1 : 0), time);
-          if (j === 0) above(fleetAt, w, 10 * U);
-          if (j === fleet.ships.length - 1) above(lastAt, f > 0 ? w : q, 10 * U);
-        });
-        this.focus.copy(S.shipAt).lerp(EAST, 0.5 * ss(t, T_IN, T_IN + 2) * (1 - ss(t, 10.5, 12.5)));
-        tell(this, t, local, [[0, shipAt, 'ne'], [T_IN, fleetAt, 'sw'], [T_IN + EVERY * 9 + SAIL - 1, lastAt, 'nw']]);
+        above(lineAt, MIDDLE, 10 * U);
+        // where the ships come into the picture, on their way in
+        fleet.anchoredAt(fleet.ships.length + 3.5, comeAt); above(comeAt, comeAt, 10 * U);
+        this.focus.copy(S.shipAt).lerp(MIDDLE, 0.6 * ss(t, fleet.T_IN, fleet.T_IN + 2));
+        tell(this, t, local, [[0, shipAt, 'ne'], [2.4, comeAt, 'n'], [fleet.T_IN + fleet.EVERY * 4, lineAt, 'nw']]);
       } });
-    void CAPE;
   }
 
-  // ---- the fleet, from the moment it has gathered at the cape to the beach at Villa Rica
+  // ---- the fleet, from the gathering at the cape to the beach at Villa Rica, and lying there after
   const cempoala = { t: 0, aground: 22.5 };           // the clock of the scene at Cempoala, and when on it the ships are run aground
   {
-    const g = S.group(), q = new V(), keyCape = keyOf('Cape San Antonio'), keyCemp = keyOf('Cempoala');
-    const beachTo = P(-96.395, 19.672), beach = [];
-    // Where ship j comes to lie: on the beach north of Villa Rica, one beside another APART km apart up the coast from
-    // FIRST km north of the town, her bow driven in until her keel is on the sand, and slewed a little as she grounds.
-    const FIRST = 10, APART = 13;
-    const beachOf = j => beach[j] ||= (() => {
-      fleet.station(j, q);
-      const z = beachTo.z - (FIRST + j * APART) * U;
-      let x = beachTo.x + 60 * U;
-      while (x > beachTo.x - 60 * U && gy(x, z) < LAND * 0.2) x -= 0.5 * U;            // from the sea in to the sand
-      return { x: x + 3 * U, z, yaw: Math.PI + (j % 2 ? 0.35 : -0.35), from: q.clone(), fromYaw: q.yaw };
-    })();
-    const flag = S.vessel(1);                          // the flagship herself, when she is run aground with the rest
-    add({ key: keyCape, centre: new V(), radius: 0, group: g, span: [0.05, keyCemp - keyCape + 0.9], dim: 0, also: [...fleet.ships, flag],
-      update({ local, p, time, fx }) {
-        const u = keyCape + local;
-        // at the cape the scene there brings them in; after it they keep their places, until they are driven ashore
-        const aground = u > keyCemp + 0.35 ? 1 : Math.abs(u - keyCemp) < 0.35 ? ss(cempoala.t, cempoala.aground, cempoala.aground + 3) : 0;
-        const show = u > keyCape + 0.3 ? p : 0;
-        fleet.ships.forEach((_, j) => {
-          if (aground > 0) {
-            const b = beachOf(j), f = clamp01(aground * 1.4 - 0.4 * (j / 9));
-            fleet.sit(j, lerp(b.from.x, b.x, sm(f)), lerp(b.from.z, b.z, sm(f)), turnTo(b.fromYaw, b.yaw, sm(f)), p, time, 0.32 * ss(f, 0.75, 1), 0.02 * ss(f, 0.75, 1));
-            return;
-          }
-          if (!fleet.station(j, q)) { fleet.sit(j, 0, 0, 0, 0, time); return; }
-          fleet.sit(j, q.x, q.z, q.yaw, show, time);
-        });
+    const g = S.group(), keyCape = keyOf('Cape San Antonio'), keyCemp = keyOf('Cempoala'), lastKey = last + 2;
+    const beachTo = P(-96.42, 19.80), flag = S.vessel(1);     // the flagship herself, when she is run aground with the rest
+    let gathered = 0, ground = 0;
+    const HURRY = 4, STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    add({ key: keyCape, centre: new V(), radius: 0, group: g, span: [-0.56, lastKey - keyCape + 0.6], dim: 0, also: [...fleet.ships, flag],
+      leave() { gathered = 0; ground = 0; },
+      update({ local, p, time, fx, dt, dry }) {
+        if (dry) return;
+        const u = keyCape + local, atCape = u - keyCape, atCemp = u - keyCemp;
+        // the gathering runs on the cape's clock; a reader who goes on before it is over hurries the last of them in,
+        // at most HURRY times as fast (they follow her out as they come), and it is not undone by going back to the cape
+        if (atCape > -0.56 && atCape < 0.56) gathered = Math.max(gathered, cape.t, Math.min(fleet.GATHERED * ss(atCape, 0.02, 0.45), gathered + HURRY * dt));
+        // gone on before it was over (or come here without passing the cape), the last of them follow her at the
+        // same pace till all are in their places: else they would be left far behind, and at Cempoala come up all at once
+        else if (atCape >= 0.56) gathered = STILL ? fleet.GATHERED : Math.min(fleet.GATHERED, gathered + HURRY * dt);
+        // running aground goes by the clock at Cempoala; going on from there, they are aground at once if they were not
+        // yet; going back towards Ulúa they come off the beach again
+        if (Math.abs(atCemp) < 0.34) ground = Math.max(ground, ss(cempoala.t, cempoala.aground, cempoala.aground + 4.5));
+        else if (atCemp > 0.56 || atCemp < -0.45) ground = 0;
+        const aground = Math.min(Math.max(ground, ss(atCemp, 0.12, 0.35)), ss(atCemp, -0.42, -0.2));
         // the flagship goes in last, and lies nearest Villa Rica
         if (aground > 0) {
-          const f = clamp01(aground * 1.4 - 0.4), b = beach.flag ||= (() => {
-            const d = Math.hypot(beachTo.x - S.shipAt.x, beachTo.z - S.shipAt.z), dx = (beachTo.x - S.shipAt.x) / d, dz = (beachTo.z - S.shipAt.z) / d;
-            let m = 0;
-            while (m < d + 30 * U && gy(S.shipAt.x + dx * m, S.shipAt.z + dz * m) < LAND * 0.2) m += 0.5 * U;
-            return { x: S.shipAt.x + dx * (m - 4 * U), z: S.shipAt.z + dz * (m - 4 * U), yaw: Math.atan2(-dz, dx) - 0.4, from: S.shipAt.clone(), fromYaw: S.sail.yaw };
-          })();
-          const len = S.len, heel = 0.30 * ss(f, 0.75, 1);
+          const f = clamp01(aground * 1.4 - 0.4), b = flagBeach();
+          const heel = 0.30 * ss(f, 0.75, 1);
           flag.visible = true;
-          flag.position.set(lerp(b.from.x, b.x, sm(f)), -len * (0.010 + 0.02 * ss(f, 0.75, 1)), lerp(b.from.z, b.z, sm(f)));
+          flag.position.set(lerp(b.from.x, b.x, sm(f)), -S.len * (0.010 + 0.02 * ss(f, 0.75, 1)), lerp(b.from.z, b.z, sm(f)));
           flag.rotation.set(-heel, turnTo(b.fromYaw, b.yaw, sm(f)), 0);
-          flag.scale.setScalar(len * p);
+          flag.scale.setScalar(S.len);
           fx.gone = 1;
         } else flag.visible = false;
+        fleet.update(gathered, aground, p > 0, time, flag.visible ? flag : null);
       } });
+    let flagAt = null;
+    function flagBeach() {
+      return flagAt ||= (() => {
+        const at = S.lies(SEA_END, new V()), yaw = S.sail.yaw, d = Math.hypot(beachTo.x - at.x, beachTo.z - at.z), dx = (beachTo.x - at.x) / d, dz = (beachTo.z - at.z) / d;
+        let m = 0;
+        while (m < d + 30 * U && gy(at.x + dx * m, at.z + dz * m) < LAND * 0.2) m += 0.5 * U;
+        return { x: at.x + dx * (m - 4 * U), z: at.z + dz * (m - 4 * U), yaw: Math.atan2(-dz, dx) - 0.4, from: at.clone(), fromYaw: yaw };
+      })();
+    }
   }
 
-  // ---- II. Cozumel: the shrine of Ixchel, the cross, and Aguilar
+  // ---- II. Cozumel: the shrine of Ixchel, the cross, and Aguilar. The island is small, and the eye looks west across
+  // it from the open sea, so that its length runs across the picture and each thing is done in its own part of it,
+  // nothing in front of another. From the right: the ship at the island's northern tip; the Spaniards who come ashore
+  // from her, near the eye; beyond them, on the far shore, the beach where the canoe from the mainland lands, straight
+  // over the strait, and where Cortés meets Aguilar; the shrine, facing the eye, so that the images are seen to fall
+  // down its steps; and the pilgrims beyond it. (What stands near the eye is lower in the picture than what stands
+  // further off: the Spaniards near the east shore do not hide the beach on the west shore.) (The island is
+  // so small on this map that its people stand a little shorter than elsewhere, SMALLER, to leave room between them.)
   {
-    const g = S.group(), size = F;
-    const LANDING = P(-86.962, 20.498), TEMPLE = P(-86.928, 20.490), MAINLAND = P(-87.045, 20.592), BEACH = P(-86.953, 20.530);
+    const SMALLER = 0.8, g = S.group(), size = F * SMALLER, O = P(-86.981, 20.570), at = (x, z) => near(O, x, z);     // places km east and south of where she lies
+    const LANDING = P(-86.962, 20.498), TEMPLE = at(6, 21), FROM = at(-34, 13.6), BEACH = at(-4.4, 13.6), ASHORE = at(0.4, 14.2), MEET = at(3.0, 9.6), OFF = at(-11, 13.6);
+    const FACE = 0;                                       // the way the shrine's steps face: east, to the eye
     const temple = crowd(g, S.fig('temple')), idols = crowd(g, S.fig('idol'), 2), cross = crowd(g, crossPiece());
-    const pilgrims = crowd(g, S.fig('woman'), 3, { tints: COTTONS }), lords = crowd(g, S.fig('lord'), 2, { tints: COTTONS.slice(1) });
-    const cortes = crowd(g, S.fig('cortes')), friar = crowd(g, S.fig('friar')), men = crowd(g, S.fig('soldier'), 3, { tints: TINTS });
+    const pilgrims = crowd(g, S.fig('woman'), 3, { tints: COTTONS });
+    const cortes = crowd(g, S.fig('cortes')), friar = crowd(g, S.fig('friar')), men = crowd(g, S.fig('soldier'), 1, { tints: TINTS });
     const canoe = crowd(g, S.fig('canoe')), paddlers = crowd(g, S.fig('paddler'), 2, { tints: COTTONS }), aguilar = crowd(g, S.fig('aguilar'));
-    const T_LAND = 0.8, T_DOWN = 6.6, T_CANOE = 10.4, T_ROW = 6.0, T_MEET = 20.5, T_BACK = 26.0;   // ashore; the images are taken down; the canoe sets out, and how long it takes; Aguilar comes to Cortés; all go back aboard
-    const deck = new V(), shrineAt = new V(), downAt = new V(), canoeAt = new V(), w = {}, c = new V();
-    const spots = [near(TEMPLE, -5, 5), near(TEMPLE, -6, -3), near(TEMPLE, -3, 8)], cortesSpot = near(TEMPLE, -8, 1), friarSpot = near(TEMPLE, -6, 4.5);
-    const pilgrimAt = [near(TEMPLE, 3, -8), near(TEMPLE, 7, -6), near(TEMPLE, 6, 6)], lordAt = [near(TEMPLE, 5, 8.5), near(TEMPLE, 8.5, 1)];
-    // the village round the shrine: huts of wattle and thatch among palms, clear of the shrine's yard and of the way up from the sea
-    const village = town(g, { at: near(TEMPLE, 10, 2), r: 13, pitch: 5.2, yaw: 0.3, kinds: [['hut', 0.6, 3], ['palm', 0.9, 2]], trees: 0.1, seed: 2,
-      clear: [[TEMPLE, 9], ...pilgrimAt.map(q => [q, 3]), ...lordAt.map(q => [q, 3])] });
-    fleet.keepClear('Cozumel', [0.15, 0.5, 0.85].map(f => [new V(lerp(MAINLAND.x, BEACH.x, f), 0, lerp(MAINLAND.z, BEACH.z, f)), 32]));
-    const aim = new V();
-    add({ key: keyOf('Cozumel'), centre: P(-86.95, 20.51), radius: 0.05, group: g, berth: { to: LANDING, gap: 1 }, head: P(-86.86, 20.43), rest: 21, focus: new V(),
-      update({ t, local, p, time, fx }) {
-        const s = size * p, T = 12 * U * p, Ty = gy(TEMPLE.x, TEMPLE.z);
+    const T_LAND = 0.8, T_DOWN = 7.0, T_CANOE = 11.0, T_ROW = 6.5, T_MEET = 20.0, T_BACK = 25.0;   // ashore; the images are taken down; the canoe sets out, and how long it takes; Aguilar meets Cortés; all go back aboard
+    const LANDS = T_CANOE + T_ROW;
+    const deck = new V(), w = {}, c = new V();
+    // the Spaniards stand between the ship and the shrine, facing it, each clear of the others; the friar nearest
+    const cortesSpot = at(11, 8.6), friarSpot = at(11.2, 15.4), spots = [at(13.6, 6.2)];
+    // the pilgrims on its far side from them, facing it
+    const pilgrimAt = [at(4.8, 25.8), at(2.2, 27.2), at(4.2, 28.8)];
+    // where the lines of the tale are about: the pilgrims; the images; the canoe half way over
+    const pilgrimsAt = above(new V(), at(3.7, 27.2), 1.25 * size), idolsAt = new V(), canoeAt = new V();
+    const crossOver = Object.assign(between(FROM, BEACH, 0.5, {}), { y: 0 });
+    above(canoeAt, crossOver, 0.8 * size);
+    // words keep off the canoe's way over the strait, and where it lands, though it is not there yet when they are set
+    const keep = [];
+    for (let f = 0; f <= 1.001; f += 0.1) { const q = between(FROM, BEACH, f, {}); for (const h of [0, 0.6, 1.2]) keep.push(q.x, h * size, q.z); }
+    for (const q of [ASHORE, MEET]) for (const h of [0, 1]) keep.push(q.x, q.y + h * size, q.z);
+    add({ key: keyOf('Cozumel'), centre: at(4, 14), radius: 0.05, group: g, berth: { to: LANDING, gap: 1 }, head: at(-18, -16), rest: 22, focus: new V(), keep,
+      update({ t, local, p, time }) {
+        const s = size * p, T = 10 * U * p, Ty = gy(TEMPLE.x, TEMPLE.z), fc = Math.cos(FACE), fs = -Math.sin(FACE), sc = Math.cos(FACE + Math.PI / 2), ssn = -Math.sin(FACE + Math.PI / 2);
         S.aboard(-0.2, 0.10, 0, deck); gangway(g, -0.2, LANDING, p);
-        village(p);
-        temple.put(0, TEMPLE.x, Ty, TEMPLE.z, facing(TEMPLE, LANDING), T);
-        // the images on the shrine's platform: they are tipped over and fall to its foot, and the cross is raised where they stood
-        const fall = ss(t, T_DOWN, T_DOWN + 1.0), raise = ss(t, T_DOWN + 1.4, T_DOWN + 2.4), sea = facing(TEMPLE, LANDING);
+        temple.put(0, TEMPLE.x, Ty, TEMPLE.z, FACE, T);
+        // the images on the front of the shrine's platform: they are tipped over and fall down its steps to its foot, and
+        // the cross is raised where they stood
+        const fall = ss(t, T_DOWN, T_DOWN + 1.1), raise = ss(t, T_DOWN + 1.6, T_DOWN + 2.6), top = Ty + T * 0.48, edge = 0.17 * T;
         [-1, 1].forEach((side, k) => {
-          const x = TEMPLE.x + Math.cos(sea + Math.PI / 2) * side * 2.0 * U, z = TEMPLE.z - Math.sin(sea + Math.PI / 2) * side * 2.0 * U;
-          const outX = Math.cos(sea) * 6.5 * U * fall, outZ = -Math.sin(sea) * 6.5 * U * fall;
-          idols.put(k, x + Math.cos(sea) * 2.3 * U + outX, Ty + T * (0.48 * (1 - fall * fall)) + 0.2 * U, z - Math.sin(sea) * 2.3 * U + outZ, sea, 3.0 * U * p, -1.45 * fall);
+          const out = edge + 0.55 * T * fall, x = TEMPLE.x + sc * side * 0.15 * T + fc * out, z = TEMPLE.z + ssn * side * 0.15 * T + fs * out;
+          idols.put(k, x, lerp(top, gy(x, z), fall * fall) + 0.2 * U, z, FACE, 0.85 * s, -1.45 * fall);
         });
-        cross.put(0, TEMPLE.x + Math.cos(sea) * 2.3 * U, Ty + T * 0.48, TEMPLE.z - Math.sin(sea) * 2.3 * U, sea, 4.6 * U * p * raise);
-        above(shrineAt, TEMPLE, T * 1.1); above(downAt, TEMPLE, T * 0.7);
-        // the people of the island: pilgrims and lords at the shrine; they draw back when the images come down
+        cross.put(0, TEMPLE.x + fc * edge, top, TEMPLE.z + fs * edge, FACE, 0.95 * s * raise);
+        above(idolsAt, TEMPLE, T * 0.62);
+        // the pilgrims at the shrine, bowing to it; they draw back when the images come down
         const back = ss(t, T_DOWN + 0.3, T_DOWN + 1.5);
-        [...pilgrimAt, ...lordAt].forEach((q, k) => {
-          const c2 = k < 3 ? pilgrims : lords, i = k < 3 ? k : k - 3, away = near(q, (q.x - TEMPLE.x) / U * 0.35 * back, (q.z - TEMPLE.z) / U * 0.35 * back);
-          stand(c2, i, away, facing(q, TEMPLE), s * 0.95, { pitch: -0.25 * bump(t, 1.0 + 0.2 * k, 3.4 + 0.2 * k) });
+        pilgrimAt.forEach((q, k) => {
+          const away = near(q, (q.x - TEMPLE.x) / U * 0.2 * back, (q.z - TEMPLE.z) / U * 0.2 * back);
+          stand(pilgrims, k, away, facing(q, TEMPLE), s * 0.95, { pitch: -0.3 * bump(t, 0.6 + 0.25 * k, 4.4 + 0.25 * k) });
         });
-        // the Spaniards come ashore and walk up to the shrine; the friar holds up the cross; then all go back aboard
-        const party = [[cortes, 0, cortesSpot, 0], [friar, 0, friarSpot, 1], ...[0, 1, 2].map(k => [men, k, spots[k], 2 + k])];
+        // the Spaniards come ashore and walk up to the shrine; the friar holds up the cross; Cortés goes down to the shore
+        // to meet the canoe; then all go back aboard
+        const party = [[cortes, 0, cortesSpot, 0], [friar, 0, friarSpot, 1], [men, 0, spots[0], 2]];
         party.forEach(([c2, i, spot, n]) => {
-          const down = T_LAND + 0.35 * n, up = T_BACK + 0.35 * (party.length - 1 - n);
+          const down = T_LAND + 0.4 * n, up = T_BACK + 0.4 * (party.length - 1 - n);
           if (crossing(c2, i, deck, G.foot, down, up, t, s)) return;
-          along(outAndBack(G.foot, down, [[down + CROSS + 1.8, spot], [up - 1.8, spot]], up), t, w);
-          const watch = c2 === cortes && t > T_CANOE + 1 && t < T_MEET + 1;
-          walk(c2, i, w, s, t + n, { yaw: w.go ? undefined : watch ? facing(spot, BEACH) : facing(spot, TEMPLE), turn: 1, arms: c2 === friar ? [-0.3 + 0.3 * ss(t, T_DOWN + 1.4, T_DOWN + 2.4), 0] : c2 === men ? [LOW, 0] : undefined });
+          const marks = c2 === cortes ? [[down + CROSS + 2.4, spot], [LANDS - 2.6, spot], [LANDS + 0.4, MEET], [up - 2.8, MEET]] : [[down + CROSS + 2.4, spot], [up - 2.4, spot]];
+          along(outAndBack(G.foot, down, marks, up), t, w);
+          const look = c2 === cortes ? (t > T_CANOE && t < LANDS - 2.6 ? facing(spot, BEACH) : t >= LANDS - 2.6 ? facing(MEET, ASHORE) : facing(spot, TEMPLE)) : facing(spot, TEMPLE);
+          walk(c2, i, w, s, t + n, { yaw: w.go ? undefined : look, turn: 1, arms: c2 === friar ? [-0.3 + 1.9 * ss(t, T_DOWN + 1.6, T_DOWN + 2.6) * (1 - ss(t, T_DOWN + 6, T_DOWN + 7)), 0] : c2 === men ? [LOW, 0] : undefined });
           if (c2 === cortes) c.set(w.x, 0, w.z);
         });
         // a canoe crosses the strait from the mainland, two men paddling and Aguilar sitting between them; it is run up
-        // on the beach, and Aguilar walks up to Cortés
-        const row = ss(t, T_CANOE, T_CANOE + T_ROW), land = seg(t, T_CANOE + T_ROW + 0.3, T_MEET), cy = facing(MAINLAND, BEACH), seenC = t > T_CANOE - 0.8 ? 1 : 0;
-        between(MAINLAND, BEACH, row, w);
+        // on the beach, and Aguilar steps out and goes up to Cortés; the canoe puts off again, and lies out on the water
+        const row = ss(t, T_CANOE, LANDS), off = ss(t, LANDS + 1.2, LANDS + 3.4), cy = facing(FROM, BEACH), seenC = ss(t, T_CANOE - 1.2, T_CANOE - 0.2);
+        if (off > 0) between(BEACH, OFF, off, w); else between(FROM, BEACH, row, w);
         const cx = w.x, cz = w.z, cs = 1.3 * s * seenC, water = Math.max(gy(cx, cz), 0);
         canoe.put(0, cx, water + 0.1 * U, cz, cy, cs);
+        const paddling = (row > 0 && row < 1) || (off > 0 && off < 1) ? 1 : 0;
         [0.28, -0.26].forEach((f, k) => {
-          paddlers.gait(k, 0, 0); paddlers.arms(k, 0.35 * Math.sin(time * 3.4 + k * 2) * (row > 0 && row < 1 ? 1 : 0), 0);
+          paddlers.gait(k, 0, 0); paddlers.arms(k, 0.5 * Math.sin(time * 3.4 + k * 2) * paddling, 0);
           paddlers.put(k, cx + Math.cos(cy) * f * cs, water + 0.02 * cs, cz - Math.sin(cy) * f * cs, cy, s * 0.9 * seenC);
         });
-        above(canoeAt, w, s * 1.2);
-        if (row > 0 && row < 1) fx.aim = aim.set(lerp(cx, TEMPLE.x, 0.35), water, lerp(cz, TEMPLE.z, 0.35)), fx.near = 0.9;
-        const meet = near(c, 3, -2.5);
-        if (land <= 0) { aguilar.gait(0, 0, 0); aguilar.arms(0, 0, 0); aguilar.put(0, cx, water - 0.3 * s, cz, cy, s * seenC); }      // standing in the canoe, his legs hidden in its hull
+        const out = LANDS + 0.3, upA = T_BACK + 0.4 * party.length, by = near(MEET, -1.0, 2.6);
+        if (t < out) { aguilar.gait(0, 0, 0); aguilar.arms(0, 0, 0); aguilar.put(0, cx, water - 0.3 * s, cz, cy, s * seenC); }      // standing in the canoe, his legs hidden in its hull
+        else if (t >= upA) leap(aguilar, 0, G.foot, deck, seg(t, upA, upA + CROSS), t < upA + CROSS ? s : 0, { to: SMALL });
         else {
-          const upA = T_BACK + 0.35 * party.length;
-          if (t >= upA) leap(aguilar, 0, G.foot, deck, seg(t, upA, upA + CROSS), t < upA + CROSS ? s : 0, { to: SMALL });
-          else {
-            along([[T_CANOE + T_ROW + 0.3, BEACH], [T_MEET, meet], [T_BACK - 1.6, meet], [upA, G.foot]], t, w);
-            walk(aguilar, 0, w, s, t, { yaw: w.go ? undefined : facing(meet, c), turn: 1 });
-          }
+          along([[out, ASHORE], [T_MEET, by], [upA - 3.2, by], [upA, G.foot]], t, w);
+          walk(aguilar, 0, w, s, t, { yaw: w.go ? undefined : facing(by, c), turn: 1 });
         }
-        this.focus.copy(TEMPLE).lerp(BEACH, ss(t, T_CANOE, T_CANOE + 2) - ss(t, T_MEET - 1, T_MEET + 1) * 0.6);
-        tell(this, t, local, [[0, shrineAt, 'ne'], [T_DOWN, downAt, 'e'], [T_CANOE, canoeAt, 'nw']]);
+        // the light follows what is being done: the shrine, then the canoe on its way, then the two men meeting
+        this.focus.copy(TEMPLE).lerp(crossOver, ss(t, T_CANOE, T_CANOE + 1.5) * (1 - ss(t, LANDS - 1, LANDS + 1))).lerp(MEET, ss(t, LANDS - 1, LANDS + 1) * (1 - ss(t, T_BACK - 1, T_BACK)));
+        tell(this, t, local, [[0, pilgrimsAt, 'w', 34], [T_DOWN, idolsAt, 'sw', 40], [T_CANOE, canoeAt, 'nw', 34]]);
       } });
   }
 
   // ---- III. Potonchán: the Maya bar the shore; the battle on the plain of Centla, where the horses break their ranks;
   // the lords' gifts and the women, Malintzin among them. The eye looks along the coast, the sea on its right. The
-  // Spaniards come from the ship and draw up nearer the eye; the Maya stand beyond them, before their town; each line
-  // runs across the picture, and they meet on a slant (SLANT from straight ahead), so that both lines, the gap between
-  // them, the fighting and the rout are all in sight.
+  // Spaniards come from the ship and draw up on the right, facing left; the Maya come from their town on the left and
+  // face them: the two lines meet across the picture, not one behind the other, so that each is seen whole and the
+  // ground between them is open (each line runs a little away from the eye, SLANT, so that its men do not stand behind
+  // one another). The horse ride round the near end of the lines, in full sight, and fall on the Maya from behind.
   {
     const g = S.group(), { on, RIGHT, LEFT, AWAY, TOWARD } = sight('Potonchán', -6), LANDING = near(P(-92.64, 18.58), 1, -3), TOWN = on(-30, 34);
     const T_LAND = 1.2, T_FIGHT = 10.0, T_CHARGE = 12.6, T_BREAK = 14.2, T_PEACE = 19.0, T_MAL = 24.0, T_SPEAK = 26.0, T_BACK = 31.0;
-    const SLANT = 0.5, SP = AWAY + SLANT, MY = SP + Math.PI, MID = on(0, 0);      // the ways the Spaniards and the Maya face
+    const SLANT = 0.3, SP = LEFT - SLANT, MY = SP + Math.PI, MID = on(0, 0);      // the ways the Spaniards and the Maya face
     const maya = crowd(g, S.fig('maya'), 18, { tints: COTTONS }), arrows = crowd(g, S.fig('arrow'), 4);
     const men = crowd(g, S.fig('soldier'), 4, { tints: TINTS }), pikes = crowd(g, S.fig('pikeman'), 2, { tints: TINTS }), guns = crowd(g, S.fig('arquebusier'), 2, { tints: TINTS });
     const cortes = crowd(g, S.fig('cortes')), aguilar = crowd(g, S.fig('aguilar')), riders = crowd(g, S.fig('rider'), 3, { tints: TINTS }), flag = crowd(g, S.fig('alferez')), cannon = crowd(g, S.fig('cannon'));
@@ -512,9 +690,9 @@ export function makeScenes(S) {
     // back, come on to meet the line, fight, and break when the horse fall on them from behind
     const { ours: FRONT, wings: GUNS, theirs, archers: ARCHERS, waiting } = lines(MID, SP, 6, 7, 4);
     const GUN = rank(step(MID, MY, 7), SP, 3, 6)[2], FLAG = step(MID, MY, 4.6), CORTES_AT = rank(step(MID, MY, 6.4), SP, 3, 4.4)[0], AGUILAR_AT = rank(step(MID, MY, 9), SP, 3, 4.4)[0];
-    const FELL = { 2: T_FIGHT + 2.4, 5: T_FIGHT + 3.6, 9: T_BREAK - 0.2 };            // who falls, and when
+    const FELL = { 1: T_FIGHT + 2.4, 2: T_FIGHT + 3.6, 8: T_BREAK - 0.2 };            // who falls, and when (in the far half of the line, clear of where the peace is made)
     const MAYA = theirs.map((q, k) => ({ q, wait: waiting[k], off: on(-17 - 3 * (k % 4), 22 + 3.2 * Math.floor(k / 4)), yaw: MY, front: k < 7, fell: FELL[k] }));
-    const RIDE = [1.4, 2.6, 3.6, 4.4, 5.8], ride = i => [on(17, 4), on(9 + 2 * i, 18 + i), on(-3 + 2 * i, 10 + 1.6 * i), on(-9 + 2 * i, 3 + 1.6 * i), on(-16 + 2 * i, 0 + 1.6 * i)];
+    const RIDE = [1.4, 2.6, 3.6, 4.4, 5.8], ride = i => [on(15 + 2 * i, -12 - i), on(5 + 2 * i, -19 - 1.2 * i), on(-9 + 2 * i, -18 - 1.2 * i), on(-15 + 1.6 * i, -8 - 1.6 * i), on(-10 + 1.6 * i, -1 - 2 * i)];
     const huts = town(g, { at: TOWN, r: 13, pitch: 5.4, yaw: 0.2, kinds: [['hut', 0.6, 5], ['temple', 0.8, 0.4], ['palm', 0.9, 1.4]], trees: 0.1, seed: 3 });
     // the peace is made nearer the eye than the battle was, clear of where the dead lie
     const MEET = on(3, -15), BESIDE = on(3.5, -19), LORDS_AT = [on(-2.5, -13), on(-2.5, -16.5)], BEARERS_AT = [on(-6.5, -12), on(-6.5, -18)], giftAt = [on(0, -12.5), on(0, -17)];
@@ -653,7 +831,7 @@ export function makeScenes(S) {
         [0, 1].forEach(k => {
           along([[T_OFF + 0.8 + 0.4 * k, near(FROM, -2 - 2 * k, 1.5)], [T_OFF + 6.4 + 0.4 * k, painterAt[k]], [T_LEAVE + 0.6, painterAt[k]], [T_LEAVE + 6.6, near(FROM, -2 - 2 * k, 0)]], t, w);
           const seen = t > T_OFF && t < T_LEAVE + 6.6 ? s : 0, sat = !w.go && t > T_OFF + 6.4 && t < T_LEAVE + 0.6;
-          painters.gait(k, sat ? 0 : (w.d || 0) / (0.9 * F) * TAU, sat ? 0 : 0.5);
+          if (sat) painters.gait(k, 0, 0); else painters.stride(k);
           painters.arms(k, sat ? 0.3 * Math.max(0, Math.sin(time * 2.2 + k * 2)) : 0, 0);
           painters.put(k, w.x, gy(w.x, w.z), w.z, sat ? LEFT : w.yaw, seen);
           const cl = step(painterAt[k], LEFT, 0.55 * F);
@@ -680,86 +858,102 @@ export function makeScenes(S) {
 
   // ---- V. Cempoala: the Totonac lord and his complaint; Moctezuma's collectors seized; Villa Rica founded; the ships
   // run aground; the company drawn up on the road inland. The company here is the column's own people: they come
-  // down the plank, act, and go to where the column waits for them. The eye looks north up the coast: the town nearer
-  // it and towards the sea, the meeting before the town, Villa Rica beyond, the beach beyond that, the mountains on
-  // the left.
+  // down the plank, act, and go to where the column waits for them. The eye looks south down the coast, the way the
+  // fleet lies at anchor, so that the ships are seen running in to the beach: the sea, the ships and the beach where
+  // she lands on the left, and each thing on the land in its own part of the picture, none standing before another:
+  // the lord and his people in the middle with the Spaniards in rows before them, his town behind them, the
+  // collectors brought in from the road on the right and held there, Villa Rica rising on the hills nearer the eye,
+  // and the column on the road at last.
   {
-    const g = S.group(), { on, RIGHT, LEFT, AWAY, TOWARD } = sight('Cempoala', -6), LANDING = near(P(-96.40, 19.55), 1, -16);
-    const T_LAND = 0.8, T_WALK = 5.0, T_TALK = 12.0, T_SEIZE = 15.0, T_FOUND = 19.5, T_SET = 27.0;
-    const MEET = on(0, 0), TOWN = P(-96.408, 19.444), FORT = on(5, 16), CROSS_AT = step(FORT, LEFT, 9), WEST = on(-36, 8);
+    const g = S.group(), { on, RIGHT, TOWARD } = sight('Cempoala'), LANDING = near(P(-96.40, 19.55), 1, -16);
+    const T_LAND = 0.8, T_OUT = 2.0, T_WALK = 5.0, T_TALK = 12.0, T_SEIZE = 15.0, T_FOUND = 19.5, T_SET = 27.0;
+    // (laid out as the window sees them: rows across it far enough apart that none stands before another)
+    const TOWN = on(15, 35), GATE = on(13, 28), FORT = on(12, -30), CROSS_AT = on(20, -30.5), FROM = on(76, 3);
+    const LORD = on(9, 7.4), PEOPLE = [on(-1.5, 7.4), on(3.5, 7.4), on(16, 7.4)], CORTES_AT = on(7, -6.3);
+    // where the collectors are brought to stand, and the two who hold each of them
+    const COLL = [[28, -2], [36, -2], [44, -2]], collAt = COLL.map(([r, f]) => on(r, f)), guardOf = j => [on(COLL[j][0] - 3, COLL[j][1] - 2.5), on(COLL[j][0] + 3, COLL[j][1] - 2.5)];
     const cacique = crowd(g, S.fig('cacique')), people = crowd(g, S.fig('totonac'), 3, { tints: COTTONS }), collectors = crowd(g, S.fig('collector'), 3);
-    const temple = crowd(g, S.fig('temple')), fort = crowd(g, S.fig('fort')), cross = crowd(g, crossPiece());
-    const deck = new V(), w = {}, caciqueAt = on(5.5, -1.5), seizeAt = new V(), villaAt = new V(), setAt = new V(), talkAt = new V();
-    const peopleAt = [on(8.5, -4.5), on(9.4, -0.6), on(8.6, 3.2)], collAt = rank(on(2.6, 6.5), TOWARD, 3, 3.4), guardOf = j => [step(collAt[j], LEFT, 2.2), step(collAt[j], RIGHT, 2.2)];
-    // where each of the company stands at the meeting: Cortés before the lord, the interpreters beside him, the foot
-    // behind him on a slant, the horse and the gun further back; the Totonacs come out of the town and stand by them
+    const fort = crowd(g, S.fig('fort')), cross = crowd(g, crossPiece());
+    const deck = new V(), w = {}, villaAt = new V(), setAt = new V(), talkAt = new V(), shrine = on(15, 39);
+    // where each of the company stands at the meeting, in two rows across the picture facing the lord's: Cortés before
+    // him, Malintzin and Aguilar on one side, his standard, the friar and the horsemen on the other; behind them the
+    // six who will hold the collectors with the arquebusiers and a pikeman at either end, and the gun nearer the beach.
+    // The Totonacs who will go with him wait in the square of their town until the company sets out.
+    const SPOT = { cortes_horse: [[7, -6.3]], alferez: [[1.8, -6.3]], malintzin: [[12.1, -6.3]], aguilar: [[16.5, -6.3]], friar: [[-2.6, -6.3]],
+      rider: [[-12.9, -6.3], [-7.7, -6.3]], arquebusier: [[-12.5, -17], [21.1, -17]], cannon: [[-5.8, -25.8]] };
+    const GUARDS = SOLDIERS.slice(0, 6), LINE = [-7.7, -2.9, 1.9, 6.7, 11.5, 16.3];
     const spotOf = k => {
       const m = company.members[k], n = company.members.slice(0, k).filter(o => o.name === m.name).length;
-      if (m.name === 'cortes_horse') return MEET;
-      if (m.name === 'rider') return on(-4 - 3 * n, -7 - 1.5 * n);
-      if (m.name === 'malintzin') return on(2, -3.6);
-      if (m.name === 'aguilar') return on(1.2, 3.6);
-      if (m.name === 'friar') return on(-3, 4.6);
-      if (m.name === 'cannon') return on(-9, 3);
-      if (m.name === 'alferez') return on(-2.4, -2.2);
-      if (m.name === 'arquebusier') return on(-11 - 3 * n, -4 + 2 * n);
-      if (m.name === 'soldier' || m.name === 'pikeman') return rank(on(-5, 0.5), RIGHT - 0.6, 7, 3)[SOLDIERS.indexOf(k)];
-      return rank(on(1, -12), AWAY, 7, 2.6)[k - member('porter')];                  // porters and Totonac warriors
+      if (SPOT[m.name]) return on(...SPOT[m.name][n]);
+      const guard = GUARDS.indexOf(k);
+      if (guard >= 0) return on(LINE[guard], -17);
+      if (m.name === 'soldier' || m.name === 'pikeman') return on(25.9, -17);
+      const j = k - member('porter');                                       // porters and Totonac warriors, in the square
+      return on(15 + 2.6 * (j % 4 - 1.5), 32 - 2.4 * Math.floor(j / 4));
     };
     const TOTONACS = company.members.map((m, k) => m.name === 'porter' || m.name === 'maya' ? k : -1).filter(k => k >= 0);
     const SPANIARDS = company.members.map((m, k) => !m.ally && !TOTONACS.includes(k) ? k : -1).filter(k => k >= 0);
-    const GUARDS = SOLDIERS.slice(0, 6);                                            // two to each collector
     const waiting = company.members.map(() => ({}));
-    // the town: houses of white plaster round its square and temple, palms and gardens among them, the meeting and
-    // the road out of it left clear
-    const homes = town(g, { at: TOWN, r: 14, pitch: 5.0, yaw: 0.1, square: 9, seed: 5, trees: 0.12,
+    // the town: houses of white plaster round its square and temple, palms and gardens among them, the meeting before
+    // it and the road out of it left clear
+    const homes = town(g, { at: TOWN, r: 15, pitch: 4.6, yaw: 0.1, square: 13, seed: 5, trees: 0.12,
       kinds: [['house', 0.62, 5], ['house_long', 0.6, 2], ['court_house', 0.7, 1.4], ['palm', 1.0, 1.4]],
-      clear: [[MEET, 5], [caciqueAt, 4], ...peopleAt.map(q => [q, 2.6]), ...company.members.map((_, k) => [company.slot(k, SEA_END, {}), 2.6])] });
-    add(withCompany({ key: keyOf('Cempoala'), centre: on(3, 2), radius: 0.07, group: g, berth: { to: LANDING, gap: 1 }, head: on(-6, 50), rest: 26, focus: new V(),
-      update({ t, local, p }) {
-        cempoala.t = t;
+      clear: [[LORD, 4], [GATE, 3], ...PEOPLE.map(q => [q, 3]), ...company.members.map((_, k) => [company.slot(k, SEA_END, {}), 3])] });
+    const temple = crowd(g, S.fig('temple'));
+    add(withCompany({ key: keyOf('Cempoala'), centre: on(2, -2), radius: 0.07, group: g, berth: { to: LANDING, gap: 1 }, head: on(0, 56), rest: 26, focus: new V(),
+      update({ t, local, p, dry }) {
+        if (!dry) cempoala.t = t;
         const s = F * p;
         S.aboard(-0.2, 0.10, 0, deck); gangway(g, -0.2, LANDING, p);
-        // the town, its temple in the square; Villa Rica rises on the coast, and its cross is set up
+        // the town, its temple at the back of the square; Villa Rica rises towards the beach, and its cross is set up by it
         homes(p);
-        temple.put(0, TOWN.x, TOWN.y, TOWN.z, facing(TOWN, MEET), 9 * U * p);
-        fort.put(0, FORT.x, FORT.y, FORT.z, LEFT, 14 * U * p, 0, 0, Math.max(0.02, ss(t, T_FOUND, T_FOUND + 2.4)));
+        temple.put(0, shrine.x, shrine.y, shrine.z, TOWARD, 9 * U * p);
+        const rise = ss(t, T_FOUND, T_FOUND + 2.4);
+        fort.put(0, FORT.x, FORT.y, FORT.z, RIGHT, rise > 0 ? 14 * U * p : 0, 0, 0, Math.max(0.02, rise));
         cross.put(0, CROSS_AT.x, CROSS_AT.y, CROSS_AT.z, 0, 0.8 * s * ss(t, T_FOUND + 1.8, T_FOUND + 2.8));
         above(villaAt, FORT, 4 * U);
-        // the lord of Cempoala, before his town: he speaks of the tribute; his people stand by
-        stand(cacique, 0, caciqueAt, LEFT, s, { arms: [1.3 * (bump(t, T_TALK, T_TALK + 1.8) + bump(t, T_SEIZE + 4.6, T_SEIZE + 6)), 0] });
-        above(talkAt, caciqueAt, s * 1.2);
-        peopleAt.forEach((q, k) => stand(people, k, q, facing(q, MEET), s));
-        // Moctezuma's collectors come in from the west, proud; they are seized, and stand held between Spaniards
-        collAt.forEach((q, j) => {
-          along([[T_SEIZE - 3.5 + 0.3 * j, near(WEST, 0, 2.5 * j)], [T_SEIZE + 1.5 + 0.3 * j, q]], t, w);
-          const held = ss(t, T_SEIZE + 3.6, T_SEIZE + 4.4);
-          walk(collectors, j, w, t > T_SEIZE - 4 ? s : 0, t + j, { yaw: w.go ? undefined : facing(q, caciqueAt), turn: 1, pitch: 0.28 * held });
+        // the lord of Cempoala and his people come out of the town to meet Cortés; he speaks of the tribute, and
+        // later bids him farewell
+        along([[T_OUT, GATE], [T_OUT + 5, LORD]], t, w);
+        if (!w.go) w.yaw = facing(LORD, CORTES_AT);
+        walk(cacique, 0, w, s, t, { arms: [1.3 * (bump(t, T_TALK, T_TALK + 1.8) + bump(t, T_SET + 1, T_SET + 2.6)), 0] });
+        above(talkAt, LORD, s * 1.2);
+        PEOPLE.forEach((q, k) => {
+          along([[T_OUT + 0.4 * (k + 1), GATE], [T_OUT + 5.4 + 0.4 * k, q]], t, w);
+          if (!w.go) w.yaw = facing(q, CORTES_AT);
+          walk(people, k, w, s, t + k * 0.5);
         });
-        above(seizeAt, collAt[1], s * 1.2);
+        // Moctezuma's collectors come down the road from inland, proud; they are seized, and stand held between
+        // Spaniards; when the company sets out they are taken into the town
+        collAt.forEach((q, j) => {
+          const enter = T_SEIZE - 4.5 + 0.4 * j;
+          along([[enter, near(FROM, 0, 3 * j)], [T_SEIZE + 1.2 + 0.3 * j, q], [T_SET + 0.5 * j, q], [T_SET + 6 + 0.5 * j, GATE]], t, w);
+          const held = ss(t, T_SEIZE + 3.6, T_SEIZE + 4.4), inside = t > T_SET + 6 + 0.5 * j;
+          walk(collectors, j, w, t > enter && !inside ? s : 0, t + j, { yaw: w.go ? undefined : facing(q, LORD), turn: 1, pitch: 0.28 * held * (t < T_SET ? 1 : 0) });
+        });
         // the company, from the ship
         company.members.forEach((m, k) => {
           if (m.ally) return;
           const spot = spotOf(k), wait = company.slot(k, SEA_END, waiting[k]), guard = GUARDS.indexOf(k), totonac = TOTONACS.includes(k);
-          const set = [[T_SET + 0.12 * k, spot], [T_SET + 4.5 + 0.12 * k, wait]];
-          if (totonac) along([[T_SEIZE + 4.5, near(TOWN, 0, -2)], [T_SEIZE + 8 + 0.2 * (k % 4), spot], ...set], t, w);
+          const set = [[T_SET + 0.12 * k, spot], [T_SET + 4.5 + 0.12 * k, wait]], hold = guard >= 0 ? guardOf(guard >> 1)[guard & 1] : null;
+          if (totonac) along([[T_SET + 0.2 * (k % 4), spot], [T_SET + 6 + 0.2 * (k % 4), wait]], t, w);
           else {
             const down = T_LAND + 0.3 * SPANIARDS.indexOf(k);
             if (t < down + CROSS) { if (company.eased(k, SEA_END, w)) leap(m.c, m.i, deck, G.foot, seg(t, down, down + CROSS), t > down ? s : 0, { from: SMALL }); return; }
-            const marks = guard >= 0 ? [[down + CROSS + T_WALK, spot], [T_SEIZE + 2.2, spot], [T_SEIZE + 3.6, guardOf(guard >> 1)[guard & 1]], [T_SET, guardOf(guard >> 1)[guard & 1]], set[1]]
+            const marks = hold ? [[down + CROSS + T_WALK, spot], [T_SEIZE + 2.2, spot], [T_SEIZE + 3.6, hold], [T_SET, hold], set[1]]
               : [[down + CROSS + T_WALK, spot], ...set];
             along([[down + CROSS, G.foot], ...marks], t, w);
           }
-          const face = m.name === 'malintzin' && t > T_TALK + 1.8 && t < T_SEIZE ? facing(spot, MEET) : guard >= 0 && t > T_SEIZE + 3.6 && t < T_SET ? facing(w, collAt[guard >> 1]) : t > T_SET + 4 ? wait.yaw : totonac ? AWAY : RIGHT;
+          const face = hold && t > T_SEIZE + 3.6 && t < T_SET ? facing(hold, collAt[guard >> 1]) : t > T_SET + 4 ? wait.yaw : totonac ? facing(spot, CORTES_AT) : facing(spot, LORD);
           const speak = m.name === 'malintzin' ? bump(t, T_TALK + 2, T_TALK + 3.6) : 0;
           if (!w.go) w.yaw = face;
           if (!company.eased(k, SEA_END, w)) return;
           walk(m.c, m.i, w, s, t + k * 0.37, { arms: speak > 0 ? [1.3 * speak, 0] : m.name === 'soldier' || m.name === 'maya' ? [LOW, 0] : undefined });
           if (k === CORTES) above(setAt, wait, s);
         });
-        const F2 = this.focus.copy(MEET);
+        const F2 = this.focus.copy(on(7, -4));
         if (t > T_FOUND) F2.lerp(FORT, 0.6 * ss(t, T_FOUND, T_FOUND + 1.5) * (1 - ss(t, T_SET, T_SET + 2)));
-        tell(this, t, local, [[0, talkAt, 'se'], [T_FOUND, villaAt, 'nw'], [T_SET, setAt, 'sw']]);
+        tell(this, t, local, [[0, talkAt, 'ne'], [T_FOUND, villaAt, 'nw'], [T_SET, setAt, 'se']]);
       } }));
   }
 
@@ -777,13 +971,16 @@ export function makeScenes(S) {
 
   // ---- VI. Tlaxcala: the four towns of the republic on their hills; its army comes down on the column, and is met by
   // the foot, the arquebuses and the gun; the horse ride round it, and it draws back, leaving its dead; its council
-  // comes to make peace, and its warriors go on with Cortés. The eye looks west up the valley: the towns on the hills to
-  // the right, the column on the road nearer it, and the two armies meeting on a slant across the valley floor.
+  // comes to make peace, and its warriors go on with Cortés. The eye looks west up the valley: the towns on the hills
+  // to the right, beyond the column on the road; the battle on the open valley floor to the left of the column, the
+  // Spaniards on the right facing left, the Tlaxcalans coming from the left, each line running on a slant (SLANT) away
+  // from the eye so that its men stand beside one another, not behind; the horse ride round the near end of it; the
+  // peace made between the battle and the towns, clear of both.
   {
-    const g = S.group(), AT = kmOf('Tlaxcala'), { on, AWAY, TOWARD } = sight('Tlaxcala', -6);
+    const g = S.group(), AT = kmOf('Tlaxcala'), { on, LEFT, TOWARD } = sight('Tlaxcala', -6);
     const T_FORM = 2.0, T_FIGHT = 8.0, T_CHARGE = 10.6, T_BREAK = 12.4, T_PEACE = 16.0, T_COUNCIL = 17.4, T_JOIN = 23.0;
-    const SP = AWAY - 0.6, TL = SP + Math.PI, MID = on(0, 0);                    // the ways the Spaniards and the Tlaxcalans face
-    const TOWNS = [on(24, 12), on(36, -2), on(14, 30), on(42, 20)];
+    const SLANT = 0.6, SP = LEFT - SLANT, TL = SP + Math.PI, MID = on(-22, -2);     // the ways the Spaniards and the Tlaxcalans face
+    const TOWNS = [on(32, 16), on(44, 0), on(20, 36), on(48, 28)];
     const towns = TOWNS.map((at, k) => town(g, { at, r: 11, pitch: 4.4, yaw: 0.4 * k, square: 4, seed: 11 + k, trees: 0.15,
       kinds: [['house', 0.55, 4], ['court_house', 0.6, 1], ['tree', 0.8, 0.6]] }));
     const temples = crowd(g, S.fig('temple'), 4), lords = crowd(g, S.fig('lord'), 4, { tints: REDS });
@@ -791,17 +988,20 @@ export function makeScenes(S) {
     const smoke = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 21, { cast: false }), dirt = crowd(g, K.puff([0.58, 0.54, 0.46], 2), 10, { cast: false });
     const w = {}, home = {}, townAt = new V(), fightAt = new V(), lordsAt = new V();
     // the Spanish line and the Tlaxcalan army: two ranks of eight and archers behind them; three of them fall
-    const { ours: FRONT, wings, theirs, archers, waiting } = lines(MID, SP, 7, 6, 4, 12);
+    const { ours: FRONT, wings, theirs, archers, waiting } = lines(MID, SP, 7, 6, 4, 12, { apart: 4.6, second: 8.5, bows: 16 });
     const FELL = { 1: T_FIGHT + 2.0, 4: T_FIGHT + 3.2, 8: T_BREAK - 0.3 };
-    const ARMY = [...theirs, ...archers].map((q, k) => ({ q, wait: k < 12 ? waiting[k] : q, off: near(TOWNS[k % 4], -6 + (k % 3) * 2, 5), yaw: TL, front: k < 6, fell: FELL[k] }));
-    const BANNERS = [step(theirs[2], SP, 2.2), step(theirs[4], SP, 2.2)].map(q => ({ q, wait: step(q, SP, 12), off: near(TOWNS[0], 0, 5), yaw: TL }));
+    const off = k => on(-50 - 3.4 * (k % 4) + 2 * Math.floor(k / 4), 12 + 3.4 * Math.floor(k / 4));   // where they draw back to, up the valley
+    const ARMY = [...theirs, ...archers].map((q, k) => ({ q, wait: k < 12 ? waiting[k] : q, off: off(k), yaw: TL, front: k < 6, fell: FELL[k] }));
+    const BANNERS = [step(theirs[2], SP, 2.2), step(theirs[4], SP, 2.2)].map((q, k) => ({ q, wait: step(q, SP, 12), off: off(17 + k), yaw: TL }));
     // who of the company does what: the foot in the line, the arquebusiers at its ends, the gun behind it, the standard
     // and Cortés behind the middle, the horse round the right of the army; at the council Cortés, Malintzin, Aguilar
     const FIGHTERS = SOLDIERS.slice(0, 7), SHOTS = kinds('arquebusier'), GUN = kinds('cannon')[0], FLAG = kinds('alferez')[0];
-    const SPOTS = { [CORTES]: step(MID, TL, 7), [FLAG]: rank(step(MID, TL, 5), SP, 3, 4)[2], [GUN]: rank(step(MID, TL, 6.5), SP, 3, 7)[0],
-      [MALINTZIN]: step(step(MID, TL, 8), TOWARD, 3), [AGUILAR]: step(step(MID, TL, 9.5), TOWARD, 1) };
-    const COUNCIL = { [CORTES]: on(-4, -10), [MALINTZIN]: on(-6.5, -12.5), [AGUILAR]: on(-1.5, -12.5) }, council = rank(on(4, -9), TOWARD, 4, 3.2);
-    const ride = j => [on(16, -4 + 2 * j), on(22, 14 + 2 * j), on(8 + 2 * j, 24), on(3 + 2 * j, 12), on(-4 + 2 * j, 6)];
+    const SPOTS = { [CORTES]: step(MID, TL, 9), [FLAG]: rank(step(MID, TL, 8), SP, 3, 5)[2], [GUN]: rank(step(MID, TL, 9), SP, 3, 9)[0],
+      [MALINTZIN]: step(step(MID, TL, 14), TOWARD, 3), [AGUILAR]: step(step(MID, TL, 15), TOWARD, -2) };
+    // the peace: Cortés with Malintzin and Aguilar on the left, the four lords of the council in a row across from them
+    const COUNCIL = { [CORTES]: on(-6, 14), [MALINTZIN]: on(-2.5, 11), [AGUILAR]: on(-9.5, 11) }, council = [on(2, 17), on(5.5, 17), on(9, 17), on(12.5, 17)];
+    const WAIT = j => on(-8 + 3.5 * j, -19 - 2 * j);
+    const ride = j => [on(-16 + 2 * j, -24 - j), on(-32 + 2 * j, -26 - j), on(-46 + 2 * j, -14 - j), on(-47 + 2 * j, 2 + j), on(-40 + 2 * j, 8 + j)];
     const RIDE = [1.2, 2.4, 3.4, 4.4, 5.6];
     add(withCompany({ key: keyOf('Tlaxcala'), centre: MID, radius: 0.07, group: g, head: on(10, 54), rest: 27, focus: new V(),
       update({ t, local, p, time, fx }) {
@@ -824,8 +1024,8 @@ export function makeScenes(S) {
           let marks;
           if (f >= 0) marks = [[T_FORM + 0.15 * f, back], [T_FORM + 3.4 + 0.15 * f, FRONT[f]], [T_PEACE + 0.4, FRONT[f]], [T_PEACE + 3.4, back]];
           else if (q >= 0) marks = [[T_FORM + 0.3, back], [T_FORM + 3.6, wings[q]], [T_PEACE + 0.4, wings[q]], [T_PEACE + 3.4, back]];
-          else if (r >= 0) marks = [[T_FORM, back], [T_FORM + 3, on(10 + 3 * r, -8 - 2 * r)], [T_FIGHT - 0.6, on(10 + 3 * r, -8 - 2 * r)],
-            ...ride(r).map((at, j) => [T_FIGHT - 0.6 + RIDE[j] + 0.2 * r, at]), [T_PEACE, on(-2 + 3 * r, 4)], [T_PEACE + 3.4, back]];
+          else if (r >= 0) marks = [[T_FORM, back], [T_FORM + 3, WAIT(r)], [T_FIGHT - 0.6, WAIT(r)],
+            ...ride(r).map((at, j) => [T_FIGHT - 0.6 + RIDE[j] + 0.2 * r, at]), [T_PEACE, on(-30 + 3.5 * r, 2)], [T_PEACE + 4.4, back]];
           else if (a >= 0) { const from = near(TOWNS[a % 4], -3, 6); marks = [[T_JOIN + 0.3 * a, from], [T_JOIN + 4.4 + 0.3 * a, back]]; }
           else if (meet) marks = [[T_FORM, back], [T_FORM + 3.4, spot], [T_PEACE, spot], [T_COUNCIL, meet], [T_JOIN + 1.5, meet], [T_JOIN + 4.5, back]];
           else if (spot) marks = [[T_FORM, back], [T_FORM + 3.6, spot], [T_PEACE + 0.4, spot], [T_PEACE + 3.4, back]];
@@ -917,29 +1117,39 @@ export function makeScenes(S) {
   }
 
   // ---- VIII. The pass between the volcanoes: Popocatépetl smokes; Ordaz climbs part of the way; the Valley of
-  // Mexico below
+  // Mexico below. The eye looks west through the pass, the column on the road in it coming towards the eye:
+  // Popocatépetl on the left, Iztaccíhuatl on the right, the valley and its lakes beyond. Ordaz climbs out of the
+  // column up the slope on the left, where he is seen against the mountain; at the last Cortés and those about him
+  // walk out of it to a spur on its right, beside it and not behind it, and stand in a row looking down into the valley.
   {
     const g = S.group(), AT = kmOf('Paso de Cortés'), H = P(-98.648, 19.087), at = (e, s) => near(H, e, s), CRATER = P(-98.622, 19.023), VALLEY = P(-98.95, 19.25);
     const T_CLIMB = 4.0, T_HIGH = 9.5, T_VIEW = 14.5;
     const puffs = crowd(g, K.puff([0.86, 0.85, 0.82], 4), 28, { cast: false }), ORDAZ = SOLDIERS[0];
-    const w = {}, home = {}, headAt = new V(), plumeAt = new V(), valleyAt = new V(), high = new V(), look = at(-5, -0.5);
-    add(withCompany({ key: keyOf('Paso de Cortés'), centre: at(0, 2), radius: 0.06, group: g, head: P(-98.84, 19.00), rest: 18, focus: new V(),
+    const w = {}, home = {}, headAt = new V(), plumeAt = new V(), valleyAt = new V(), high = new V(), climbAt = new V();
+    // who walks out to look, and where each stands in the row (km east and south of the pass)
+    const LOOKERS = [FRIAR, AGUILAR, CORTES, kinds('alferez')[0], MALINTZIN, ...RIDERS], ROW = LOOKERS.map((k, i) => at(-3 - 0.6 * i, -10 - 3.3 * i));
+    add(withCompany({ key: keyOf('Paso de Cortés'), centre: at(0, 2), radius: 0.06, group: g, head: P(-98.95, 18.96), rest: 19, focus: new V(),
       update({ t, local, p, time }) {
         const s = F * p;
         plume(puffs, 0, 28, CRATER.x, gy(CRATER.x, CRATER.z) + 0.2 * U, CRATER.z, time, { rise: 40 * U, size: 2.4 * U, every: 8, wx: 0.6, wz: -0.1, on: p });
         above(plumeAt, CRATER, 12 * U);
-        homeOf(ORDAZ, AT, home); high.set(lerp(home.x, CRATER.x, 0.5), 0, lerp(home.z, CRATER.z, 0.5));
-        [ORDAZ, CORTES].forEach(k => {
-          const m = company.members[k], back = homeOf(k, AT, home);
-          const marks = k === ORDAZ ? [[T_CLIMB, back], [T_HIGH - 1, high], [T_HIGH + 1, high], [T_VIEW - 0.5, back]] : [[T_VIEW - 1.5, back], [T_VIEW + 1, look]];
-          if (!acts(k, AT, marks, t, w)) return;
-          if (!w.go && k === ORDAZ && t > T_HIGH - 1 && t < T_HIGH + 1) w.yaw = facing(high, CRATER);
-          walk(m.c, m.i, w, s, t, { arms: k === ORDAZ ? [LOW, 0] : undefined });
+        homeOf(ORDAZ, AT, home); high.set(lerp(home.x, CRATER.x, 0.86), 0, lerp(home.z, CRATER.z, 0.86));
+        const ordaz = company.members[ORDAZ];
+        if (acts(ORDAZ, AT, [[T_CLIMB, homeOf(ORDAZ, AT, home)], [T_HIGH - 1, high], [T_HIGH + 1.5, high], [T_VIEW - 0.5, homeOf(ORDAZ, AT, {})]], t, w)) {
+          if (!w.go && t > T_HIGH - 1 && t < T_HIGH + 1.5) w.yaw = facing(high, CRATER);
+          walk(ordaz.c, ordaz.i, w, s, t, { arms: [LOW, 0] });
+        }
+        above(climbAt, high, s * 1.1);
+        LOOKERS.forEach((k, i) => {
+          const m = company.members[k], back = homeOf(k, AT, {});
+          if (!acts(k, AT, [[T_VIEW - 1.5 + 0.25 * i, back], [T_VIEW + 2.5 + 0.25 * i, ROW[i]]], t, w)) return;
+          if (!w.go && t > T_VIEW) w.yaw = facing(ROW[i], VALLEY);
+          walk(m.c, m.i, w, s, t + i * 0.4);
           if (k === CORTES) above(headAt, w, s * 1.2);
         });
         above(valleyAt, VALLEY, 4 * U);
         this.focus.copy(at(0, 0)).lerp(CRATER, 0.5 * bump(t, T_CLIMB, T_VIEW)).lerp(VALLEY, 0.6 * ss(t, T_VIEW, T_VIEW + 2));
-        tell(this, t, local, [[0, headAt, 'ne'], [T_CLIMB, plumeAt, 'ne'], [T_VIEW, valleyAt, 'nw']]);
+        tell(this, t, local, [[0, headAt, 'ne'], [T_CLIMB, climbAt, 'nw'], [T_VIEW, valleyAt, 'ne']]);
       } }));
   }
 

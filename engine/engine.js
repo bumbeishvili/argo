@@ -28,7 +28,12 @@ const NAMES_GONE = 48;                                  // how many pieces of th
 const DIM = 0.05;                                        // how much the rest of the picture dims round the place where a stop's story is acted out
 const PATIENCE = 0.8;                                    // seconds the heading stays where it is while something covers it, before it moves (so it does not jump about as the view leans)
 const NUDGE = { read: 1.2, word: 0.3, rest: 0.8 };      // the hint to scroll on comes once a stop's last line has been up long enough to read (seconds, and seconds a word) and the reader has not scrolled for `rest` seconds
-const DRY = { until: 46, step: 0.5 };                   // the run through each scene when it first comes on stage: how many seconds of it, in what steps
+const DRY = { until: 46, step: 0.5 };                    // the run through each scene when it first comes on stage: how many seconds of it, in what steps
+// A walker's stride (Crowd.stride), in its own heights: a stride (two steps) is `walk` long and `grow` longer for each
+// height a second it goes, and never taken more than `most` times a second (a runner lengthens his stride); its legs
+// swing [a + b * pace, at most c] radians, from nothing when it barely moves (`from`), and close again when it is
+// carried along faster than anyone runs (`carried`); `soft`: seconds over which its pace is felt.
+const STRIDE = { walk: 0.8, grow: 0.3, most: 1.4, swing: [0.42, 0.12, 0.75], from: [0.04, 0.3], carried: [2.8, 4.2], soft: 0.12 };
 const LEAN = { yaw: 0.085, pitch: 0.04, soft: 0.45 };   // how far the mouse leans the camera (radians), and how softly
 const SCREENS_PER_LEG = 240;          // km of sailing per screen of scrolling, before the limits below
 const STROKE_KM = 13;                 // the oars make one stroke every this many km of map
@@ -328,21 +333,30 @@ const NAMES_FRAG = /* glsl */`
     if (s > 0.0) { float l = max(dot(t.rgb, vec3(0.2126, 0.7152, 0.0722)) / t.a, 0.004); t.rgb *= relit(vec3(l), (sun * (1.0 - s) + uSky) / (sun + uSky)) / l; }
     gl_FragColor = t;
   }`;
-// The road sailed so far, as red ink: it multiplies what is under it, so it takes the paper's grain and shade.
+// The road sailed so far, as red ink: it multiplies what is under it, so it takes the paper's grain and shade. It
+// runs out behind her, and is not drawn under or close round any ship (uShips: x, z, how far round), where a dash
+// of it would stick out from under her hull.
+const ROAD_SHIPS = 16;
 const ROAD_VERT = /* glsl */`
   attribute vec2 aAlong;                      // km sailed, and -1..1 across the line
-  varying vec2 vAlong;
-  void main() { vAlong = aAlong; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  varying vec2 vAlong, vXZ;
+  void main() { vAlong = aAlong; vXZ = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const ROAD_FRAG = /* glsl */`
   uniform float uSailed;
   uniform vec3 uInk;
-  varying vec2 vAlong;
+  uniform vec3 uShips[${ROAD_SHIPS}];
+  uniform int uShipsN;
+  varying vec2 vAlong, vXZ;
   void main() {
     float w = fwidth(vAlong.x) * 1.2;
     float dash = abs(fract(vAlong.x / 15.0) - 0.5);                 // 9 km of ink, 6 km of paper
     float cover = (1.0 - smoothstep(0.30 - w / 15.0, 0.30 + w / 15.0, dash))
                 * (1.0 - smoothstep(0.55, 1.0, abs(vAlong.y)))
-                * (1.0 - smoothstep(uSailed - 3.0, uSailed, vAlong.x));
+                * (1.0 - smoothstep(uSailed - 14.0, uSailed, vAlong.x));
+    for (int k = 0; k < ${ROAD_SHIPS}; k++) {
+      if (k >= uShipsN) break;
+      cover *= smoothstep(uShips[k].z * 0.75, uShips[k].z, distance(vXZ, uShips[k].xy));
+    }
     gl_FragColor = vec4(mix(vec3(1.0), uInk, cover * 0.92), 1.0);
   }`;
 
@@ -367,11 +381,11 @@ const WAKE_FRAG = /* glsl */`
     float n = vnoise(vKm * 0.5) * 0.6 + vnoise(vKm * 1.6 + 9.0) * 0.4;
     float band = 1.0 - smoothstep(2.6 + age * 0.7, 4.4 + age * 1.5, abs(y));                        // the churned water astern
     float foam = band * smoothstep(0.62 - 0.42 * life, 0.80 - 0.25 * life, n + 0.1);
-    float edge = exp(-sq((abs(y) - 4.0 - age * 1.4) / (0.7 + age * 0.35))) * 0.55;            // its two bright edges, drifting apart
+    float edge = exp(-sq((abs(y) - 4.0 - age * 1.4) / (0.7 + age * 0.35))) * 0.55 * (1.0 - smoothstep(7.0, 11.0, 4.0 + age * 1.4));   // its two bright edges, drifting apart and gone before the ribbon's edge
     vec2 o = vec2((fract(vWake.x / 6.5) - 0.5) * 6.5, abs(y) - 8.6);                                // oar puddles, a pair every half stroke
     float ring = exp(-sq((length(o) - 0.7 - age * 1.0) / (0.32 + age * 0.14))) * exp(-age / 1.5);
     float white = clamp(life * (foam + edge * smoothstep(0.3, 0.6, n)) + vWake.w * ring * 0.8 * uOars, 0.0, 1.0);
-    white *= 1.0 - smoothstep(0.86, 1.0, abs(vWake.y));
+    white *= 1.0 - smoothstep(0.55, 1.0, abs(vWake.y));
     gl_FragColor = factorOut(vec3(1.0 + 0.46 * white));
   }`;
 // The water round the hull, drawn in the ship's own frame: rings lapping outwards while she lies still,
@@ -820,6 +834,8 @@ let u = 0;                            // where the story is (0 = the opening vie
 let time = 0, lastT = 0;              // seconds of animation so far (it stands still for people who ask for less motion)
 let changed = true, lastMove = 0;     // whether the view itself moved this frame, and when it last did
 let rested = 0;                       // seconds since the reader last scrolled the story on or back
+let frameNo = 0, frameDt = 0;         // which frame this is, and the seconds of story since the last one (for the walkers' strides)
+let drying = false;                   // while a scene is run through unseen (reachOf), its pieces are put where nobody sees them
 const mouse = { x: 0, y: 0 }, lean = { x: 0, y: 0 };
 let exploring = false, comeBack = null, held = null;
 const fx = {};                        // what the scene on stage asks of the engine this frame: night, flash, shake, furl, wind, rough, calm, out
@@ -948,7 +964,8 @@ function tell(uNow, dt) {
   toBerth(km, onRoad(km, shipAt));
   if (goes > world.seaEnd) onRoad(goes, goerAt); else goerAt.copy(shipAt);
   // a story may leave its ship behind, and a scene may show her another way for a while (fx.gone: run aground)
-  ship.visible = world.hullWater.visible = world.wake.visible = uNow < world.shipGone - 0.5 && !(fx.gone > 0);
+  shipHere = uNow < world.shipGone - 0.5;
+  showShip();
   onRoad(Math.max(0, km - 7), tmpA); onRoad(Math.min(world.road.km.at(-1), world.seaEnd, km + 7), tmpB);
   const yaw = Math.atan2(-(tmpB.z - tmpA.z), tmpB.x - tmpA.x);
   // how she is going: speed (km of map a second), whether ahead or astern, how hard she turns
@@ -1013,6 +1030,9 @@ function tell(uNow, dt) {
   world.dots.forEach((d, k) => { d.classList.toggle('past', k < uNow - 0.02); d.classList.toggle('now', k === on); });
 }
 
+/** She is drawn unless the story has left her behind, or a scene shows her another way (fx.gone). */
+let shipHere = true;
+function showShip() { world.ship.visible = world.hullWater.visible = world.wake.visible = shipHere && !(fx.gone > 0); }
 /** Play the scenes: each is on stage while the story is near its stop, and its clock runs from the moment its card shows. */
 function play(dt) {
   for (const k of ['night', 'flash', 'shake', 'furl', 'wind', 'rough', 'calm', 'gold', 'out', 'gone']) fx[k] = 0;
@@ -1093,6 +1113,7 @@ function reachOf(sc) {
     const crowds = [...(sc.group.userData.crowds || []), ...(sc.crowds || [])], last = crowds.map(c => new Float32Array(c.mesh.instanceMatrix.array.length));    // how each crowd's copies were put a step ago
     const dry = (t, time) => ({ t, local: 0, p: 1, dt: DRY.step, time, dry: true, fx: { night: 0, flash: 0, shake: 0, furl: 0, wind: 0, rough: 0, calm: 0, gold: 0, out: 0, gone: 0, aim: null } });
     let ends = 0;
+    drying = true;
     for (let t = 0; t <= DRY.until; t += DRY.step) {
       // each moment twice. First with the page's own clock standing still, so that only what the scene's clock moves
       // is moving: the last moment a figure stirs is when its acting is over. Then as it will be seen, for its reach.
@@ -1103,6 +1124,7 @@ function reachOf(sc) {
       for (const c of crowds) c.reach(note, at, len * 0.6);
       if (seen.fx.out && afloat) hull(lies + seen.fx.out);   // and the water she crosses when the scene takes her out
     }
+    drying = false;
     sc.ends = ends < DRY.until - DRY.step ? ends : 0;      // a scene that never comes to rest (a smith at his anvil) is over when its last line is told
     ship.position.copy(was.p); ship.rotation.copy(was.r); ship.updateMatrixWorld(); at.copy(was.at); sc.say = was.say; sail.km = was.km; sail.rest = was.rest; world.told = was.told;
   }
@@ -1119,7 +1141,9 @@ function reachOf(sc) {
 const act = { xy: new Float32Array(0), n: 0, x0: 0, y0: 0, x1: 0, y1: 0 };
 function seeAction(sc, eye = camera) {
   const pts = sc && sc.reach, n = pts ? pts.length / 3 : 0, at = world.shipAt, len = world.len, vw = window.innerWidth, vh = window.innerHeight;
-  if (act.xy.length < (n + 15) * 2) act.xy = new Float32Array((n + 15) * 2 + 64);
+  const others = world.ship.parent.children.filter(v => v !== world.ship && v.visible), keep = sc?.keep || NONE;
+  const most = n + 15 * (1 + others.length) + keep.length / 3;
+  if (act.xy.length < most * 2) act.xy = new Float32Array(most * 2 + 64);
   act.n = 0; act.x0 = act.y0 = Infinity; act.x1 = act.y1 = -Infinity;
   const put = (x, y, z) => {
     scr.set(x, y, z).project(eye);
@@ -1131,6 +1155,12 @@ function seeAction(sc, eye = camera) {
   for (let k = 0; k < n; k++) put(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2]);
   const c = Math.cos(sail.yaw || 0), s = -Math.sin(sail.yaw || 0), [top, high] = world.form.top;      // and the ship where she is now: her length, and her sails up to the masthead
   for (const f of [-0.5, -0.25, 0, 0.25, 0.5]) for (const h of [0, 0.5, 1]) put(at.x + c * len * lerp(f, top, h), at.y + len * high * h * (1 - 0.5 * Math.abs(f - top)), at.z + s * len * lerp(f, top, h));
+  // and every other ship on stage, as she is now; and what the scene asks words to keep off (sc.keep: x, y, z, ...)
+  for (const v of others) {
+    const L = v.scale.x, vc = Math.cos(v.rotation.y), vs = -Math.sin(v.rotation.y);
+    for (const f of [-0.5, -0.25, 0, 0.25, 0.5]) for (const h of [0, 0.5, 1]) put(v.position.x + vc * L * lerp(f, top, h), v.position.y + L * high * h * (1 - 0.5 * Math.abs(f - top)), v.position.z + vs * L * lerp(f, top, h));
+  }
+  for (let k = 0; k < keep.length; k += 3) put(keep[k], keep[k + 1], keep[k + 2]);
 }
 /** How badly a box of words would sit at x, y: the action under it, and the other words under it (others: their boxes
     { x, y, w, h }, of which `skip` is its own). A line of the tale gives way to those told before it, never to those
@@ -1148,7 +1178,7 @@ function noteOf(text, k) {
   el.innerHTML = `<b>${k + 1}</b>` + text.split(' ').map((w, i) => `<span style="--k:${i}">${esc(w)}</span>`).join(' ');
   lead.innerHTML = '<line class="under"/><line/>';
   capEl.append(el); leadEl.append(lead);
-  return { k, el, lead, lines: lead.querySelectorAll('line'), w: el.offsetWidth, h: el.offsetHeight, x: 0, y: 0, sx: 0, sy: 0, at: -1, rest: null, fresh: true, on: false, now: false };
+  return { k, el, lead, lines: lead.querySelectorAll('line'), w: el.offsetWidth, h: el.offsetHeight, x: 0, y: 0, sx: 0, sy: 0, at: -1, rest: null, place: new THREE.Vector3(), fresh: true, on: false, now: false };
 }
 /** Spot i of the places a line of the tale (n) may stand beside a piece seen at ax, ay (side: where the scene would have
     it; gap: how far off): the sides round it, from that one on, then the same further out. [x, y] where it stands
@@ -1215,9 +1245,12 @@ function words(dtReal) {
   let sc = exploring ? null : world.lead;
   if (sc && !(sc.group.visible && sc.p > 0.5)) sc = null;
   seeAction(sc);
+  const acted = sc && act.n ? [act.x0, act.y0, act.x1, act.y1] : null;      // (the box of it, kept: placing a line of the tale sees it another way)
   const box = el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
   if (homeEl) told.home ||= box(homeEl);
-  const away = told.home ? [told.home] : NONE;      // what the heading keeps clear of besides the action: the way back to all the stories
+  // what the heading keeps clear of besides the action: the way back to all the stories, and the lines of the tale
+  // already on the page (they chose their places clear of it; if it must move, it does not move onto them)
+  const away = [...(told.home ? [told.home] : NONE), ...told.notes.filter(n => n.on && !n.fresh).map(n => ({ x: n.sx, y: n.sy, w: n.w, h: n.h }))];
   const head = on >= 0 ? { x: told.hx, y: told.hy, w: told.hw, h: told.hh } : null;
   if (on >= 0) {
     const k = keys[on], w = told.hw, h = told.hh, fit = (x, y) => [within(x, 12, vw - w - 58), within(y, 12, vh - h - 80)];
@@ -1274,24 +1307,34 @@ function words(dtReal) {
     if (now !== n.now) { n.now = now; n.el.classList.toggle('now', now); n.lead.classList.toggle('now', now); }
   }
   // each line's spot is chosen as the stop's own view sees the scene, keeping clear of the heading, the hint's place, the
-  // way back to all the stories, and the lines told before it; then it keeps that spot, and never jumps
+  // way back to all the stories, and the lines told before it; then it keeps that spot, and never jumps. It hangs on
+  // the place the piece it is about stood when it was told, and stays there though the piece moves on (else it would
+  // drift with it, onto the lines told after it)
   const boxes = [head, told.hint, told.home].filter(Boolean);
   let eye = null;
   for (const n of told.notes) if (n.on) {
     const [, place, side = 'ne', gap = 40] = sc.say.beats[n.k];
     if (n.at < 0) {
       if (!eye) { eye = restView(keys[sc.key]); seeAction(sc, eye); }
-      chooseNote(n, place, side, gap, boxes, eye);
+      n.place.copy(place);
+      chooseNote(n, n.place, side, gap, boxes, eye);
     }
     boxes.push(n.rest);
-    setNote(n, place, side, gap, narrow, dtReal);
+    setNote(n, n.place, side, gap, narrow, dtReal);
   }
 
   // the map's own names give way where these words stand
   const [padL, padT, padR, padB] = told.hpad || [0, 0, 0, 0], h = told.hint;
   giveWay([on >= 0 && [told.hx + padL, told.hy + padT, told.hx + told.hw - padR, told.hy + told.hh - padB],
            ...told.notes.filter(n => n.on).map(n => [n.sx, n.sy, n.sx + n.w, n.sy + n.h]),
-           hinted && [h.x, h.y, h.x + h.w, h.y + h.h]].filter(Boolean), dtReal);
+           hinted && [h.x, h.y, h.x + h.w, h.y + h.h]].filter(Boolean), dtReal, acted);
+}
+
+/** How far before the eye the nearest of some places lies, along the way it looks (look). */
+function nearest(pts) {
+  let d = Infinity;
+  for (const q of pts) d = Math.min(d, (q.x - camera.position.x) * look.x + (q.y - camera.position.y) * look.y + (q.z - camera.position.z) * look.z);
+  return Math.max(d, 1e-4);
 }
 
 /** Whether a four-cornered shape on the screen (x, y four times) comes within m pixels of a rectangle [x0, y0, x1, y1]. */
@@ -1308,11 +1351,15 @@ function touches(quad, [x0, y0, x1, y1], m) {
  * The map's own names give way to the page's words (rects: where those stand, in window pixels): a name that would
  * lie under them fades out whole, with its dot and leader line, and comes back when they have gone. So does a name
  * the view turns over, its words running more than UPSET from left to right across the window (a view looking south
- * would have it read upside down).
+ * would have it read upside down). And while a scene is acted (acted: the box in the window its action fills), a name
+ * gives way that is turned more than ASIDE, that lies over the action, or that lies before it, nearer the eye than
+ * the lens keeps sharp: words read sideways are hard to read, over the action they hide it, and before it they are
+ * large and soft and only crowd the picture (the heading names the place).
  */
-const quad = new Float32Array(8), UPSET = Math.cos(THREE.MathUtils.degToRad(110));
-function giveWay(rects, dtReal) {
+const quad = new Float32Array(8), UPSET = Math.cos(THREE.MathUtils.degToRad(110)), ASIDE = Math.cos(THREE.MathUtils.degToRad(60)), look = new THREE.Vector3();
+function giveWay(rects, dtReal, acted = null) {
   const N = world.namesU, far = N.uFarMix.value, e = still ? 1 : ease(dtReal, 0.18), view = [0, 0, window.innerWidth, window.innerHeight];
+  if (acted) camera.getWorldDirection(look);
   let n = 0;
   for (const r of world.rooms) {
     const shown = r.far ? far > 0.02 : far < 0.98;
@@ -1320,7 +1367,8 @@ function giveWay(rects, dtReal) {
     if (under) {
       for (let k = 0; k < 4 && front; k++) { toScreen(r.corners[k], pt); quad[k * 2] = pt.x; quad[k * 2 + 1] = pt.y; front = scr.z < 1; }   // not behind the eye
       const dx = quad[0] - quad[2], dy = quad[1] - quad[3];       // the way its words run across the window, from their start to their end
-      under = front && touches(quad, view, 0) && (dx < UPSET * Math.hypot(dx, dy) || rects.some(q => touches(quad, q, 8)));     // (one out of the window is no matter)
+      under = front && touches(quad, view, 0) && (dx < (acted ? ASIDE : UPSET) * Math.hypot(dx, dy) || rects.some(q => touches(quad, q, 8))     // (one out of the window is no matter)
+        || !!acted && (touches(quad, acted, 12) || 1 / nearest(r.corners) > lens.inv + lens.band + 0.25));
     }
     r.gone = !shown || (!under && r.gone < 0.004) ? 0 : r.gone + ((under ? 1 : 0) - r.gone) * e;
     if (r.gone > 0) for (const b of r.boxes) if (n < NAMES_GONE) { N.uGone.value[n].set(b[0], b[1], b[2], b[3]); N.uGoneTurn.value[n++].set(b[4], b[5], r.gone, r.far ? 1 : 0); }
@@ -1479,6 +1527,7 @@ let slow = 0, sharpOk = true;         // a machine that cannot hold the full-siz
 function step(now) {
   const dtReal = Math.min(0.1, (now - lastT) / 1000 || 0.016), dt = still ? 0 : dtReal;
   lastT = now;
+  frameNo++; frameDt = dt;
   time += dt;
   lens.amount += ((exploring ? LENS.explore : LENS.story) - lens.amount) * (still ? 1 : ease(dtReal, 0.35));
   if (exploring) {
@@ -1501,6 +1550,7 @@ function step(now) {
     tell(u, dt);
   }
   play(dt);
+  showShip();                         // (as the scenes have just said: so that she and the one shown in her place never both go for a frame)
   if (!exploring) focusOn(dtReal);
   attend(dtReal); words(dtReal);
   // the land turns to gold when she reaches the stop it spreads from, and back if the story is scrolled away again
@@ -1716,7 +1766,7 @@ async function start() {
   roadGeo.setAttribute('position', new THREE.BufferAttribute(rp, 3));
   roadGeo.setAttribute('aAlong', new THREE.BufferAttribute(ra, 2));
   roadGeo.setIndex(new THREE.BufferAttribute(ri, 1));
-  const roadU = { uSailed: { value: 0 }, uInk: { value: new THREE.Vector3(0.60, 0.20, 0.15) } };
+  const roadU = { uSailed: { value: 0 }, uInk: { value: new THREE.Vector3(0.60, 0.20, 0.15) }, uShips: { value: Array.from({ length: ROAD_SHIPS }, () => new THREE.Vector3()) }, uShipsN: { value: 0 } };
   const roadMat = new THREE.ShaderMaterial({ vertexShader: ROAD_VERT, fragmentShader: ROAD_FRAG, uniforms: roadU, side: THREE.DoubleSide,
     transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -1785,17 +1835,43 @@ async function start() {
     /** Copy i: at x, y, z; facing `yaw`; `size` large; tipped forward by `pitch`, sideways by `roll`; `tall` times as tall. */
     put(i, x, y, z, yaw = 0, size = 1, pitch = 0, roll = 0, tall = 1) {
       this.mesh.setMatrixAt(i, M.compose(P.set(x, y, z), Q.setFromEuler(E.set(roll, yaw, pitch)), S.set(size, size * tall, size)));
+      if (this.walking && !drying) { const o = i * 4, w = this.walking; w.now[o] = x; w.now[o + 1] = z; w.now[o + 2] = size; w.now[o + 3] = frameNo; }
     }
-    hide(i) { this.mesh.setMatrixAt(i, M.makeScale(0, 0, 0)); }
+    hide(i) { this.mesh.setMatrixAt(i, M.makeScale(0, 0, 0)); if (this.walking && !drying) this.walking.was[i * 4 + 3] = -1; }
     tint(i, r, g, b) { this.mesh.setColorAt(i, COL.setRGB(r, g, b)); this.mesh.instanceColor.needsUpdate = true; }
     wing(i, moment, speed) { this.seed.setXY(i, moment, speed); this.seed.needsUpdate = true; }
     /** Copy i in mid-stride: `phase` in radians along its walk, its limbs swinging `swing` radians either way. */
-    gait(i, phase, swing) { this.seed.setXY(i, phase, swing); this.seed.needsUpdate = true; }
+    gait(i, phase, swing) { this.seed.setXY(i, phase, swing); this.seed.needsUpdate = true; if (this.walking) this.walking.on[i] = 0; }
+    /** Copy i on its feet, its legs going (up to `most` of their full swing) in step with the ground it covers: the
+        page itself measures how far the copy has been put from where it was the frame before. Standing still, its legs
+        are together; moved faster than anyone runs, it is carried, and they are together too. */
+    stride(i, most = 1) {
+      const w = this.walking ||= { was: new Float32Array(this.count * 4).fill(-1), now: new Float32Array(this.count * 4).fill(-1), on: new Float32Array(this.count),
+        phase: Float32Array.from({ length: this.count }, (_, k) => k * 1.3), pace: new Float32Array(this.count) };
+      w.on[i] = most;
+    }
     /** Copy i's arms: each turned at the shoulder by so many radians from the way it was sculpted (+ forwards and up). */
     /** Copy i of a puff of smoke: how far it has thinned out (0 whole, 1 gone). */
     thin(i, v) { this.seed.setX(i, v); this.seed.needsUpdate = true; }
     arms(i, right = 0, left = right) { this.seed.setZ(i, right); this.seed.setW(i, left); this.seed.needsUpdate = true; }
-    done() { this.mesh.instanceMatrix.needsUpdate = true; }
+    done() {
+      this.mesh.instanceMatrix.needsUpdate = true;
+      const w = this.walking;
+      if (!w || drying) return;
+      for (let i = 0, o = 0; i < this.count; i++, o += 4) {
+        if (w.now[o + 3] !== frameNo) continue;                   // not put this frame
+        const size = Math.max(w.now[o + 2], 1e-9), went = w.was[o + 3] >= 0 ? Math.hypot(w.now[o] - w.was[o], w.now[o + 1] - w.was[o + 1]) : 0;
+        w.was.set(w.now.subarray(o, o + 4), o);
+        if (!w.on[i]) continue;
+        const v = frameDt > 0 ? went / size / frameDt : 0;          // body heights a second
+        // its pace, smoothed: quick to rise (one swept along by the reader stops striding at once), slow to fall
+        w.pace[i] += (Math.min(v, 8) - w.pace[i]) * (frameDt > 0 ? 1 - Math.exp(-frameDt / (v > w.pace[i] ? STRIDE.soft / 4 : STRIDE.soft)) : 1);
+        w.phase[i] = (w.phase[i] + went / size / Math.max(STRIDE.walk + STRIDE.grow * v, v / STRIDE.most) * Math.PI * 2) % (Math.PI * 200);
+        const pace = w.pace[i], swing = Math.min(STRIDE.swing[2], STRIDE.swing[0] + STRIDE.swing[1] * pace) * THREE.MathUtils.smoothstep(pace, ...STRIDE.from) * (1 - THREE.MathUtils.smoothstep(pace, ...STRIDE.carried));
+        this.seed.setXY(i, w.phase[i], swing * w.on[i]);
+        this.seed.needsUpdate = true;
+      }
+    }
     /** Tell `note` where each copy now stands (x, foot, z, head, how far it reaches sideways), leaving out those within r of `near`.
         Scenery is left out too, unless `all` (for the shadows, which it throws like anything else). */
     reach(note, near, r, all = false) {
@@ -1942,7 +2018,14 @@ async function start() {
   const frame = (on, dt) => {                   // on: the scenes on stage
     box.set([Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
     camera.updateMatrixWorld();
-    for (const s of fleet.children) if (s.visible && inView(s.position.x, s.position.y, s.position.z)) { take(s.position.x, s.position.y, s.position.z, len * 0.6); take(s.position.x, s.position.y + len * shipInfo.top[1], s.position.z, len * 0.3); }
+    let inked = 0;
+    for (const s of fleet.children) {
+      if (!s.visible) continue;
+      // the ink is kept from under her: as far round as her half length and a little
+      if (inked < ROAD_SHIPS) roadU.uShips.value[inked++].set(s.position.x, s.position.z, s.scale.x * 0.62);
+      if (inView(s.position.x, s.position.y, s.position.z)) { take(s.position.x, s.position.y, s.position.z, len * 0.6); take(s.position.x, s.position.y + len * shipInfo.top[1], s.position.z, len * 0.3); }
+    }
+    roadU.uShipsN.value = inked;
     for (const one of on) for (const k of [...(one.group.userData.crowds || []), ...(one.crowds || [])]) k.reach(noteCopy, shipAt, -1, true);
     if (!(box[1] > box[0])) take(controls.target.x, controls.target.y, controls.target.z, len);      // nothing in sight: a small picture where the eye is
     const k = sunFrame.r ? ease(dt || 1, 0.3) : 1, to = (key, v) => { sunFrame[key] += (v - sunFrame[key]) * k; };

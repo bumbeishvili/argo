@@ -70,13 +70,12 @@ export function stagecraft(S) {
     c.put(i, x, y, z, yaw, size, pitch, roll, tall);
     if (at) { at.x = x; at.y = y; at.z = z; at.yaw = yaw; at.size = size; at.pitch = pitch; at.tall = tall; }
   }
-  /** A figure on its feet at w (from along, a Path, or a way from the ship): it walks, legs and arms swinging in step with
-      the ground it covers, and breaks into a run when it has far to go. o.y: the height it stands at when that is not
-      the ground (a plank, the ship); o.at: a note of how it was put. */
+  /** A figure on its feet at w (from along, a Path, or a way from the ship): it walks, its legs going in step with the
+      ground it covers (the page measures that: Crowd.stride), and leans into it when it goes fast. o.y: the height it
+      stands at when that is not the ground (a plank, the ship); o.at: a note of how it was put. */
   function walk(c, i, w, size, t, o = {}) {
     const v = w.go ? (w.v ?? 8 * U) / Math.max(size, 1e-9) : 0;                               // body heights a second
-    const stride = Math.min(2.0, 0.8 + 0.3 * v), swing = w.go ? Math.min(0.75, 0.42 + 0.12 * v) * clamp01((w.near ?? size) / (0.3 * size)) : 0;
-    c.gait(i, (w.d || 0) / Math.max(stride * size, 1e-9) * TAU + i * 1.3, swing);
+    c.stride(i);
     c.arms(i, o.arms ? o.arms[0] : 0, o.arms ? o.arms[1] : 0);
     const yaw = o.yaw === undefined ? w.yaw : o.turn === undefined ? o.yaw : turnTo(w.yaw, o.yaw, o.turn);
     place(c, i, o.at, w.x, (o.y ?? gy(w.x, w.z)) + size * (o.lift || 0), w.z, yaw, size, (o.pitch || 0) - (w.go ? Math.min(0.16, 0.05 * v) : 0), o.roll || 0, o.tall || 1);
@@ -190,7 +189,7 @@ export function stagecraft(S) {
     while (k < 2 && d > l[k]) { d -= l[k]; k++; }
     const u = clamp01(d / Math.max(l[k], 1e-9)), A = pts[k], B = pts[k + 1], x = lerp(A.x, B.x, u), z = lerp(A.z, B.z, u);
     const y = k === 0 && !G.rock ? lerp(gy(x, z), G.foot.y, u * u * u) : lerp(A.y, B.y, u), down = k === 2 ? sm(u) : 0;
-    c.gait(i, gone / Math.max(0.95 * size, 1e-9) * TAU + i * 1.3, 0.5 * (1 - down) * clamp01(Math.min(f, 1 - f) * 12));
+    c.stride(i, 1 - down);
     c.put(i, x, y, z, aboard ? facing(A, B) : facing(B, A), size, 0, 0, 1 - (1 - SEAT.tall) * down);
   }
   const SMALL = 1;                                    // (marks which way a figure crosses the plank)

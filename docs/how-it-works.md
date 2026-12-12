@@ -162,10 +162,17 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   lies on the ground over ridges and valleys.
 - **The ships** are built from numbers in each story's `ship.py`: waterline models, as if cut to stand on a
   tabletop map. The Argo is a fifty-oared galley 46 km long on the sheet; Cortés's flagship is a three-masted nao
-  of 34 km with a red cross on the mainsail, and the other ten ships of his fleet are smaller copies of her. Under
-  way the fleet sails in line astern of her. At each stop it anchors on open water out of the picture, well apart,
-  so that only the flagship stands by the scene; at Cuba, where the gathering of the fleet is the story, it
-  anchors round her in view. A stop draws the ships to their anchorage only up to halfway to the next stop.
+  of 34 km with a red cross on the mainsail, and the other ten ships of his fleet are smaller copies of her. The
+  fleet keeps to one way over the water, so that no ship ever crosses another's path: in from Havana along the
+  north coast of Cuba, then the flagship's own road, every other ship a few kilometres to either side of it. Where
+  her road doubles back on itself (in to a berth and out the way she came), the fleet's way leaves it and turns
+  across on arcs no tighter than 24 km, through open water, by the shortest such path (a Dubins path). Where each
+  ship is depends only on where the story is, so scrolling back takes them back the way they came. At the cape they
+  come in one after another and anchor in two lines behind her; at Cozumel they wait out of the picture; at Ulúa
+  and Cempoala they lie in line behind her, in view, and at Cempoala they turn in and run up the beach one after
+  another. Hulls nearer than their width allows are eased apart. A reader who scrolls on before the gathering at the
+  cape is over has the last of them follow at four times her pace, so that none is left far behind to come up all
+  at once later.
 - **On foot**: where Cortés's road leaves the sea, the flagship stays at Villa Rica and the story goes on with the
   company: Cortés on horseback, the riders, Malintzin and Aguilar, the friar, soldiers, pikemen, the gun, porters
   and Totonac warriors, three abreast, and from Tlaxcala a file of Tlaxcalan warriors beside them. The column
@@ -196,7 +203,15 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
 - **How they move**: legs swing in step with the ground covered, and each arm turns at the shoulder, so a figure
   can point, greet, strike, carry, lift a shield or let a sword hang. Every movement in a scene is one of those
   and belongs to the line of the tale beside it; nothing hops, sways or shakes to look alive. The dead fall once
-  and lie still.
+  and lie still. A stride lengthens with speed, as a real one does, and legs never turn over faster than a
+  runner's: a figure carried along faster than anyone runs (a reader scrolling hard) closes its legs and glides
+  rather than pedalling.
+- **Staging**: every stop is laid out for its own camera, as the window sees it. Groups stand in rows across the
+  picture, far enough apart that no one stands before another; two sides that meet in battle face each other
+  across the picture, each line running on a slant away from the eye so that its men stand side by side; ships,
+  towns and set pieces each keep to their own part of the picture, clear of the figures. At Cempoala the eye looks
+  down the coast, so the fleet lying at anchor along it is seen running aground; at the pass it looks west between
+  the two volcanoes towards the valley.
 - **Ship and shore**: at a stop where a crew lands, the ship is brought in until her side is a few kilometres off
   the ground, and a gangplank is laid from the rail to the nearest dry spot. Whoever comes down the plank is seen
   coming down it, and goes back up it before the stop is over, one behind another, the nearest first. The only
@@ -219,9 +234,12 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   moves the line goes with its figure, and never jumps to another side. The scene whose lines are shown is the
   one most on stage; of two equally on, the one whose own stop is nearer. The same run tells when a scene's acting
   is over: once it is, and the last line has been up long enough to read, a small mark at the foot of the window
-  says to scroll on. The map's own names give way to the words: a name that would lie under a heading or a line
-  fades out whole, with its dot and leader line, until the words have gone. So does a name the view turns over
-  (looking south it would read upside down). A heading is the name of the place and nothing above it.
+  says to scroll on. A line hangs on the place its figure stood when the line was told, so a figure that walks on
+  does not drag its words onto the next line's; the words also keep off every ship on stage. The map's own names
+  give way to the words: a name that would lie under a heading or a line fades out whole, with its dot and leader
+  line, until the words have gone. So does a name the view turns over (looking south it would read upside down),
+  and while a scene is acted, a name that runs sideways across the window, lies over the action, or lies before
+  it, large and out of focus. A heading is the name of the place and nothing above it.
 - **Type**: the Fell types (IM Fell English and Double Pica, Igino Marini's revival of the faces cut for the Oxford
   press in the 1670s), in `engine/fonts/` under the SIL Open Font License (`OFL.txt`).
 

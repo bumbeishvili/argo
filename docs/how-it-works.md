@@ -274,7 +274,8 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
 - **Sound** (the march on Moscow only): a speaker button above "Explore the map" turns it on; it is off until the
   reader turns it on, and stops while the page is out of sight. Every sound is made in the page, with no files:
   each volley and gun of a scene is heard as its smoke comes, from its side of the window, fainter when it is out
-  of the picture; a melee is heard while men fight, as loud as there are fighters; and under it the tramp of feet
+  of the picture, but only while the scene's clock runs at its own pace (when the reader's scroll carries the
+  battle on as they leave, or back as they return, its smoke is seen and its guns are not heard); a melee is heard while men fight, as loud as there are fighters; and under it the tramp of feet
   (a crunch in the snow) and the hooves of the horse, as many as are walking. Anything that goes wrong with it
   turns it off and leaves the page as it was.
 - **Staging**: every stop is laid out for its own camera, as the window sees it. Groups stand in rows across the

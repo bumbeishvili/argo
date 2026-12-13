@@ -13,15 +13,17 @@
 //               tramp swells with the army and thins as it dies, and stops when it stands or is carried along by the
 //               reader's scroll faster than men walk.
 // Each shot is panned to where its smoke is on the screen. Shots are heard only as the scene's clock passes their
-// moment, never in the page's dry runs of a scene, and never all at once on arriving at a stop already under way.
+// moment at its own pace: never while the reader's scroll carries the clock on (the battle runs ahead as the reader
+// leaves) or back, never in the page's dry runs of a scene, and never all at once on arriving at a stop already under way.
 
 export function makeSound(S, scenes) {
   let ctx = null, on = false, out, wet, foot, crunch, hooves, hoofTone, volleys, cannons, clash, clashPan;
   const melee = { n: 0, x: 0 };                       // the figures fighting hand to hand this frame, and where on the screen
   const heard = new WeakMap(), voices = { small: [], big: [] }, seen = new S.THREE.Vector3();
   let lastFrame = 0;
-  const stats = { small: 0, big: 0, feet: 0, horses: 0, building: 0 };             // (for the page's tests, with ?debug)
-  if (new URLSearchParams(location.search).has('debug')) window.__sound = stats;
+  const stats = { small: 0, big: 0, feet: 0, horses: 0, building: 0 };             // (for the page's tests, with ?debug; and a log of each shot heard)
+  if (new URLSearchParams(location.search).has('debug')) { window.__sound = stats; stats.log = []; }
+  let probe = {};                                     // (what the last shot heard was, for the log)
 
   // ---- the button
   const style = document.createElement('style');
@@ -167,6 +169,7 @@ export function makeSound(S, scenes) {
     pan.pan.value = s.x * 0.75;
     src.connect(g); g.connect(pan); pan.connect(list.to); pan.connect(wet);
     ringing.push(now + 1000 * src.buffer.duration / src.playbackRate.value); stats[kind]++;
+    stats.log?.push({ at: Math.round(now), big, inside: s.inside, x: +s.x.toFixed(2), km: +S.told().toFixed(1), ...probe });
     src.start(ctx.currentTime + Math.random() * 0.03);
   }
 
@@ -181,11 +184,17 @@ export function makeSound(S, scenes) {
     for (const w of shots) if (t >= w && w > last) last = w;
     let mine = heard.get(c);
     if (!mine) heard.set(c, mine = new Map());
-    const was = mine.get(first);
     if (S.dry()) return;
-    mine.set(first, last);
-    if (was === undefined || last === was || last < -1e8) return;     // the first sight of it (a scene come upon mid-battle), or nothing new
+    const was = mine.get(first), now = performance.now();
+    mine.set(first, { last, t, at: now });
+    if (!was || last === was.last || last < -1e8) return;             // the first sight of it (a scene come upon mid-battle), or nothing new
     if (!on || !ctx || t - last > 0.25) return;                         // turned off, or passed long ago (a jump of the clock)
+    // the clock taken back, or run on faster than time by the reader's scroll (a battle left behind): seen, not heard
+    if (t < was.t || t - was.t > 1.5 * (now - was.at) / 1000 + 0.02) {
+      stats.log?.push({ refused: true, at: Math.round(now), big, t: +t.toFixed(3), wasT: +was.t.toFixed(3), real: +((now - was.at) / 1000).toFixed(3), km: +S.told().toFixed(2) });
+      return;
+    }
+    if (stats.log) probe = { t: +t.toFixed(2), last: +last.toFixed(2), was: +was.last.toFixed(2), first };
     play(big ? cannons : volleys, q, big);
   }
   /** A figure at q fighting hand to hand this frame. */

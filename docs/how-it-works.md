@@ -177,9 +177,15 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   company: Cortés on horseback, the riders, Malintzin and Aguilar, the friar, soldiers, pikemen, the gun, porters
   and Totonac warriors, three abreast, and from Tlaxcala a file of Tlaxcalan warriors beside them. The column
   walks as the reader scrolls, waits at Cempoala until the march begins, and halts on the causeway short of
-  Xoloc, where Moctezuma comes out to meet it. Each stop borrows the members it needs and hands them back to the
-  column over the next 10 km of road. The ships that were run aground lie in a row up the beach; from Tlaxcala on
-  the flagship is not drawn.
+  Xoloc, where Moctezuma comes out to meet it. Before the landing at Cempoala it is aboard and nowhere on land;
+  there the Spaniards come down the plank, and the Totonacs who go with them stand in their town's square until
+  they fall in. Each stop borrows the members it needs and hands them back to the column over the next 10 km of
+  road. What the company was still to do at a stop the reader has gone on from is done hurried (three seconds of
+  its part for every kilometre the story has gone), so that no one is left behind, aboard or in a town, to appear
+  later from nowhere. The company is always drawn at its full size: a scene's people and houses grow in and out
+  with the scene, but the company is not part of any one place. At Tenochtitlan it goes into the city as it
+  marches, three abreast, along the road and up the causeway, and in at the palace. The ships that were run aground
+  lie in a row up the beach; from Tlaxcala on the flagship is not drawn.
 - **The figures** are sculpted with `tools/sculpt.py` from rounded forms that melt into each other (limbs, chest,
   folds of cloth), so a body is one skin and not stacked parts. They are meant to look like small models of pale
   clay standing on the sheet, washed with the sheet's own inks. Rocks, islets and Prometheus's crag are cut like
@@ -193,7 +199,8 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   feathers, with four bearers who are figures of their own and walk in step under it.
 - **Towns** in the Cortés story are laid out in blocks along streets (`town` in `cortes/scenes.js`): flat-roofed
   houses, courtyard houses, temples, gardens with a tree, and an open square in the middle, with the places where
-  the action happens left clear. The map's relief is raised, so its plains are seldom flat: a house is set into
+  the action happens left clear, and lanes left clear along every way someone walks through the town and along
+  the road the column takes through it: a figure is taller than a house, so one drawn in a house looks wrong. The map's relief is raised, so its plains are seldom flat: a house is set into
   the slope, its uphill side a little buried, on a stone footing that reaches down to the lowest ground under it.
   A lot too steep for that becomes a garden.
 - **The burials** at Cyzicus and Heraclea are acted out with tools. The dead man lies where he fell, or is carried

@@ -65,7 +65,7 @@ STOPS = [
                "In August 1519 the Spaniards march inland with Totonac warriors and porters."]),
     dict(name="Tlaxcala", today="Tlaxcala", place=(-98.21, 19.33), anchor=None, halt=(-98.24, 19.31),
          via=[(-96.42, 19.45), (-96.92, 19.54), (-97.01, 19.42), (-97.27, 19.47), (-97.56, 19.72), (-97.81, 19.63), (-97.97, 19.47)],
-         label=("stop", 20, 1.3, 90, 1.2), cam=(270, 30, 0.15), look=(-98.356, 19.274),
+         label=("stop", 20, 1.3, 90, 1.2), cam=(270, 30, 0.15), look=(-98.25, 19.44),
          text=["Tlaxcala is a small state in the mountains. The Aztecs have never conquered it.",
                "Its army attacks the Spaniards again and again for two weeks, but cannot defeat their horses and guns.",
                "Then Tlaxcala makes peace and joins Cortés against the Aztecs. Thousands of its warriors go with him."]),

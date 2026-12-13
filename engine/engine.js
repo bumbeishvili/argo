@@ -1064,7 +1064,7 @@ const ROUND = ['e', 'ne', 'n', 'nw', 'w', 'sw', 's', 'se'];
 let farNames = null;                           // whether the larger names of the wide views are up (null until the first frame)
 // what is on the page: the heading (which key, its size and place), the lines of the tale (of which scene, up to which line,
 // and for how long that one has been the last), and the hint to scroll (whether it shows, and the room it takes)
-const told = { key: -2, hw: 0, hh: 0, hx: 0, hy: 0, headFresh: true, headAt: -1, headBad: 0, set: -1, upTo: -1, since: 0, notes: [], hinted: null, hint: null, home: null, vw: 0, vh: 0 };
+const told = { key: -2, hw: 0, hh: 0, hx: 0, hy: 0, headFresh: true, headAt: -1, headBad: 0, headSet: false, set: -1, upTo: -1, since: 0, notes: [], hinted: null, hint: null, home: null, vw: 0, vh: 0 };
 const NONE = [];
 const spot = { x: 0.5, y: 0.5, r: 0.45, k: 0 }, aim = { at: new THREE.Vector3(), k: 0, r: 1 };
 const scr = new THREE.Vector3(), pt = { x: 0, y: 0 };
@@ -1234,7 +1234,7 @@ function words(dtReal) {
       const k = keys[on];
       headEl.innerHTML = k.title ? `<h1>${esc(k.name)}</h1>`
         : `<h2>${esc(k.name)}</h2><hr><div class="today">${esc(k.today)}</div>`;
-      told.hw = headEl.offsetWidth; told.hh = headEl.offsetHeight; told.headFresh = true; told.headAt = -1;
+      told.hw = headEl.offsetWidth; told.hh = headEl.offsetHeight; told.headFresh = true; told.headAt = -1; told.headSet = false;
       const pad = getComputedStyle(headEl);
       told.hpad = ['Left', 'Top', 'Right', 'Bottom'].map(side => parseFloat(pad['padding' + side]));
       headEl.classList.add('on');
@@ -1263,10 +1263,14 @@ function words(dtReal) {
     let pick = told.headAt;
     const kept = pick >= 0 && pick < spots.length;
     told.headBad = kept && clash(spots[pick][0], spots[pick][1], w, h, away, null, 6) > 0 ? told.headBad + dtReal : 0;
-    if (!kept || (told.headBad > 0 && (still || told.headBad > PATIENCE))) {
+    // it chooses where to stand when it comes up, as the view then is (often still on its way to the stop), and once
+    // more when the reader has come to the stop and the view is at rest, as that view sees the scene; then it keeps
+    // to that place unless something comes to stand under it
+    const settle = !told.headSet && Math.abs(u - on) < 0.01 && sail.rest > 0.9;
+    if (!kept || settle || (told.headBad > 0 && (still || told.headBad > PATIENCE))) {
       let best = Infinity;
       spots.forEach(([x, y], i) => { const c = clash(x, y, w, h, away, null, 6) + i * 0.01; if (c < best) { best = c; pick = i; } });
-      told.headAt = pick; told.headBad = 0;
+      told.headAt = pick; told.headBad = 0; told.headSet ||= settle;
     }
     const e = told.headFresh ? 1 : ease(dtReal, 0.22);
     told.hx += (spots[pick][0] - told.hx) * e; told.hy += (spots[pick][1] - told.hy) * e; told.headFresh = false;
@@ -1814,6 +1818,7 @@ async function start() {
       const geo = new THREE.BufferGeometry();   // the piece's own vertices, shared; what differs per copy is added here
       for (const k in piece.attributes) geo.setAttribute(k, piece.attributes[k]);
       geo.setIndex(piece.index);
+      geo.name = piece.name;
       this.seed = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute('aSeed', this.seed);
       this.drape = !!o.drape;                   // laid over the ground: put() then takes y as its depth in the ground, not as a height on the sheet
@@ -1825,6 +1830,7 @@ async function start() {
       if (soft) this.mesh.renderOrder = 4; else if (o.cast !== false) this.mesh.layers.enable(2);
       this.solid = !soft && o.cast !== false && o.parent !== ship && !o.scenery;      // a figure on the sheet, which words must keep clear of
       this.casts = !soft && o.cast !== false && o.parent !== ship;      // anything that throws a shadow on the sheet: a figure, or scenery (a town's houses)
+      this.mesh.userData.kind = soft ? 'soft' : o.scenery ? 'scenery' : o.parent === ship ? 'aboard' : 'figure';   // (for the page's tests)
       if (!piece.boundingBox) piece.computeBoundingBox();
       this.high = piece.boundingBox.max.y;
       this.wide = Math.max(-piece.boundingBox.min.x, piece.boundingBox.max.x, -piece.boundingBox.min.z, piece.boundingBox.max.z);
@@ -1890,6 +1896,7 @@ async function start() {
     const f = figInfo.figures[name];
     if (!f) throw new Error('no figure called ' + name);
     const n = f.v[1], N = figInfo.stride, d = new DataView(figBytes, f.v[0], n * N), g = new THREE.BufferGeometry();
+    g.name = name;
     const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), surf = new Float32Array(n * 3), fx = new Float32Array(n * 3), limb = new Float32Array(n * 3), arm = new Float32Array(n);
     for (let k = 0, o = 0; k < n; k++, o += N) {
       for (let c = 0; c < 3; c++) {

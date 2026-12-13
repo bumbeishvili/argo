@@ -66,7 +66,8 @@ export function makeScenes(S) {
   /** A town, laid out once in blocks along its streets: o.at its middle; o.r how far it reaches (km), with a ragged
       edge; o.pitch one block (km); o.yaw the way its streets run; o.square: the open square at its middle (km across);
       o.kinds [[piece, size (of a figure's height), how often], ...]; o.clear [[place, km], ...]: where nothing may stand
-      (where the action is); o.keep(q): any other test a lot must pass; o.wet: it may stand on a lake (Tenochtitlan's
+      (where the action is), and [[place, km, to], ...]: a lane that far either side of the way from place to `to` (where
+      someone walks through the town); o.keep(q): any other test a lot must pass; o.wet: it may stand on a lake (Tenochtitlan's
       houses stood on the water); o.trees: the share of lots left as a garden with a tree. A house stands level, set
       into the ground under it a little more than halfway up from the lowest of it to the highest, its footing reaching
       down to the lowest (the map's relief is raised, and its plains are seldom flat); a lot too steep for that is a
@@ -82,7 +83,10 @@ export function makeScenes(S) {
       const e = (i + (rnd(k, seed) - 0.5) * 0.25) * pitch, so = (j + (rnd(k, seed + 7) - 0.5) * 0.25) * pitch, d = Math.hypot(e, so);
       if (d > r * (0.8 + 0.4 * rnd(k, seed + 3)) || d < square / 2) continue;
       const q = near(at, e * c + so * sn, -e * sn + so * c);
-      if (clear.some(([p, far]) => Math.hypot(q.x - p.x, q.z - p.z) < far * U) || !keep(q)) continue;
+      if (clear.some(([p, far, to]) => {
+        const dx = to ? to.x - p.x : 0, dz = to ? to.z - p.z : 0, f = to ? clamp01(((q.x - p.x) * dx + (q.z - p.z) * dz) / (dx * dx + dz * dz || 1e-12)) : 0;
+        return Math.hypot(q.x - p.x - f * dx, q.z - p.z - f * dz) < far * U;
+      }) || !keep(q)) continue;
       let pick = 0, w = rnd(k, seed + 11) * all;
       while (w > kinds[pick][2]) w -= kinds[pick++][2];
       const size = kinds[pick][1] * F * (0.9 + 0.2 * rnd(k, seed + 19)), half = 0.55 * size;
@@ -163,6 +167,9 @@ export function makeScenes(S) {
     }
   }
 
+  /** For a town's o.clear: the road from km `from` to km `to` of it, `far` km either side (where the column walks through). */
+  const roadSide = (from, to, far) => { const out = []; for (let k = from; k <= to; k += 1.5) out.push([S.onRoad(k, new V()), far]); return out; };
+
   // ---- the company on the road on foot. Whoever walks it is one of these, in this order from the front: Cortés, his
   // standard, the horsemen, Malintzin and Aguilar, the friar, the soldiers, the arquebusiers, the gun, the porters and
   // the Totonac warriors; from
@@ -170,6 +177,7 @@ export function makeScenes(S) {
   // and puts them back where the column would have them (slot) when it is done.
   const company = (() => {
     const g = S.group();
+    g.userData.company = true;                        // (for the page's tests)
     const ROLES = [['cortes_horse', 1], ['alferez', 1], ['rider', 2, TINTS], ['malintzin', 1], ['aguilar', 1], ['friar', 1], ['soldier', 4, TINTS], ['pikeman', 3, TINTS.slice(2)],
       ['arquebusier', 2, TINTS], ['cannon', 1], ['porter', 4, COTTONS], ['maya', 3, COTTONS], ['tlaxcalan', 6, REDS]];
     const CARRY = { arquebusier: [-1.1, -1.1] };      // how those with something in their hands carry it on the march (arms, as to arms())
@@ -216,9 +224,10 @@ export function makeScenes(S) {
       lend(k) { lent[k] = true; return members[k]; },
       /** Member k acting in the scene of a stop at km `at` of the road, where w says: it is borrowed while the head of
           the column is there, and eased back into its place in the column over EASE km as the head walks on (or before
-          it has come). Changes w to where it is to be; false when the column has it. */
+          it has come). Before the company has landed, or a Tlaxcalan before Tlaxcala, there is no column to ease it
+          into: it stays as the scene has it. Changes w to where it is to be; false when the column has it. */
       eased(k, at, w) {
-        const f = ss(Math.abs(S.told() - at), 0, EASE);
+        const told = S.told(), f = told < SEA_END || members[k].ally && told < kmOf('Tlaxcala') ? 0 : ss(Math.abs(told - at), 0, EASE);
         if (f >= 1) return false;
         lent[k] = true;
         if (f > 0) {
@@ -229,15 +238,16 @@ export function makeScenes(S) {
         }
         return true;
       },
-      /** The column on the road, every member no scene has borrowed. Tlaxcalans walk with it from Tlaxcala on. */
+      /** The column on the road, every member no scene has borrowed. There is none before the company has come ashore
+          at Cempoala (it is aboard), and Tlaxcalans walk with it from Tlaxcala on. */
       march(t, dt, p) {
         const head = Math.min(S.told(), END), moved = was === null ? 0 : Math.abs(head - was), v = dt > 0 ? moved / dt : 0;
         was = head;
         walked += Math.min(moved, PACE * Math.max(dt, 0));
-        const joined = head >= kmOf('Tlaxcala') - 1;
+        const joined = head >= kmOf('Tlaxcala') - 1, landed = S.told() >= SEA_END;
         members.forEach((m, k) => {
           if (lent[k]) { lent[k] = false; return; }
-          if (m.ally && !joined) { m.c.hide(m.i); return; }
+          if (!landed || m.ally && !joined) { m.c.hide(m.i); return; }
           slot(k, head, w);
           w.go = v > 0.5; w.v = Math.min(v, PACE) * U; w.near = F; w.d = walked * U;
           walk(m.c, m.i, w, F * p, t + k * 0.37, { arms: CARRY[m.name] || (m.name === 'soldier' || m.name.startsWith('maya') || m.ally ? [LOW, 0] : undefined) });
@@ -253,6 +263,11 @@ export function makeScenes(S) {
     sc.update = function (a) { act.call(this, a); if (a.dry) company.march(0, 0, a.p); };
     return sc;
   };
+  /** A scene's clock as the company's part in it goes: the scene's own, and once the story has gone on from the stop
+      at km `at`, LEAVE seconds more for every km it has gone, so that what the company was still to do there is done,
+      hurried, while it is eased into the column (and nobody is left aboard, or in a town, to appear in it from nowhere). */
+  const LEAVE = 3;
+  const hurried = (t, at) => t + LEAVE * Math.max(0, S.told() - at);
   const member = name => company.members.findIndex(m => m.name === name);
   const CORTES = member('cortes_horse'), MALINTZIN = member('malintzin'), AGUILAR = member('aguilar'), FRIAR = member('friar');
   const SOLDIERS = company.members.map((m, k) => m.name === 'soldier' || m.name === 'pikeman' ? k : -1).filter(k => k >= 0);
@@ -550,9 +565,10 @@ export function makeScenes(S) {
         // the gathering runs on the cape's clock; a reader who goes on before it is over hurries the last of them in,
         // at most HURRY times as fast (they follow her out as they come), and it is not undone by going back to the cape
         if (atCape > -0.56 && atCape < 0.56) gathered = Math.max(gathered, cape.t, Math.min(fleet.GATHERED * ss(atCape, 0.02, 0.45), gathered + HURRY * dt));
-        // gone on before it was over (or come here without passing the cape), the last of them follow her at the
-        // same pace till all are in their places: else they would be left far behind, and at Cempoala come up all at once
-        else if (atCape >= 0.56) gathered = STILL ? fleet.GATHERED : Math.min(fleet.GATHERED, gathered + HURRY * dt);
+        // gone on before it was over, the last of them follow her at up to HURRY times the pace till all are in their
+        // places: else they would be left far behind, and at Cempoala come up all at once. From Cozumel on (where they
+        // wait out of the picture) they are all in their places: a reader who jumps there, or further, finds them so.
+        else if (atCape >= 0.56) gathered = STILL || atCape >= 1 ? fleet.GATHERED : Math.min(fleet.GATHERED, gathered + HURRY * dt);
         // running aground goes by the clock at Cempoala; going on from there, they are aground at once if they were not
         // yet; going back towards Ulúa they come off the beach again
         if (Math.abs(atCemp) < 0.34) ground = Math.max(ground, ss(cempoala.t, cempoala.aground, cempoala.aground + 4.5));
@@ -693,10 +709,14 @@ export function makeScenes(S) {
     const FELL = { 1: T_FIGHT + 2.4, 2: T_FIGHT + 3.6, 8: T_BREAK - 0.2 };            // who falls, and when (in the far half of the line, clear of where the peace is made)
     const MAYA = theirs.map((q, k) => ({ q, wait: waiting[k], off: on(-17 - 3 * (k % 4), 22 + 3.2 * Math.floor(k / 4)), yaw: MY, front: k < 7, fell: FELL[k] }));
     const RIDE = [1.4, 2.6, 3.6, 4.4, 5.8], ride = i => [on(15 + 2 * i, -12 - i), on(5 + 2 * i, -19 - 1.2 * i), on(-9 + 2 * i, -18 - 1.2 * i), on(-15 + 1.6 * i, -8 - 1.6 * i), on(-10 + 1.6 * i, -1 - 2 * i)];
-    const huts = town(g, { at: TOWN, r: 13, pitch: 5.4, yaw: 0.2, kinds: [['hut', 0.6, 5], ['temple', 0.8, 0.4], ['palm', 0.9, 1.4]], trees: 0.1, seed: 3 });
     // the peace is made nearer the eye than the battle was, clear of where the dead lie
     const MEET = on(3, -15), BESIDE = on(3.5, -19), LORDS_AT = [on(-2.5, -13), on(-2.5, -16.5)], BEARERS_AT = [on(-6.5, -12), on(-6.5, -18)], giftAt = [on(0, -12.5), on(0, -17)];
     const womenAt = rank(on(-7, -7), TOWARD, 6, 2.6), MAL = 2, malSpot = on(0.5, -20.5);
+    // the town: an open square at its middle, where those who come out to the peace come from, and no hut where the
+    // Maya who run stand, or on the ways out to the peace
+    const huts = town(g, { at: TOWN, r: 13, pitch: 5.4, yaw: 0.2, square: 11, kinds: [['hut', 0.6, 5], ['temple', 0.8, 0.4], ['palm', 0.9, 1.4]], trees: 0.1, seed: 3,
+      clear: [...MAYA.map(m => [m.off, 3]), ...[0, 1].flatMap(k => [[near(TOWN, 4, 2 * k), 3, LORDS_AT[k]], [near(TOWN, 4, 2 * k + 1.5), 3, BEARERS_AT[k]]]),
+        ...[0, 1, 2, 3, 4, 5].map(n => [near(TOWN, 5, -1 + 1.2 * n), 3, womenAt[n]])] });
     // who goes ashore, in the order they come down the plank: the foot, the guns, the standard, Cortés, Aguilar, the horse
     const party = [...[0, 1, 2, 3].map(k => [men, k, FRONT[k + 1]]), [pikes, 0, FRONT[0]], [pikes, 1, FRONT[5]], ...[0, 1].map(k => [guns, k, GUNS[k]]), [cannon, 0, GUN], [flag, 0, FLAG],
       [cortes, 0, CORTES_AT], [aguilar, 0, AGUILAR_AT], ...[0, 1, 2].map(k => [riders, k, on(12 + 2.6 * k, -6 - 1.4 * k)])];
@@ -789,19 +809,26 @@ export function makeScenes(S) {
     const cortesAt = on(-2, 0), malAt = on(-4, -3.4), aguilarAt = on(-4.6, 3.2), menAt = [on(-9, 2.6), on(-12, -1.4), on(-14, 4), on(-10.4, 7)];
     const lordAt = [on(7, -1.6), on(8.6, 2.6)], painterAt = [on(6, -13), on(10, -10.5)], laidAt = [on(2.4, -1.2), on(3, 2.6)], FROM = on(14, 46);
     const FIRE_AT = shore(-4, 6), gallop = k => [shore(-10, 3 + 2.4 * k), shore(26, 3 + 2.4 * k)];                  // the horsemen run along the beach and back
-    const party = [[cortes, 0, cortesAt], [malintzin, 0, malAt], [aguilar, 0, aguilarAt], ...[0, 1, 2, 3].map(k => [men, k, menAt[k]]), ...[0, 1].map(k => [riders, k, shore(-6, 4 + 2.6 * k)])];
+    // (the gun comes ashore last and goes back aboard first)
+    const party = [[cortes, 0, cortesAt], [malintzin, 0, malAt], [aguilar, 0, aguilarAt], ...[0, 1, 2, 3].map(k => [men, k, menAt[k]]), ...[0, 1].map(k => [riders, k, shore(-6, 4 + 2.6 * k)]), [gun, 0, FIRE_AT]];
     const upOf = n => T_BACK + 0.32 * n, CARRY = [3, 4];                                // which of the party (soldiers) carry the discs aboard
     add({ key: keyOf('San Juan de Ulúa'), centre: on(0, 0), radius: 0.06, group: g, berth: { to: LANDING, gap: 1 }, head: on(4, 52), rest: 23, focus: new V(),
       update({ t, local, p, time, fx }) {
         const s = F * p;
         S.aboard(-0.2, 0.10, 0, deck); gangway(g, -0.2, LANDING, p);
-        // the gun, on the dunes facing the sea: it is fired once, while the painters work
+        // the gun is fired once from the dunes, facing the sea, while the painters work
         const shots = [T_FIRE];
-        stand(gun, 0, step(FIRE_AT, RIGHT, 1.2 * bump(t, T_FIRE, T_FIRE + 0.6)), LEFT, 0.9 * s);                  // it jumps back as it fires
         fx.flash = Math.max(fx.flash, 0.15 * shoot(puffs, 0, FIRE_AT, LEFT, shots, t, p, true));
-        // the Spaniards come ashore and set up their camp; the horsemen run on the beach; all go back aboard
+        // the Spaniards come ashore, with the gun, and set up their camp; the horsemen run on the beach; all go back aboard
         party.forEach(([c, i, spot], n) => {
-          const down = T_LAND + 0.32 * n, up = upOf(n), carry = CARRY.indexOf(n);
+          const down = T_LAND + 0.32 * n, up = c === gun ? upOf(0) - 1.6 : upOf(n), carry = CARRY.indexOf(n);
+          if (c === gun) {
+            if (!ashore(c, i, deck, down, [[down + CROSS + 2.4, spot], [up - 2.4, spot]], up, t, s, w)) return;
+            // hauled up the dunes and back down to the plank; it jumps back as it fires
+            if (w.go) walk(c, i, w, 0.9 * s, t);
+            else stand(c, i, step(FIRE_AT, RIGHT, 1.2 * bump(t, T_FIRE, T_FIRE + 0.6)), LEFT, 0.9 * s);
+            return;
+          }
           const marks = c === riders ? [[down + CROSS + 2.4, spot], [T_PAINT + 0.4, spot], ...gallop(i).map((q, k) => [T_PAINT + 0.4 + 2.4 * (k + 1) + 0.3 * i, q]), [T_PAINT + 7.6, spot], [up - 2.4, spot]]
             : carry >= 0 ? [[down + CROSS + 2.4, spot], [T_LIFT, spot], [T_LIFT + 1.6, step(laidAt[carry], LEFT, 1.2)]]
             : [[down + CROSS + 2.4, spot], [up - 2.4, spot]];
@@ -898,7 +925,8 @@ export function makeScenes(S) {
     // it and the road out of it left clear
     const homes = town(g, { at: TOWN, r: 15, pitch: 4.6, yaw: 0.1, square: 13, seed: 5, trees: 0.12,
       kinds: [['house', 0.62, 5], ['house_long', 0.6, 2], ['court_house', 0.7, 1.4], ['palm', 1.0, 1.4]],
-      clear: [[LORD, 4], [GATE, 3], ...PEOPLE.map(q => [q, 3]), ...company.members.map((_, k) => [company.slot(k, SEA_END, {}), 3])] });
+      clear: [[LORD, 4], [GATE, 3], ...PEOPLE.map(q => [q, 3]), ...company.members.map((_, k) => [company.slot(k, SEA_END, {}), 3]),
+        ...TOTONACS.map(k => [spotOf(k), 3, company.slot(k, SEA_END, {})]), ...collAt.map(q => [q, 3, GATE]), [GATE, 3, LORD]] });
     const temple = crowd(g, S.fig('temple'));
     add(withCompany({ key: keyOf('Cempoala'), centre: on(2, -2), radius: 0.07, group: g, berth: { to: LANDING, gap: 1 }, head: on(0, 56), rest: 26, focus: new V(),
       update({ t, local, p, dry }) {
@@ -931,25 +959,28 @@ export function makeScenes(S) {
           const held = ss(t, T_SEIZE + 3.6, T_SEIZE + 4.4), inside = t > T_SET + 6 + 0.5 * j;
           walk(collectors, j, w, t > enter && !inside ? s : 0, t + j, { yaw: w.go ? undefined : facing(q, LORD), turn: 1, pitch: 0.28 * held * (t < T_SET ? 1 : 0) });
         });
-        // the company, from the ship
+        // the company, from the ship (on its own clock: hurried if the reader goes on before it is over)
+        const tc = hurried(t, SEA_END);
         company.members.forEach((m, k) => {
           if (m.ally) return;
           const spot = spotOf(k), wait = company.slot(k, SEA_END, waiting[k]), guard = GUARDS.indexOf(k), totonac = TOTONACS.includes(k);
           const set = [[T_SET + 0.12 * k, spot], [T_SET + 4.5 + 0.12 * k, wait]], hold = guard >= 0 ? guardOf(guard >> 1)[guard & 1] : null;
-          if (totonac) along([[T_SET + 0.2 * (k % 4), spot], [T_SET + 6 + 0.2 * (k % 4), wait]], t, w);
+          if (totonac) along([[T_SET + 0.2 * (k % 4), spot], [T_SET + 6 + 0.2 * (k % 4), wait]], tc, w);
           else {
             const down = T_LAND + 0.3 * SPANIARDS.indexOf(k);
-            if (t < down + CROSS) { if (company.eased(k, SEA_END, w)) leap(m.c, m.i, deck, G.foot, seg(t, down, down + CROSS), t > down ? s : 0, { from: SMALL }); return; }
+            if (tc < down + CROSS) { if (company.eased(k, SEA_END, w)) leap(m.c, m.i, deck, G.foot, seg(tc, down, down + CROSS), tc > down ? F : 0, { from: SMALL }); return; }
             const marks = hold ? [[down + CROSS + T_WALK, spot], [T_SEIZE + 2.2, spot], [T_SEIZE + 3.6, hold], [T_SET, hold], set[1]]
               : [[down + CROSS + T_WALK, spot], ...set];
-            along([[down + CROSS, G.foot], ...marks], t, w);
+            along([[down + CROSS, G.foot], ...marks], tc, w);
           }
-          const face = hold && t > T_SEIZE + 3.6 && t < T_SET ? facing(hold, collAt[guard >> 1]) : t > T_SET + 4 ? wait.yaw : totonac ? facing(spot, CORTES_AT) : facing(spot, LORD);
-          const speak = m.name === 'malintzin' ? bump(t, T_TALK + 2, T_TALK + 3.6) : 0;
+          const face = hold && tc > T_SEIZE + 3.6 && tc < T_SET ? facing(hold, collAt[guard >> 1]) : tc > T_SET + 4 ? wait.yaw : totonac ? facing(spot, CORTES_AT) : facing(spot, LORD);
+          const speak = m.name === 'malintzin' ? bump(tc, T_TALK + 2, T_TALK + 3.6) : 0;
           if (!w.go) w.yaw = face;
           if (!company.eased(k, SEA_END, w)) return;
-          walk(m.c, m.i, w, s, t + k * 0.37, { arms: speak > 0 ? [1.3 * speak, 0] : m.name === 'soldier' || m.name === 'maya' ? [LOW, 0] : undefined });
-          if (k === CORTES) above(setAt, wait, s);
+          // (the company at its full size whatever the scene's: it is not part of the place, to come and go with it; the
+          // Totonacs are, till they fall in with it)
+          walk(m.c, m.i, w, totonac ? lerp(s, F, ss(tc, T_SET, T_SET + 1)) : F, t + k * 0.37, { arms: speak > 0 ? [1.3 * speak, 0] : m.name === 'soldier' || m.name === 'maya' ? [LOW, 0] : undefined });
+          if (k === CORTES) above(setAt, wait, F);
         });
         const F2 = this.focus.copy(on(7, -4));
         if (t > T_FOUND) F2.lerp(FORT, 0.6 * ss(t, T_FOUND, T_FOUND + 1.5) * (1 - ss(t, T_SET, T_SET + 2)));
@@ -971,26 +1002,32 @@ export function makeScenes(S) {
 
   // ---- VI. Tlaxcala: the four towns of the republic on their hills; its army comes down on the column, and is met by
   // the foot, the arquebuses and the gun; the horse ride round it, and it draws back, leaving its dead; its council
-  // comes to make peace, and its warriors go on with Cortés. The eye looks west up the valley: the towns on the hills
-  // to the right, beyond the column on the road; the battle on the open valley floor to the left of the column, the
-  // Spaniards on the right facing left, the Tlaxcalans coming from the left, each line running on a slant (SLANT) away
-  // from the eye so that its men stand beside one another, not behind; the horse ride round the near end of it; the
-  // peace made between the battle and the towns, clear of both.
+  // comes to make peace, and some of its warriors go on with Cortés. The eye looks west over the plain north of
+  // Tlaxcala, on the road the column came in by (well away from Cholula, which is down the road to the south, off the
+  // left of the picture): the column halted on the road at the left, coming towards the eye; the battle on the open
+  // plain to its right, the Spaniards facing right, the Tlaxcalans coming from the right, each line running on a slant
+  // (SLANT) away from the eye so that its men stand beside one another, not behind; the horse ride round the near end
+  // of it; the four towns in a row along the top, their lords waiting at the edge of each; the peace made between the
+  // column and the towns, clear of both and of the battle. Those who go with Cortés are in the army's last rank from
+  // the first, and cross over to the column after the peace.
   {
-    const g = S.group(), AT = kmOf('Tlaxcala'), { on, LEFT, TOWARD } = sight('Tlaxcala', -6);
+    const g = S.group(), AT = kmOf('Tlaxcala'), { on, RIGHT, TOWARD } = sight('Tlaxcala', -6);
     const T_FORM = 2.0, T_FIGHT = 8.0, T_CHARGE = 10.6, T_BREAK = 12.4, T_PEACE = 16.0, T_COUNCIL = 17.4, T_JOIN = 23.0;
-    const SLANT = 0.6, SP = LEFT - SLANT, TL = SP + Math.PI, MID = on(-22, -2);     // the ways the Spaniards and the Tlaxcalans face
-    const TOWNS = [on(32, 16), on(44, 0), on(20, 36), on(48, 28)];
-    const towns = TOWNS.map((at, k) => town(g, { at, r: 11, pitch: 4.4, yaw: 0.4 * k, square: 4, seed: 11 + k, trees: 0.15,
-      kinds: [['house', 0.55, 4], ['court_house', 0.6, 1], ['tree', 0.8, 0.6]] }));
-    const temples = crowd(g, S.fig('temple'), 4), lords = crowd(g, S.fig('lord'), 4, { tints: REDS });
+    const SLANT = 0.6, SP = RIGHT + SLANT, TL = SP + Math.PI, MID = on(18, 4);     // the ways the Spaniards and the Tlaxcalans face
+    // (the towns in a row across the top of the picture, none behind another; each with a gate on the side towards the eye)
+    const TOWNS = [on(8, 46), on(20, 58), on(32, 50), on(46, 60)], GATES = TOWNS.map(q => step(q, TOWARD, 9));
+    const COUNCIL_AT = [on(-4, 31), on(-0.5, 31), on(3, 31), on(6.5, 31)];          // (where the lords of the council stand, below)
+    const towns = TOWNS.map((at, k) => town(g, { at, r: 6, pitch: 4.0, yaw: 0.4 * k, square: 3, seed: 11 + k, trees: 0.15,
+      kinds: [['house', 0.55, 4], ['court_house', 0.6, 1], ['tree', 0.8, 0.6]], clear: GATES.map((q, j) => [q, 3, COUNCIL_AT[j]]) }));   // (the lords' ways to the council)
+    const temples = crowd(g, S.fig('temple'), 4), lords = crowd(g, S.fig('lord'), 4, { tints: COTTONS });
     const army = crowd(g, S.fig('tlaxcalan'), 16, { tints: REDS }), banners = crowd(g, S.fig('tlaxcalan_standard'), 2, { tints: REDS }), arrows = crowd(g, S.fig('arrow'), 4);
     const smoke = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 21, { cast: false }), dirt = crowd(g, K.puff([0.58, 0.54, 0.46], 2), 10, { cast: false });
     const w = {}, home = {}, townAt = new V(), fightAt = new V(), lordsAt = new V();
     // the Spanish line and the Tlaxcalan army: two ranks of eight and archers behind them; three of them fall
-    const { ours: FRONT, wings, theirs, archers, waiting } = lines(MID, SP, 7, 6, 4, 12, { apart: 4.6, second: 8.5, bows: 16 });
+    const { ours: FRONT, theirs, archers, waiting } = lines(MID, SP, 7, 6, 4, 12, { apart: 4.6, second: 8.5, bows: 16 });
+    const wings = [step(FRONT[0], TL, 3.4), step(FRONT.at(-1), TL, 3.4)];             // the arquebusiers, just behind the ends of the line
     const FELL = { 1: T_FIGHT + 2.0, 4: T_FIGHT + 3.2, 8: T_BREAK - 0.3 };
-    const off = k => on(-50 - 3.4 * (k % 4) + 2 * Math.floor(k / 4), 12 + 3.4 * Math.floor(k / 4));   // where they draw back to, up the valley
+    const off = k => on(46 + 3.4 * (k % 4) - 2 * Math.floor(k / 4), 10 + 3.4 * Math.floor(k / 4));   // where they draw back to, at the right
     const ARMY = [...theirs, ...archers].map((q, k) => ({ q, wait: k < 12 ? waiting[k] : q, off: off(k), yaw: TL, front: k < 6, fell: FELL[k] }));
     const BANNERS = [step(theirs[2], SP, 2.2), step(theirs[4], SP, 2.2)].map((q, k) => ({ q, wait: step(q, SP, 12), off: off(17 + k), yaw: TL }));
     // who of the company does what: the foot in the line, the arquebusiers at its ends, the gun behind it, the standard
@@ -998,18 +1035,21 @@ export function makeScenes(S) {
     const FIGHTERS = SOLDIERS.slice(0, 7), SHOTS = kinds('arquebusier'), GUN = kinds('cannon')[0], FLAG = kinds('alferez')[0];
     const SPOTS = { [CORTES]: step(MID, TL, 9), [FLAG]: rank(step(MID, TL, 8), SP, 3, 5)[2], [GUN]: rank(step(MID, TL, 9), SP, 3, 9)[0],
       [MALINTZIN]: step(step(MID, TL, 14), TOWARD, 3), [AGUILAR]: step(step(MID, TL, 15), TOWARD, -2) };
-    // the peace: Cortés with Malintzin and Aguilar on the left, the four lords of the council in a row across from them
-    const COUNCIL = { [CORTES]: on(-6, 14), [MALINTZIN]: on(-2.5, 11), [AGUILAR]: on(-9.5, 11) }, council = [on(2, 17), on(5.5, 17), on(9, 17), on(12.5, 17)];
-    const WAIT = j => on(-8 + 3.5 * j, -19 - 2 * j);
-    const ride = j => [on(-16 + 2 * j, -24 - j), on(-32 + 2 * j, -26 - j), on(-46 + 2 * j, -14 - j), on(-47 + 2 * j, 2 + j), on(-40 + 2 * j, 8 + j)];
+    // the peace, in one row across the picture well beyond the head of the column: Aguilar, Cortés and Malintzin on
+    // the left facing right, the four lords of the council, come from their towns, on the right facing left
+    const COUNCIL = { [CORTES]: on(-14, 30), [MALINTZIN]: on(-10.5, 29), [AGUILAR]: on(-17.5, 30) }, council = COUNCIL_AT;
+    // the Tlaxcalan warriors who will go with Cortés: in the last rank of their army, drawn back with it, till the peace
+    const ALLY_AT = rank(step(MID, SP, 24), SP, 6, 3.6), allyAt = a => ALLY_AT[a], allyOff = a => off(19 + a);
+    const WAIT = j => on(8 + 3.5 * j, -10 - 2 * j);
+    const ride = j => [on(16 - 2 * j, -14 - j), on(30 - 2 * j, -16 - j), on(46 - 2 * j, -4 - j), on(47 - 2 * j, 12 + j), on(40 - 2 * j, 20 + j)];
     const RIDE = [1.2, 2.4, 3.4, 4.4, 5.6];
-    add(withCompany({ key: keyOf('Tlaxcala'), centre: MID, radius: 0.07, group: g, head: on(10, 54), rest: 27, focus: new V(),
+    add(withCompany({ key: keyOf('Tlaxcala'), centre: MID, radius: 0.07, group: g, head: on(4, 62), rest: 27, focus: new V(),
       update({ t, local, p, time, fx }) {
         const s = F * p;
         towns.forEach(put => put(p));
         TOWNS.forEach((q, k) => temples.put(k, q.x, q.y, q.z, facing(q, MID), 7 * U * p));
         above(townAt, TOWNS[0], 9 * U);
-        // the army: drawn up before the towns, it comes on, fights, loses three, and goes back up to the towns when the
+        // the army: drawn up before the hills, it comes on, fights, loses three, and draws back to the hills when the
         // horse come round on it; the archers loose over the line till then; the banners go with the army
         ARMY.forEach((m, k) => k < 12 ? foe(army, k, k, m, T_FIGHT, T_BREAK, t, s, w)
           : (along([[0, m.q], [T_BREAK + 0.3, m.q], [T_BREAK + 4.3, m.off]], t, w), walk(army, k, w, s, t + k, { yaw: w.go ? undefined : TL, turn: 1, arms: [t < T_BREAK ? 0.6 * bump((t + k) % 1.6, 0.2, 1.2) : LOW, 0] })));
@@ -1017,7 +1057,8 @@ export function makeScenes(S) {
         volley(arrows, 0, archers, FRONT.slice(1, 5), t, T_FIGHT - 2, T_BREAK, 1.6, 2.2 * U * p);
         above(fightAt, theirs[2], s * 1.3);
         // the company: from the column into the line, and back into the column when peace is made; the Tlaxcalans of
-        // the column come out of the towns after the council and fall in beside it
+        // the column come from the edge of their towns after the council and fall in beside it (on a clock of their
+        // own, hurried if the reader goes on before then)
         let flash = 0;
         company.members.forEach((m, k) => {
           const back = homeOf(k, AT, home), f = FIGHTERS.indexOf(k), a = ALLIES.indexOf(k), r = RIDERS.indexOf(k), q = SHOTS.indexOf(k), spot = SPOTS[k], meet = COUNCIL[k];
@@ -1025,33 +1066,36 @@ export function makeScenes(S) {
           if (f >= 0) marks = [[T_FORM + 0.15 * f, back], [T_FORM + 3.4 + 0.15 * f, FRONT[f]], [T_PEACE + 0.4, FRONT[f]], [T_PEACE + 3.4, back]];
           else if (q >= 0) marks = [[T_FORM + 0.3, back], [T_FORM + 3.6, wings[q]], [T_PEACE + 0.4, wings[q]], [T_PEACE + 3.4, back]];
           else if (r >= 0) marks = [[T_FORM, back], [T_FORM + 3, WAIT(r)], [T_FIGHT - 0.6, WAIT(r)],
-            ...ride(r).map((at, j) => [T_FIGHT - 0.6 + RIDE[j] + 0.2 * r, at]), [T_PEACE, on(-30 + 3.5 * r, 2)], [T_PEACE + 4.4, back]];
-          else if (a >= 0) { const from = near(TOWNS[a % 4], -3, 6); marks = [[T_JOIN + 0.3 * a, from], [T_JOIN + 4.4 + 0.3 * a, back]]; }
+            ...ride(r).map((at, j) => [T_FIGHT - 0.6 + RIDE[j] + 0.2 * r, at]), [T_PEACE, on(30 - 3.5 * r, 6)], [T_PEACE + 4.4, back]];
+          else if (a >= 0) marks = [[0, allyAt(a)], [T_BREAK + 0.5, allyAt(a)], [T_BREAK + 4.5, allyOff(a)], [T_JOIN + 0.3 * a, allyOff(a)], [T_JOIN + 4.4 + 0.3 * a, back]];
           else if (meet) marks = [[T_FORM, back], [T_FORM + 3.4, spot], [T_PEACE, spot], [T_COUNCIL, meet], [T_JOIN + 1.5, meet], [T_JOIN + 4.5, back]];
           else if (spot) marks = [[T_FORM, back], [T_FORM + 3.6, spot], [T_PEACE + 0.4, spot], [T_PEACE + 3.4, back]];
           else return;                                                              // the rest stand in the column
-          if (a >= 0 && t < T_JOIN) { if (acts(k, AT, marks, t, w)) m.c.hide(m.i); return; }
-          if (!acts(k, AT, marks, t, w)) return;
+          // (the company at its full size whatever the scene's; those who join it are of the army till they do)
+          const tm = a >= 0 ? hurried(t, AT) : t, ms = a >= 0 ? lerp(s, F, ss(tm, T_JOIN, T_JOIN + 1)) : F;
+          if (!acts(k, AT, marks, tm, w)) return;
           if (f >= 0 && !w.go && t > T_FIGHT && t < T_BREAK + 0.4) {
-            fight(m.c, m.i, FRONT[f], SP, s, beat(t, 1.3, 0.37 * f + 0.5), beat(t, 1.3, 0.37 * f), ss(t, T_FIGHT + 0.2, T_FIGHT + 0.8) * (1 - ss(t, T_BREAK, T_BREAK + 0.4)), { thrust: m.name === 'pikeman' });
+            fight(m.c, m.i, FRONT[f], SP, ms, beat(t, 1.3, 0.37 * f + 0.5), beat(t, 1.3, 0.37 * f), ss(t, T_FIGHT + 0.2, T_FIGHT + 0.8) * (1 - ss(t, T_BREAK, T_BREAK + 0.4)), { thrust: m.name === 'pikeman' });
             return;
           }
           if (r >= 0) dust(dirt, 5 * r, 5, w, t, 1.8 * U * p);
           const shots = q >= 0 ? [T_FIGHT - 1.2 + 0.9 * q, T_FIGHT + 1.4 + 0.9 * q, T_FIGHT + 3.4 + 0.6 * q] : k === GUN ? [T_FIGHT - 1.6, T_FIGHT + 2.4] : NONE;
-          if (!w.go && t > T_FORM + 3 && t < T_PEACE) w.yaw = SP;
-          if (!w.go && meet && t > T_COUNCIL) w.yaw = facing(meet, council[1]);
+          if (!w.go && t > T_FORM + 3 && t < T_PEACE && a < 0) w.yaw = SP;
+          if (!w.go && a >= 0 && tm < T_JOIN) w.yaw = TL;
+          if (!w.go && meet && t > T_COUNCIL) w.yaw = RIGHT;
           const speak = k === MALINTZIN ? bump(t, T_COUNCIL + 3.0, T_COUNCIL + 4.8) : 0;
-          if (k === GUN) stand(m.c, m.i, step(w, TL, 1.2 * shots.reduce((most, at) => Math.max(most, bump(t, at, at + 0.6)), 0)), w.yaw, s);
-          else walk(m.c, m.i, w, s, t + k * 0.37, { arms: speak > 0 ? [1.3 * speak, 0] : q >= 0 && t > T_PEACE ? [-1.1, -1.1] : m.name === 'soldier' || a >= 0 ? [LOW, 0] : undefined });
+          if (k === GUN) stand(m.c, m.i, step(w, TL, 1.2 * shots.reduce((most, at) => Math.max(most, bump(t, at, at + 0.6)), 0)), w.yaw, ms);
+          else walk(m.c, m.i, w, ms, t + k * 0.37, { arms: speak > 0 ? [1.3 * speak, 0] : q >= 0 && t > T_PEACE ? [-1.1, -1.1] : m.name === 'soldier' || a >= 0 ? [LOW, 0] : undefined });
           if (shots.length && !w.go) flash = Math.max(flash, shoot(smoke, k === GUN ? 14 : 7 * q, w, SP, shots, t, p, k === GUN));
         });
         fx.flash = Math.max(fx.flash, 0.12 * flash);
-        // the council of the four towns comes to Cortés, bows, and speaks for peace; then its lords go home
+        // the council of the four towns waits at their edge, comes to Cortés, bows, and speaks for peace; then its
+        // lords go home
         council.forEach((q, k) => {
-          const from = near(TOWNS[k], -3, 5);
-          along([[T_PEACE - 1, from], [T_COUNCIL + 0.6, q], [T_JOIN + 1 + 0.3 * k, q], [T_JOIN + 5.4 + 0.3 * k, from]], t, w);
+          const from = GATES[k];
+          along([[0, from], [T_PEACE - 1, from], [T_COUNCIL + 0.6, q], [T_JOIN + 1 + 0.3 * k, q], [T_JOIN + 5.4 + 0.3 * k, from]], t, w);
           const bow = 0.35 * bump(t, T_COUNCIL + 0.8, T_COUNCIL + 2.4), speak = k === 1 ? bump(t, T_COUNCIL + 5, T_COUNCIL + 6.8) : 0;
-          walk(lords, k, w, t > T_PEACE - 1.5 ? s : 0, t + k, { yaw: w.go ? undefined : facing(q, COUNCIL[CORTES]), turn: 1, pitch: bow, arms: speak > 0 ? [1.3 * speak, 0] : undefined });
+          walk(lords, k, w, s, t + k, { yaw: w.go ? undefined : t < T_PEACE ? facing(from, MID) : t < T_JOIN + 1 ? RIGHT + Math.PI : facing(from, COUNCIL[CORTES]), turn: 1, pitch: bow, arms: speak > 0 ? [1.3 * speak, 0] : undefined });
         });
         above(lordsAt, council[1], s * 1.2);
         this.focus.copy(MID).lerp(COUNCIL[CORTES], ss(t, T_PEACE, T_PEACE + 2));
@@ -1063,17 +1107,21 @@ export function makeScenes(S) {
   // the town burns. Told soberly: they fall, and lie where they fell. The eye looks west-south-west, the volcanoes
   // beyond: the column halted on the road at the right, the pyramid beyond it, the courtyard among the houses on the left.
   {
-    const g = S.group(), AT = kmOf('Cholula'), { on, TOWARD } = sight('Cholula', -6), PYR = P(-98.3017, 19.0575), COURT = on(-10, -3);
+    const g = S.group(), AT = kmOf('Cholula'), { on, TOWARD } = sight('Cholula', -6), COURT = on(-10, -3);
+    const PYR = near(P(-98.3017, 19.0575), -2.9, 0.8);      // (set back 3 km from the eye, so that the column halted on the road stands clear of it)
     const T_WARN = 4.5, T_GATHER = 11.0, T_KILL = 15.5, T_SMOKE = 18.5, T_BACK = 24.0;
     const pyramid = crowd(g, S.fig('great_pyramid')), precinct = crowd(g, S.fig('precinct')), nobles = crowd(g, S.fig('lord'), 6, { tints: COTTONS });
     const woman = crowd(g, S.fig('woman'), 1, { tints: COTTONS }), puffs = crowd(g, K.puff([0.42, 0.40, 0.38], 3), 36, { cast: false });
     const WOMAN = on(21, -15), malTo = on(15, -13), fires = [on(-24, 6), on(-6, 15), on(-19, -15)];
     const gathered = [...rank(COURT, TOWARD, 3, 2.6), ...rank(step(COURT, TOWARD + Math.PI, 2.6), TOWARD, 3, 2.6)];
+    const doorOf = k => step(fires[k % 3], facing(fires[k % 3], gathered[k]) + (k < 3 ? 0.5 : -0.5), 4.5);    // where noble k waits, outside a house that will burn
     // round the courtyard: the foot, the arquebusiers and the Tlaxcalans
     const RING = [...SOLDIERS, ...kinds('arquebusier'), ...ALLIES], ring = RING.map((_, j) => { const a = TAU * j / RING.length; return near(COURT, Math.cos(a) * 9, Math.sin(a) * 9); });
     const homes = town(g, { at: on(-4, 2), r: 27, pitch: 5.0, yaw: 0.25, seed: 7, trees: 0.12,
       kinds: [['house', 0.55, 5], ['court_house', 0.65, 1.2], ['palace', 0.6, 0.5], ['tree', 0.85, 0.8]],
-      clear: [[PYR, 11], [COURT, 11.5], [WOMAN, 3], [malTo, 4], ...company.members.map((_, k) => [homeOf(k, AT, {}), 3.2])] });
+      clear: [[PYR, 11], [COURT, 13], [WOMAN, 3, malTo], [malTo, 4], ...company.members.map((_, k) => [homeOf(k, AT, {}), 6]),     // (the column halted on the road stands clear of the houses)
+        ...RING.map((k, j) => [homeOf(k, AT, {}), 3, ring[j]]), [homeOf(MALINTZIN, AT, {}), 3, malTo], ...gathered.map((q, k) => [doorOf(k), 3, q]),
+        ...roadSide(AT - 36, AT + 14, 6)] });   // (and the ways to the courtyard, and the road on through the town)
     const w = {}, home = {}, warnAt = new V(), courtAt = new V(), pyrAt = new V();
     add(withCompany({ key: keyOf('Cholula'), centre: on(-2, 0), radius: 0.07, group: g, head: on(-6, 52), rest: 22, focus: new V(),
       update({ t, local, p, time }) {
@@ -1082,16 +1130,18 @@ export function makeScenes(S) {
         pyramid.put(0, PYR.x, PYR.y, PYR.z, facing(PYR, COURT), 2.6 * F * p);
         precinct.put(0, COURT.x, COURT.y, COURT.z, facing(COURT, PYR), 13 * U * p);
         above(pyrAt, PYR, 1.2 * F);
-        // a woman of the town comes to Malintzin with a warning, and Malintzin takes it to Cortés
+        // a woman of the town (standing at her door from the first, not appearing from nowhere) comes to Malintzin with a
+        // warning, and Malintzin takes it to Cortés
         along([[T_WARN - 2, WOMAN], [T_WARN + 0.6, step(malTo, facing(malTo, WOMAN), 2.4)], [T_WARN + 3.6, step(malTo, facing(malTo, WOMAN), 2.4)], [T_WARN + 7, WOMAN]], t, w);
-        walk(woman, 0, w, t > T_WARN - 2.5 && t < T_WARN + 7.5 ? s : 0, t, { yaw: w.go ? undefined : facing(WOMAN, malTo), turn: 1, arms: [1.2 * bump(t, T_WARN + 0.8, T_WARN + 2.6), 0] });
+        walk(woman, 0, w, s, t, { yaw: w.go ? undefined : facing(WOMAN, malTo), turn: 1, arms: [1.2 * bump(t, T_WARN + 0.8, T_WARN + 2.6), 0] });
         above(warnAt, malTo, s * 1.2);
-        // the nobles come into the courtyard; the Spaniards and Tlaxcalans stand round it; the nobles are killed
+        // the nobles, about the town from the first (by the doors of the houses that will burn), come into the courtyard;
+        // the Spaniards and Tlaxcalans stand round it; the nobles are killed
         gathered.forEach((q, k) => {
-          const struck = ss(t, T_KILL + 0.35 * k, T_KILL + 0.35 * k + 0.8), from = fires[k % 3];
+          const struck = ss(t, T_KILL + 0.35 * k, T_KILL + 0.35 * k + 0.8), from = doorOf(k);
           if (struck > 0) { fallen(nobles, k, q, TOWARD, s, struck, { lie: lyingAt(q, TOWARD, s) }); return; }
           along([[T_GATHER - 3.4 + 0.3 * k, from], [T_GATHER + 1.5 + 0.3 * k, q]], t, w);
-          walk(nobles, k, w, t > T_GATHER - 3.9 ? s : 0, t + k, { yaw: w.go ? undefined : TOWARD, turn: 1 });
+          walk(nobles, k, w, s, t + k, { yaw: w.go ? undefined : t < T_GATHER - 3.4 ? facing(from, COURT) : TOWARD, turn: 1 });
         });
         above(courtAt, COURT, s * 1.2);
         company.members.forEach((m, k) => {
@@ -1100,14 +1150,14 @@ export function makeScenes(S) {
           if (j >= 0) marks = [[T_GATHER - 1 + 0.12 * j, back], [T_GATHER + 3.4 + 0.12 * j, ring[j]], [T_BACK + 0.2 * j, ring[j]], [T_BACK + 4.4 + 0.2 * j, back]];
           else if (k === MALINTZIN) marks = [[T_WARN - 1.5, back], [T_WARN + 0.5, malTo], [T_WARN + 3.6, malTo], [T_WARN + 6, back]];
           else return;
-          if (!acts(k, AT, marks, t, w)) return;
+          if (!acts(k, AT, marks, hurried(t, AT), w)) return;      // (hurried if the reader goes on: back by the way they came, not across the houses)
           if (j >= 0 && !w.go && t > T_KILL - 0.5 && t < T_KILL + 3.5) {
-            fight(m.c, m.i, ring[j], facing(ring[j], COURT), s, beat(t, 1.6, 0.21 * j), 0, bump(t, T_KILL - 0.5, T_KILL + 3.5), { thrust: m.name === 'pikeman' });
+            fight(m.c, m.i, ring[j], facing(ring[j], COURT), F, beat(t, 1.6, 0.21 * j), 0, bump(t, T_KILL - 0.5, T_KILL + 3.5), { thrust: m.name === 'pikeman' });
             return;
           }
           if (!w.go && j >= 0 && t > T_GATHER + 3) w.yaw = facing(ring[j], COURT);
           const speak = k === MALINTZIN ? bump(t, T_WARN + 4.6, T_WARN + 6) : 0;
-          walk(m.c, m.i, w, s, t + k * 0.37, { arms: speak > 0 ? [1.3 * speak, 0] : m.name === 'soldier' || m.ally ? [LOW, 0] : m.name === 'arquebusier' ? [-1.1, -1.1] : undefined });
+          walk(m.c, m.i, w, F, t + k * 0.37, { arms: speak > 0 ? [1.3 * speak, 0] : m.name === 'soldier' || m.ally ? [LOW, 0] : m.name === 'arquebusier' ? [-1.1, -1.1] : undefined });
         });
         // the town burns
         fires.forEach((q, j) => plume(puffs, 12 * j, 12, q.x, q.y + 0.5 * s, q.z, time, { on: ss(t, T_SMOKE + 0.6 * j, T_SMOKE + 2 + 0.6 * j), rise: 28 * U, size: 1.8 * U, seed: j * 0.37 }));
@@ -1137,15 +1187,15 @@ export function makeScenes(S) {
         const ordaz = company.members[ORDAZ];
         if (acts(ORDAZ, AT, [[T_CLIMB, homeOf(ORDAZ, AT, home)], [T_HIGH - 1, high], [T_HIGH + 1.5, high], [T_VIEW - 0.5, homeOf(ORDAZ, AT, {})]], t, w)) {
           if (!w.go && t > T_HIGH - 1 && t < T_HIGH + 1.5) w.yaw = facing(high, CRATER);
-          walk(ordaz.c, ordaz.i, w, s, t, { arms: [LOW, 0] });
+          walk(ordaz.c, ordaz.i, w, F, t, { arms: [LOW, 0] });
         }
         above(climbAt, high, s * 1.1);
         LOOKERS.forEach((k, i) => {
           const m = company.members[k], back = homeOf(k, AT, {});
           if (!acts(k, AT, [[T_VIEW - 1.5 + 0.25 * i, back], [T_VIEW + 2.5 + 0.25 * i, ROW[i]]], t, w)) return;
           if (!w.go && t > T_VIEW) w.yaw = facing(ROW[i], VALLEY);
-          walk(m.c, m.i, w, s, t + i * 0.4);
-          if (k === CORTES) above(headAt, w, s * 1.2);
+          walk(m.c, m.i, w, F, t + i * 0.4);
+          if (k === CORTES) above(headAt, w, F * 1.2);
         });
         above(valleyAt, VALLEY, 4 * U);
         this.focus.copy(at(0, 0)).lerp(CRATER, 0.5 * bump(t, T_CLIMB, T_VIEW)).lerp(VALLEY, 0.6 * ss(t, T_VIEW, T_VIEW + 2));
@@ -1172,13 +1222,40 @@ export function makeScenes(S) {
   }
   {
     const { on, RIGHT, LEFT, TOWARD } = tenoch, AT = kmOf('Tenochtitlan');
-    const MOC_AT = on(-1.5, 0), LITTER_TO = on(-6, 1.2), CORTES_TO = on(4.5, 0), HELD = [on(1.4, -1.7), on(1.4, 1.7)], BESIDE = [on(-3.2, -2.4), on(-3.2, 2.4)];
-    const T_LITTER = 2.0, T_STEP = 8.0, T_DOWN = 9.0, T_HELD = 11.5, T_BEADS = 14.5, T_LODGE = 20.0;
+    const MOC_AT = on(-1.5, 0), LITTER_TO = on(-10, 1.5), CORTES_TO = on(4.5, 0), HELD = [on(1.4, -1.7), on(1.4, 1.7)], BESIDE = [on(-3.2, -2.4), on(-3.2, 2.4)];
+    const T_LITTER = 2.0, T_STEP = 8.0, T_DOWN = 9.0, T_HELD = 11.5, T_BEADS = 14.5, T_LODGE = 20.0, INTO = 130;
     const g = S.group(), city = heart(g), frame = crowd(g, S.fig('litter')), bearers = crowd(g, S.fig('litter_bearer'), 4, { tints: COTTONS });
     const seated = crowd(g, S.fig('moctezuma_seated')), moctezuma = crowd(g, S.fig('moctezuma')), lords = crowd(g, S.fig('lord'), 4, { tints: COTTONS });
     const horse = crowd(g, S.fig('horse')), cortes = crowd(g, S.fig('cortes')), glints = crowd(g, K.glint(C.gold, 1), 10, { cast: false });
     const SEAT = 0.92 - 0.20, BEARERS = [[0.8, 0.17], [0.8, -0.17], [-0.8, 0.17], [-0.8, -0.17]];   // (LITTER in the cast: its seat, less the seated figure's own height, and where its bearers walk)
-    const DOWN = [TEMPLO, ...CAUSEWAY.slice().reverse()];                                            // the way from the temple down to the meeting
+    // the way down the causeway to the meeting, from where the litter waits at its city end (there from the first, not
+    // appearing from nowhere: its bearers, front and back, are longer than the temple is wide)
+    const DOWN = CAUSEWAY.slice().reverse(), DOWNWARD = facing(DOWN[0], DOWN[1]);
+    // when the litter is at each of DOWN after the first: at an even pace from its setting out at T_LITTER to the meeting
+    // at T_THERE, where it turns to face the city (its bearers, front and back, out of the way of the meeting and of the
+    // company going by) and stays
+    const T_THERE = T_STEP - 1.6, UP = DOWNWARD + Math.PI, ARRIVE = facing(DOWN.at(-1), LITTER_TO), MOC_STEP = step(LITTER_TO, RIGHT, 1.6);
+    const DOWN_AT = (() => { const legs = [...DOWN.slice(1), LITTER_TO].map((q, j) => Math.hypot(q.x - DOWN[j].x, q.z - DOWN[j].z)), all = legs.reduce((a, b) => a + b);
+      let d = 0; return DOWN.slice(1).map((_, j) => T_LITTER + (T_THERE - T_LITTER) * (d += legs[j]) / all); })();
+    // how the company goes into the city: as it marches, three abreast and ROW km between ranks, all at the pace PACE_IN
+    // from GO: along the road from where each stands in the halted column, up the causeway, and in at the palace. The
+    // Tlaxcalans, who walk beside the column, wait where they are and fall in behind it as it passes.
+    const GO = T_LODGE + 2, PACE_IN = 4, ROW = 3, ACROSS = DOWNWARD + Math.PI / 2;
+    const roadAt = (km, lat) => {
+      const a = S.onRoad(km, new V()), b = S.onRoad(km + 1.5, new V()), l = Math.hypot(b.x - a.x, b.z - a.z) || 1, x = a.x - (b.z - a.z) / l * lat * U, z = a.z + (b.x - a.x) / l * lat * U;
+      return new V(x, gy(x, z), z);
+    };
+    const ROUTES = company.members.map((m, k) => {
+      const j = k - company.ALLY, row = m.ally ? 8 + Math.floor(j / 3) : Math.floor(k / 3), col = (m.ally ? j : k) % 3 - 1;
+      const from = company.slot(k, AT, {}), at = from.d / U, K0 = company.END - row * ROW, lat = col * 2.4 + (m.ally ? 0 : row % 2 ? 0.4 : -0.4);
+      const pts = [];
+      for (let km = m.ally ? at : K0; km < AT; km += 1.5) pts.push(roadAt(km, lat));
+      pts.push(roadAt(AT, lat), ...CAUSEWAY.slice(1).map(q => step(q, ACROSS, col * 2.4)), PALACE);
+      const t0 = GO + (m.ally ? (at - K0) / PACE_IN : 0), marks = m.ally ? [[t0 - 1.2, new V(from.x, gy(from.x, from.z), from.z)]] : [];
+      let d = 0;
+      pts.forEach((q, i) => { if (i) d += Math.hypot(q.x - pts[i - 1].x, q.z - pts[i - 1].z) / U; marks.push([t0 + d / PACE_IN, q]); });
+      return marks;
+    });
     const w = {}, home = {}, lit = {}, cityAt = new V(), heldAt = new V(), palaceAt = new V();
     add(withCompany({ key: keyOf('Tenochtitlan'), centre: on(0, 4), radius: 0.07, group: g, head: on(24, 46), rest: 17, focus: new V(),
       update({ t, local, p, time }) {
@@ -1187,8 +1264,8 @@ export function makeScenes(S) {
         above(cityAt, TEMPLO, 1.3 * F); above(palaceAt, PALACE, 0.9 * F);
         // the litter comes down the causeway from the city, its bearers in step; Moctezuma gets down from it and walks on,
         // a lord at either side; at the end he goes back before the company into the city
-        along([[T_LITTER, DOWN[0]], ...DOWN.slice(1).map((q, k) => [T_LITTER + 1.6 * (k + 1), q]), [T_STEP - 0.6, LITTER_TO], [T_LODGE + 1, LITTER_TO], [T_LODGE + 9, DOWN[1]], [T_LODGE + 11, DOWN[0]]], t, lit);
-        const ly = lit.go ? lit.yaw : RIGHT, cy = Math.cos(ly), sy = Math.sin(ly), shown = t > T_LITTER - 0.5 && t < T_LODGE + 11 ? s : 0;
+        along([[T_LITTER, DOWN[0]], ...DOWN.slice(1).map((q, k) => [DOWN_AT[k], q]), [T_THERE, LITTER_TO]], t, lit);
+        const ly = lit.go ? lit.yaw : t < T_LITTER ? DOWNWARD : turnTo(ARRIVE, UP, ss(t, T_THERE, T_THERE + 1)), cy = Math.cos(ly), sy = Math.sin(ly), shown = s;
         frame.put(0, lit.x, gy(lit.x, lit.z), lit.z, ly, shown);
         BEARERS.forEach(([fx, fz], k) => {
           const x = lit.x + (fx * cy + fz * sy) * s, z = lit.z + (-fx * sy + fz * cy) * s;
@@ -1197,38 +1274,42 @@ export function makeScenes(S) {
         const down = ss(t, T_STEP, T_STEP + 1.2);
         if (down <= 0) seated.put(0, lit.x, gy(lit.x, lit.z) + SEAT * s, lit.z, ly, shown);
         else seated.hide(0);
-        along([[T_STEP, step(LITTER_TO, RIGHT, 1.6)], [T_STEP + 1.6, MOC_AT], [T_LODGE + 0.5, MOC_AT], [T_LODGE + 3, CAUSEWAY[1]], [T_LODGE + 8, DOWN[0]]], t, w);
+        along([[T_STEP, MOC_STEP], [T_STEP + 1.6, MOC_AT], [T_LODGE + 0.5, MOC_AT], [T_LODGE + 3, CAUSEWAY[1]], [T_LODGE + 4.6, CAUSEWAY[2]], [T_LODGE + 6.1, CAUSEWAY[3]], [T_LODGE + 8, TEMPLO]], t, w);
         walk(moctezuma, 0, w, down > 0 && t < T_LODGE + 8 ? s : 0, t, { yaw: w.go ? undefined : RIGHT, turn: 1, arms: [1.1 * bump(t, T_BEADS + 2.4, T_BEADS + 4.4), 0] });
         // the lords: two walk beside Moctezuma, two step out between him and Cortés with their arms held out
         [0, 1, 2, 3].forEach(k => {
-          const side = BESIDE[k % 2], guard = k >= 2 ? HELD[k - 2] : side, from = step(DOWN[1], k % 2 ? RIGHT : LEFT, 2);
-          along([[T_LITTER + 0.3 * k, from], [T_STEP - 0.4 + 0.2 * k, step(LITTER_TO, TOWARD + (k % 2) * Math.PI, 2.2)], [T_STEP + 1.6, side], [T_HELD - 0.8, side], [T_HELD + 0.4, guard],
-            [T_LODGE + 0.6, guard], [T_LODGE + 3.2, step(CAUSEWAY[1], k % 2 ? RIGHT : LEFT, 2)], [T_LODGE + 8.2, from]], t, w);
+          // (they wait by the litter from the first, go down with it, and at the end go back up into the temple)
+          const by = DOWNWARD + (k % 2 ? -1 : 1) * Math.PI / 2, side = BESIDE[k % 2], guard = k >= 2 ? HELD[k - 2] : side, from = step(step(DOWN[0], by, 2.2), DOWNWARD, k < 2 ? 0 : -3);
+          along([[T_LITTER + 0.3 * k, from], ...DOWN.slice(1).map((q, j) => [DOWN_AT[j] + 0.3 * k, step(q, by, 2.2)]), [T_STEP - 0.4 + 0.2 * k, step(MOC_STEP, TOWARD + (k % 2) * Math.PI, k < 2 ? 2.2 : 4.4)], [T_STEP + 1.6, side], [T_HELD - 0.8, side], [T_HELD + 0.4, guard],
+            [T_LODGE + 0.6, guard], [T_LODGE + 3.2, step(CAUSEWAY[1], by, 2.2)], [T_LODGE + 5.6, step(CAUSEWAY[3], by, 2.2)], [T_LODGE + 8.2, TEMPLO]], t, w);
           const hold = k >= 2 ? bump(t, T_HELD + 0.2, T_BEADS + 0.5) : 0;
-          walk(lords, k, w, t > T_LITTER - 0.5 && t < T_LODGE + 8.2 ? s : 0, t + k, { yaw: w.go ? undefined : RIGHT, turn: 1, arms: hold > 0 ? [1.5 * hold, 0] : undefined });
+          walk(lords, k, w, t < T_LODGE + 8.2 ? s : 0, t + k, { yaw: w.go ? undefined : t < T_LITTER ? DOWNWARD : RIGHT, turn: 1, arms: hold > 0 ? [1.5 * hold, 0] : undefined });
         });
         above(heldAt, HELD[0], s * 1.2);
         // the company halts short of the meeting; Cortés gets down from his horse, walks forward, is held back; the
-        // necklaces; then he mounts again and all go along the causeway into the city, and in at the palace
+        // necklaces; then he mounts again and all go along the road and the causeway into the city as they march, and
+        // in at the palace (ROUTES). Its clock
+        // is hurried as the reader goes on from here, so that it is in the palace by the time the scene goes (else it
+        // would be left on the causeway, to vanish there). It keeps its full size whatever the scene's.
+        const tc = t + INTO * Math.max(0, local - 0.06);
         company.members.forEach((m, k) => {
-          const back = homeOf(k, AT, home), go = T_LODGE + 2 + 0.18 * k;
-          const marks = [[go, back], ...CAUSEWAY.map((q, j) => [go + 3 + 2.6 * j, q]), [go + 13.4, PALACE]], there = go + 13.4;
+          const back = homeOf(k, AT, home), marks = ROUTES[k], there = marks.at(-1)[0];
           if (k === CORTES) {
-            if (t > T_DOWN && t < T_LODGE + 1.6) {
+            if (tc > T_DOWN && tc < T_LODGE + 1.6) {
               if (!company.eased(k, AT, w)) return;
               m.c.hide(m.i);
-              stand(horse, 0, back, back.yaw, s);
+              stand(horse, 0, back, back.yaw, F);
               const off = step(back, LEFT, 1.6);
-              along([[T_DOWN, off], [T_HELD, CORTES_TO], [T_LODGE, CORTES_TO], [T_LODGE + 1.6, off]], t, w);
-              walk(cortes, 0, w, s, t, { yaw: w.go ? undefined : LEFT, turn: 1, arms: [1.1 * bump(t, T_BEADS, T_BEADS + 2), 0] });
+              along([[T_DOWN, off], [T_HELD, CORTES_TO], [T_LODGE, CORTES_TO], [T_LODGE + 1.6, off]], tc, w);
+              walk(cortes, 0, w, F, tc, { yaw: w.go ? undefined : LEFT, turn: 1, arms: [1.1 * bump(tc, T_BEADS, T_BEADS + 2), 0] });
               return;
             }
             horse.hide(0); cortes.hide(0);
           }
-          if (!acts(k, AT, marks, t, w)) return;
-          const inside = ss(t, there - 0.8, there);
+          if (!acts(k, AT, marks, tc, w)) return;
+          const inside = ss(tc, there - 0.8, there);
           if (inside >= 1) { m.c.hide(m.i); return; }
-          walk(m.c, m.i, w, s, t + k * 0.37, { tall: 1 - 0.6 * inside, arms: m.name === 'arquebusier' ? [-1.1, -1.1] : m.name === 'soldier' || m.ally ? [LOW, 0] : undefined });
+          walk(m.c, m.i, w, F, t + k * 0.37, { tall: 1 - 0.6 * inside, arms: m.name === 'arquebusier' ? [-1.1, -1.1] : m.name === 'soldier' || m.ally ? [LOW, 0] : undefined });
         });
         // the necklaces: glass beads from Cortés, then shell and gold from Moctezuma
         for (let j = 0; j < 10; j++) {
@@ -1246,7 +1327,7 @@ export function makeScenes(S) {
   {
     const g = S.group(), { on } = tenoch, MIDDLE = on(-2, 22), R = 22;
     const way = CAUSEWAY.flatMap((q, j) => j ? [0.25, 0.5, 0.75, 1].map(f => new V(lerp(CAUSEWAY[j - 1].x, q.x, f), 0, lerp(CAUSEWAY[j - 1].z, q.z, f))) : [q]);
-    const clear = [[on(0, 0), 11], [PALACE, 5.5], [TEMPLO, 7], ...way.map(q => [q, 3]), ...[TEMPLO, PALACE].map(q => [new V(lerp(q.x, CAUSEWAY[3].x, 0.5), 0, lerp(q.z, CAUSEWAY[3].z, 0.5)), 3])];
+    const clear = [[on(0, 0), 11], [on(-10, 1.5), 9], [PALACE, 5.5], [TEMPLO, 7], ...way.map(q => [q, 3]), ...[TEMPLO, PALACE].map(q => [new V(lerp(q.x, CAUSEWAY[3].x, 0.5), 0, lerp(q.z, CAUSEWAY[3].z, 0.5)), 3])];
     const from = q => Math.hypot(q.x - MIDDLE.x, q.z - MIDDLE.z) / U;
     const houses = town(g, { at: MIDDLE, r: R, pitch: 4.6, yaw: 0.05, wet: true, seed: 21, trees: 0.08, clear,
       kinds: [['house', 0.5, 6], ['house_long', 0.5, 2.4], ['court_house', 0.6, 1.6], ['palace', 0.55, 0.3]] });

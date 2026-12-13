@@ -18,13 +18,14 @@ engine runs every story; a story is a folder of its own.
 | `<story>/card.mp4`, `card.jpg` | its clip and still on the list of stories |
 | `tools/` | everything that builds a map, a ship, the figures and the clips, for whichever story is named |
 
-The two stories are `argo/`, the voyage of the Argo, and `cortes/`, Cortés's road to Tenochtitlan.
+The three stories are `argo/`, the voyage of the Argo, `cortes/`, Cortés's road to Tenochtitlan, and `napoleon/`,
+Napoleon's march on Moscow and back in 1812, with Minard's chart of it drawn over the map.
 
 ## The page
 
 Nothing has to be built or installed to open the pages: they are plain files. Any static host serves the folder
 as it is (on GitHub: Settings, Pages, deploy from the `main` branch, folder `/`). The list of stories loads about
-2 MB: the two stills, one font and the two clips, which play only while they are on screen and not at all for
+3 MB: the three stills, one font and the three clips, which play only while they are on screen and not at all for
 someone who asks for less motion or to save data. A story's page fetches about 50 MB when it is opened, most of it
 the baked sheet. While that comes, the page shows how far it has got, in per cent, and one short line at a time
 from the story's own `LOADING` list.
@@ -62,7 +63,7 @@ made by these steps and are not in the repository.
 
 ```sh
 B=/Applications/Blender.app/Contents/MacOS/Blender
-S=cortes                              # or argo
+S=cortes                              # or argo, or napoleon
 
 python3 tools/fetch_data.py $S        # once: elevation tiles and Natural Earth vectors into data/     (minutes)
 python3 tools/build_maps.py $S        # the printed sheet, the names, the heights, the road -> build/$S/  (~1 min)
@@ -83,6 +84,9 @@ python3 tools/build_maps.py $S --far && python3 tools/build_web.py $S --far
 node tools/shoot.mjs $S               # optional: a screenshot of every stop into renders/$S/, and the redraw speed
 node tools/record.mjs $S              # the clip and still for the list of stories (needs ffmpeg with libx264)
 ```
+
+The march on Moscow has no ship: skip `build_ship.py` for it. Its chart and its snow are drawn by
+`napoleon/make/extras.py` (with Minard's numbers from `napoleon/make/chart.py`), which `build_web.py` runs.
 
 The Cortés map was baked with `--step 3`: its elevation tiles are one zoom level finer than the Argo's, so every
 third pixel gives about the same mesh. For a quick look while changing things: `--width 1000 --samples 48 --step 4`
@@ -108,6 +112,8 @@ to use.
 | What happens at a stop, and when each line of text shows | `<story>/scenes.js` | nothing |
 | A figure's build, clothes or colours; a new figure | `<story>/make/cast.py` (the `cast()` table at the end; the sculpting tools are in `tools/sculpt.py`) | `build_figures.py` |
 | The clip on the list of stories | `<story>/make/card.json` | `record.mjs` |
+| Minard's chart: his numbers, the width of a band, where his lettering and title stand | `napoleon/make/chart.py` | `build_web.py` |
+| How strongly the chart shows at each camera height (`CHART`) | the constants at the top of `engine/engine.js` | nothing |
 | The typeface | the `@font-face` rules at the top of `engine/story.css`, files in `engine/fonts/` | nothing |
 | How fast the story scrolls, how far the mouse leans the view, how strong the lens blur is (`LENS`), how "Explore the map" behaves (`ROAM`), how dark the graticule is (`GRID`), at what height the larger names take over (`FAR_NAMES`) | the constants at the top of `engine/engine.js` | nothing |
 
@@ -186,6 +192,23 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   with the scene, but the company is not part of any one place. At Tenochtitlan it goes into the city as it
   marches, three abreast, along the road and up the causeway, and in at the palace. The ships that were run aground
   lie in a row up the beach; from Tlaxcala on the flagship is not drawn.
+- **Minard's chart** (the march on Moscow) is drawn on the ground by the page, from two pictures the size of the
+  sheet: `web/chart.png` (the band going out, the band coming back, and his lettering, title and cold graph, one
+  to a colour) and `web/chart_at.png` (for each spot of it, how far along the road the march must have come before
+  it is drawn). So the band is laid down behind the army as it marches, a scene that takes the column on (over a
+  river, out of a city) draws it as far as the column goes, and once the story is over all of it is there. Close to
+  the ground the band going out is a faint tan wash and the band coming back a dark trail the column walks in; the
+  higher the camera stands, the stronger the bands, and from about 200 km up his lettering, the temperatures and his
+  title come up, while the map's own names give way to his. The bands are as wide as Minard drew them, 0.16 km for
+  every thousand men, along the real road rather than his straightened one.
+- **The army** is one figure for every 10,000 men: 34 in the main army at the Niemen, three for the corps that
+  went north, and one, Ney, who comes back. The men who last longest walk at the front: Ney, the Guard, the line, and the cavalry last. Whenever Minard's number at a point of
+  the road falls below what a figure stands for, the hindmost goes down there and lies where he fell, so the road
+  behind the army is strewn with the dead in the proportion he counted. The corps that went north walk behind the
+  column from the Niemen, turn away soon after it, and come back to it from the north-east at the Berezina, two of
+  them too late to cross. Napoleon rides a grey beside the column until Smorgon, where he gets down and leaves in a
+  sleigh. Snow lies on the ground from Vyazma to the end. Where the column crosses a river it closes up into one
+  lane to a bridge and opens out again on the far side; the roads are laid to cross each river straight.
 - **The figures** are sculpted with `tools/sculpt.py` from rounded forms that melt into each other (limbs, chest,
   folds of cloth), so a body is one skin and not stacked parts. They are meant to look like small models of pale
   clay standing on the sheet, washed with the sheet's own inks. Rocks, islets and Prometheus's crag are cut like
@@ -268,7 +291,14 @@ City built on its ruins. The killing at Cholula is told plainly and without spec
 Cortés first set sail in November 1518, lies east of the sheet; the story starts at Cuba's western tip, where the
 fleet gathered.
 
-In both, the text is kept plain: short statements of what happens, one per moment of the scene.
+**The March on Moscow** follows Napoleon's army from the crossing of the Niemen on 24 June 1812 to Moscow and back
+to Kovno in December: the Niemen, Vitebsk, Smolensk, Borodino, Moscow, Maloyaroslavets, Vyazma, the Berezina,
+Smorgon and Kovno. The numbers are Charles Joseph Minard's, from his chart of 1869 (422,000 men at the Niemen,
+100,000 leaving Moscow, 10,000 back at the Niemen); the dates and events follow the standard accounts. Where his
+figures are disputed the text keeps to what he drew, since the chart is the story's subject. The afterword shows
+the whole chart, as he drew it, on the ground it describes.
+
+In all three, the text is kept plain: short statements of what happens, one per moment of the scene.
 
 `data/`, `build/` and `renders/` are ignored by git and can be regenerated; each story's `web/` is the result its
 page runs on.

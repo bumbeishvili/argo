@@ -246,7 +246,7 @@ def main():
 
     if "--story" in sys.argv:  # only the road and the story changed: keep every picture and the light read from them
         def retold(out):
-            out.update(route=road, story=tale, geo=geo, ship=dict(length=V.SHIP_KM / KM_PER_UNIT))
+            out.update(route=road, story=tale, geo=geo, ship=dict(length=V.SHIP_KM / KM_PER_UNIT) if V.SHIP_KM else None)
             if extras:
                 out.update(extras(meta, h))
 
@@ -280,7 +280,7 @@ def main():
     out = dict(
         size=[wu, hu], z_per_dm=z_per_dm, label_lift=K.LABEL_LIFT, geo=geo,
         terrain=dict(nx=nx, ny=ny, cell=WEB_STEP * upp), sheet=dict(nx=sheet.shape[1], ny=sheet.shape[0], cell=meta["sheet_cell"] * thin * upp),
-        lit=list(lit.size), light=light(lit, h == 0), ship=dict(length=V.SHIP_KM / KM_PER_UNIT), route=road, story=tale,
+        lit=list(lit.size), light=light(lit, h == 0), ship=dict(length=V.SHIP_KM / KM_PER_UNIT) if V.SHIP_KM else None, route=road, story=tale,
         names=name_rooms(), **(extras(meta, h) if extras else {}),
     )
     out["light"].update(sun_map(lit, ground, water, WEB_STEP * upp, z_per_dm, out["light"]))

@@ -42,6 +42,12 @@ const TILT_MAX = 62;                  // the camera never looks flatter than thi
 const DRAFT = 0.010;                  // how deep the hull sits in the water, in ship lengths
 const BOB = { pitch: 0.75, roll: 1.6, heave: 0.0030, every: 5.5 };   // at rest: degrees, degrees, ship lengths, seconds a swell
 const GOLD_S = 3.4;                   // seconds for the gold to spread over the land the story turns to gold
+// A story that draws a chart over its map (map.chart: web/chart.png, web/chart_at.png): its band comes up from a faint wash in
+// the close views to full strength as the camera rises (camera heights, sheet units), its ink only from further off
+const CHART = { band: [0.07, 0.42], bandNear: 0.30, ink: [0.20, 0.48], soft: [6, 6, 4] };
+// A story with no ship (map.ship absent): a stand-in with nothing to draw, so the rest of the page need not ask
+const NO_SHIP = { vertices: 3, triangles: 1, floats_per_vertex: 16, sweep: 0, lift: 0, hull: { x0: -0.4, x1: 0.4, beam: 0.1, power: 0.5, stem: 0.3 },
+  rail: [[-0.5, 0.1], [0.5, 0.1]], sails: [{ top: 0.4, drop: 0.2, half: 0.1, x: 0, billow: 0 }], masts: [0], top: [0, 0.5], low: 0.1 };
 const canvas = document.getElementById('c');
 const msg = document.getElementById('msg');
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -232,13 +238,32 @@ const GROUND_FRAG = /* glsl */`
   varying float vDist, vSun;
   ${SHADOW}
   ${RELIGHT}
+  ${TONE}
   ${NOISE}
+  #ifdef CHART
+  uniform sampler2D uChart, uChartAt;
+  uniform vec4 uChartK;                        // km told, the band's strength, the ink's, km for one step of uChartAt
+  uniform vec3 uChartSoft;
+  #endif
+  #ifdef SNOW
+  uniform float uSnow;
+  #endif
   void main() {
     vec2 e = max(-vUv, vUv - 1.0);
     float past = max(max(e.x, e.y), 0.0);     // how far beyond the sheet's edge, in sheet widths
     vec3 c = texture2D(uMap, clamp(vUv, 0.0, 1.0)).rgb;
     if (past > 0.0) c = mix(c, uTable * (1.0 - 0.6 * exp(-past / 0.004)), smoothstep(0.0, 0.0006, past));
     float land = smoothstep(0.0002, 0.0011, vWorld.y);
+  #ifdef SNOW
+    // snow: it lies first in patches, then nearly everywhere, lit as the ground under it is lit
+    if (uSnow > 0.0) {
+      float n = vnoise(vUv * vec2(260.0, 165.0)) * 0.55 + vnoise(vUv * vec2(1400.0, 890.0)) * 0.30 + vnoise(vUv * vec2(5200.0, 3300.0)) * 0.15;
+      float t = 0.92 - uSnow * 0.95;
+      float cover = land * smoothstep(t, t + 0.10, n) * (0.55 + 0.4 * uSnow);
+      vec3 lightHere = uSunE * vSun * texture2D(uShade, vUv).r + uSky;
+      c = mix(c, tone(vec3(0.74, 0.77, 0.83) * lightHere), cover);
+    }
+  #endif
 
     // The graticule is drawn here and not left to the baked picture, where a hairline is lost in a wide view
     // and goes soft in a close one. It is as wide as a printed line would be, but never under about a pixel,
@@ -249,6 +274,21 @@ const GROUND_FRAG = /* glsl */`
     vec2 off = abs(fract(deg + 0.5) - 0.5) / perPx;                                         // pixels to the nearest line each way
     vec2 on = 1.0 - smoothstep(wide - 0.5, wide + 0.5, off);
     c *= 1.0 - max(on.x, on.y) * mix(uGridInk.y, uGridInk.z, land) * step(past, 0.0);
+  #ifdef CHART
+    // Minard's chart: each piece drawn once the march has come as far as it (uChartAt, in steps of uChartK.w km). The band
+    // going out is tan, keeping the relief's light and shade (fainter on snow); the band coming back is black ink, and
+    // so is his lettering. Close to, the band coming back stays strong enough to read as the way the column walks.
+    {
+      vec3 cov = texture2D(uChart, vUv).rgb * clamp((uChartK.x - texture2D(uChartAt, vUv).rgb * 255.0 * uChartK.w) / uChartSoft, 0.0, 1.0);
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722)), tan = cov.r * uChartK.y * (1.0 - 0.6 * cov.g);
+      #ifdef SNOW
+        tan *= 1.0 - 0.5 * uSnow;
+      #endif
+      c = mix(c, vec3(0.86, 0.69, 0.50) * clamp(l / 0.46, 0.55, 1.25), tan);
+      c *= 1.0 - cov.g * mix(0.55, 0.86, uChartK.y) * max(uChartK.y, 0.7);
+      c *= 1.0 - cov.b * 0.85 * uChartK.z;
+    }
+  #endif
 
     // the land turns to gold (the Argo's Colchis): it spreads from the river mouth like leaf being laid, keeps the relief's own
     // light and shade, and glints as the eye moves over it.
@@ -301,7 +341,7 @@ const NAMES_FRAG = /* glsl */`
   uniform vec3 uSunE, uSky;
   uniform vec4 uGone[${NAMES_GONE}], uGoneTurn[${NAMES_GONE}];
   uniform int uGoneN;
-  uniform float uSunUp, uFarMix, uFarLift;
+  uniform float uSunUp, uFarMix, uFarLift, uChartFade;
   varying vec2 vUv;
   varying vec3 vWorld;
   ${SHADOW}
@@ -310,7 +350,7 @@ const NAMES_FRAG = /* glsl */`
   void main() {
     // Two sets of names. The one Cycles lit is sized for the close views; from far off it is too small to read,
     // so a larger set takes its place there: plain ink, given the light the sheet has at this spot.
-    vec4 t = texture2D(uMap, vUv) * (1.0 - uFarMix);
+    vec4 t = texture2D(uMap, vUv) * (1.0 - uFarMix) * (1.0 - uChartFade);   // (and where a chart's own lettering comes up, it gives way to that)
     vec4 f = texture2D(uFar, vUv) * uFarMix;
     if (t.a + f.a < 0.004) discard;
     // A name gives way, all of it, where the page's own words stand, so that no text lies on other text. uGone is
@@ -1121,7 +1161,7 @@ function reachOf(sc) {
       crowds.forEach((c, k) => { if (stirred(c.mesh.instanceMatrix.array, last[k]) && c.solid) ends = t; });
       const seen = dry(t, t);
       sc.act.call(sc, seen);
-      for (const c of crowds) c.reach(note, at, len * 0.6);
+      for (const c of crowds) c.reach(note, at, world.shipGone < 0 ? -1 : len * 0.6);      // (with no ship, every figure)
       if (seen.fx.out && afloat) hull(lies + seen.fx.out);   // and the water she crosses when the scene takes her out
     }
     drying = false;
@@ -1154,7 +1194,7 @@ function seeAction(sc, eye = camera) {
   };
   for (let k = 0; k < n; k++) put(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2]);
   const c = Math.cos(sail.yaw || 0), s = -Math.sin(sail.yaw || 0), [top, high] = world.form.top;      // and the ship where she is now: her length, and her sails up to the masthead
-  for (const f of [-0.5, -0.25, 0, 0.25, 0.5]) for (const h of [0, 0.5, 1]) put(at.x + c * len * lerp(f, top, h), at.y + len * high * h * (1 - 0.5 * Math.abs(f - top)), at.z + s * len * lerp(f, top, h));
+  if (shipHere) for (const f of [-0.5, -0.25, 0, 0.25, 0.5]) for (const h of [0, 0.5, 1]) put(at.x + c * len * lerp(f, top, h), at.y + len * high * h * (1 - 0.5 * Math.abs(f - top)), at.z + s * len * lerp(f, top, h));
   // and every other ship on stage, as she is now; and what the scene asks words to keep off (sc.keep: x, y, z, ...)
   for (const v of others) {
     const L = v.scale.x, vc = Math.cos(v.rotation.y), vs = -Math.sin(v.rotation.y);
@@ -1386,7 +1426,7 @@ function giveWay(rects, dtReal, acted = null) {
  * from the nearest to the farthest. The focus sits between them and the sharp band is as deep as they need, so the eye
  * always finds the action in focus while the sheet before and behind it falls soft.
  */
-const fwd = new THREE.Vector3();
+const fwd = new THREE.Vector3(), lensPt = new THREE.Vector3();
 function focusOn(dtReal) {
   camera.updateMatrixWorld();
   camera.getWorldDirection(fwd);
@@ -1397,7 +1437,9 @@ function focusOn(dtReal) {
   if (world.told > world.seaEnd) see(goerAt.x, goerAt.y, goerAt.z);         // on the road on foot the story is where the company is
   else { see(at.x + c, at.y, at.z + s); see(at.x - c, at.y, at.z - s); see(at.x, at.y + len * 0.4, at.z); }
   const sc = world.lead;
-  if (sc && sc.p > 0.5) for (const k of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) k.reach((x, y, z, top) => { see(x, y, z); see(x, top, z); }, at, 0);
+  // (only those in the picture: a story's dead may lie all along its road behind, out of sight)
+  const shown = (x, y, z) => { lensPt.set(x, y, z).project(camera); return Math.abs(lensPt.x) < 1.25 && Math.abs(lensPt.y) < 1.25 && lensPt.z < 1; };
+  if (sc && sc.p > 0.5) for (const k of [...(sc.group.userData.crowds || []), ...(sc.crowds || [])]) k.reach((x, y, z, top) => { if (shown(x, y, z) || shown(x, top, z)) { see(x, y, z); see(x, top, z); } }, at, 0);
   if (!(far > 0)) return;
   const inv = (1 / near + 1 / far) / 2, band = Math.min(2.6, Math.max(0.2, (1 / near - 1 / far) / 2 + 0.07)), e = lens.fresh || still ? 1 : ease(dtReal, 0.3);
   lens.inv += (inv - lens.inv) * e; lens.band += (band - lens.band) * e; lens.fresh = false;
@@ -1562,6 +1604,17 @@ function step(now) {
   gold.now = THREE.MathUtils.clamp(gold.now + (goldWant ? dtReal / GOLD_S : -dtReal / 1.1), 0, 1);
   if (still) gold.now = goldWant;
   world.groundU.uGold.value = Math.max(smooth(gold.now), fx.gold || 0);
+  if (world.chart) {                  // the chart: drawn as far as the march has come; seen more fully the higher the camera stands
+    const y = camera.position.y, k = world.groundU.uChartK.value;
+    // as far as the march has come, or a scene has taken it on (world.ahead); and all of it once the story is over
+    k.x = Math.max(world.told, world.ahead || 0, u > world.keys.length - 2.6 ? world.road.km.at(-1) : 0); world.ahead = 0;
+    k.y = lerp(CHART.bandNear, 1, smooth(clamp01((y - CHART.band[0]) / (CHART.band[1] - CHART.band[0])))); k.z = smooth(clamp01((y - CHART.ink[0]) / (CHART.ink[1] - CHART.ink[0])));
+    world.namesU.uChartFade.value = Math.min(1, k.z * 1.6) * 0.92;     // (the map's names give way a little ahead of his)
+  }
+  if (world.snow) {                   // the snow comes on the way to the first stop it names, and is gone soon after the last
+    const s = world.snow;
+    world.groundU.uSnow.value = smooth(clamp01((u - s.from + 0.55) / 0.5)) * (1 - smooth(clamp01((u - s.to - 0.3) / 0.5)));
+  }
   // which set of names is up: the larger one from far off. The two limits keep it from flickering where they meet
   const wasFar = farNames;
   farNames = camera.position.y > (farNames ? FAR_NAMES.below : FAR_NAMES.above);
@@ -1602,16 +1655,17 @@ async function start() {
   const { makeScenes } = await import(new URL('scenes.js', document.baseURI).href);     // the story's own, beside its page
   const [W, H] = map.size;
   await Promise.all(['400 20px Fell', 'italic 400 18px Fell', '400 17px "Fell SC"', '400 60px "Fell Display"'].map(f => document.fonts.load(f))).catch(() => {});
-  const [lit, names, namesFar, goldMap, ground, sheet, shipInfo, shipBytes, shadeImg, figInfo, figBytes] = await Promise.all([
+  const [lit, names, namesFar, goldMap, ground, sheet, shipInfo, shipBytes, shadeImg, figInfo, figBytes, chartTex, chartAt] = await Promise.all([
     loadTexture('web/lit.jpg', false), loadTexture('web/names.png', true), loadTexture('web/names_far.png', true), St.gold ? loadTexture('web/' + St.gold.picture, false) : null,
     loadBytes('web/terrain.bin').then(b => new Uint16Array(b)), loadBytes('web/sheet.bin').then(b => new Uint16Array(b)),
-    fetch('web/ship.json').then(r => r.json()), loadBytes('web/ship.bin'), loadImage('web/shade.png'),
-    fetch('web/figures.json').then(r => r.json()), loadBytes('web/figures.bin'),
+    map.ship ? fetch('web/ship.json').then(r => r.json()) : NO_SHIP, map.ship ? loadBytes('web/ship.bin') : new ArrayBuffer(NO_SHIP.vertices * NO_SHIP.floats_per_vertex * 4 + 12),
+    loadImage('web/shade.png'), fetch('web/figures.json').then(r => r.json()), loadBytes('web/figures.bin'),
+    map.chart ? loadTexture('web/chart.png', false) : null, map.chart ? loadTexture('web/chart_at.png', false) : null,
   ]);
   progress(0.2); await breathe();
   const uSize = { value: new THREE.Vector2(W, H) };
   const shared = { uTime: { value: 0 }, uNight: { value: 0 } };
-  const L = map.light, len = map.ship.length;
+  const L = map.light, len = map.ship ? map.ship.length : 0.03;      // (with no ship, a length for the few sizes that go by hers)
 
   // ---- places: longitude and latitude to the sheet, and the height of the ground there
   const G = map.geo, { nx, ny, cell } = map.terrain;
@@ -1702,8 +1756,10 @@ async function start() {
     // longitude at x = 0 and degrees per unit of x; Mercator's northing at z = 0 and its change per unit of z
     uGrid: { value: new THREE.Vector4((G.ox + G.dw / 2) * 360 / G.n - 180, 360 / (G.n * G.upp), Math.PI * (1 - 2 * (G.oy + G.dh / 2) / G.n), 2 * Math.PI / (G.n * G.upp)) },
     // degrees between lines, the ink on sea and on land, and half a line's width in lines
-    uGridInk: { value: new THREE.Vector4(G.grid, GRID.sea, GRID.land, GRID.km / 2000 * 360 / (G.n * G.upp) / G.grid) }, ...shadowU, ...hideU, ...toneU };
-  const groundMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: GROUND_FRAG, uniforms: groundU });
+    uGridInk: { value: new THREE.Vector4(G.grid, GRID.sea, GRID.land, GRID.km / 2000 * 360 / (G.n * G.upp) / G.grid) }, ...shadowU, ...hideU, ...toneU,
+    uChart: { value: chartTex }, uChartAt: { value: chartAt }, uChartK: { value: new THREE.Vector4(0, 0, 0, map.chart?.step || 8) }, uChartSoft: { value: new THREE.Vector3(...CHART.soft) }, uSnow: { value: 0 } };
+  const groundMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: GROUND_FRAG, uniforms: groundU,
+    defines: { ...(map.chart ? { CHART: 1 } : {}), ...(map.snow ? { SNOW: 1 } : {}) } });
   const terrain = new THREE.Mesh(gridGeometry(nx, ny, cell, ground, map.z_per_dm, 0, W, H), groundMat);
   {
     // how squarely each point of the ground faces the sun: a shadow that falls on it takes that much light away
@@ -1725,7 +1781,7 @@ async function start() {
 
   // Lettering: blended over the ground by its own coverage, but leaving the stored distance alone.
   const namesMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: NAMES_FRAG,
-    uniforms: { uSize, uMap: { value: names }, uFar: { value: namesFar }, uFarMix: { value: 0 }, uFarLift: { value: FAR_NAMES.lift },
+    uniforms: { uSize, uMap: { value: names }, uFar: { value: namesFar }, uFarMix: { value: 0 }, uFarLift: { value: FAR_NAMES.lift }, uChartFade: { value: 0 },
       uGone: { value: Array.from({ length: NAMES_GONE }, () => new THREE.Vector4()) }, uGoneTurn: { value: Array.from({ length: NAMES_GONE }, () => new THREE.Vector4()) }, uGoneN: { value: 0 }, uShade: { value: shadeTex }, uSunE: { value: sunE }, uSky: { value: skyE }, uSunUp: { value: sunDir.y }, ...shadowU, ...toneU },
     transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -1738,7 +1794,7 @@ async function start() {
   // ---- the road, as a ribbon lying on the sheet
   const road = map.route;
   const ashoreAt = road.land === undefined ? -1 : road.km.findIndex(k => k >= road.land);      // the first point of the road on foot
-  const seaEnd = ashoreAt > 0 ? road.km[ashoreAt - 1] : Infinity;                              // the last of it by sea: there the ship stays
+  const seaEnd = ashoreAt > 0 ? road.km[ashoreAt - 1] : ashoreAt === 0 ? 0 : Infinity;         // the last of it by sea: there the ship stays (0: on foot from the start)
   // on foot the ribbon lies over hills, so it is laid with a point every half kilometre or so, each on the ground
   const ink = { x: [], y: [], km: [] };
   for (let i = 0; i < road.km.length; i++) {
@@ -1778,6 +1834,7 @@ async function start() {
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.frustumCulled = false;
   roadMesh.renderOrder = 1;
+  roadMesh.visible = !map.chart;               // a story that draws a chart has its road in the chart's band
   scene.add(roadMesh);
 
   // ---- the ship
@@ -1921,11 +1978,13 @@ async function start() {
   const decalGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const hullOf = shipInfo.hull;
   const stage = {
-    THREE, K, W, H, len, km: 0.001, ll, xy, groundY, sun: sunDir, rivers: map.rivers, stops: map.story.stops, fov: FOV,
+    THREE, K, W, H, len, km: 0.001, ll, xy, groundY, sun: sunDir, rivers: map.rivers, stops: map.story.stops, fov: FOV, chart: map.chart,
     // the ship's rail at a point along her (in ship lengths, as her ship.py shapes her): half her breadth there, and its height
     beam: x => hullOf.beam * Math.sin(Math.PI * THREE.MathUtils.clamp((x - hullOf.x0) / (hullOf.x1 - hullOf.x0), 0, 1)) ** hullOf.power,
     rail: x => { const r = shipInfo.rail, f = THREE.MathUtils.clamp((x - r[0][0]) / (r[1][0] - r[0][0]), 0, r.length - 1.001), i = Math.floor(f); return lerp(r[i][1], r[i + 1][1], f - i); },
     goer: goerAt, told: () => world.told, ashore: () => world.seaEnd,
+    /** A scene that takes the march on past where the story has it (a column crossing a river) has the chart drawn that far too, this frame. */
+    ahead: km => { world.ahead = Math.max(world.ahead || 0, km); },
     shipAt, ship, sail, road, fig, onRoad: (km, out) => onRoad(km, out), lies: (km, out) => toBerth(km, onRoad(km, out)), keyOf: name => 1 + map.story.stops.findIndex(s => s.name === name), end: map.story.stops.at(-1).km,
     group() { const g = new THREE.Group(); g.visible = false; scene.add(g); return g; },
     crowd(geo, count, o) { return new Crowd(geo, count, o); },
@@ -2129,7 +2188,8 @@ async function start() {
 
   world = { size: new THREE.Vector2(W, H), stage, shipAt, road, keys, ship, shipU, roadU, groundU, namesU: namesMat.uniforms, rooms, shared, len, shipKm: len * 1e6 / 1000, water, frame, scenes: [], berths: [], lead: null, voyage,
             goldKey: St.gold ? 1 + St.stops.findIndex(s => s.name === St.gold.stop) : Infinity, dots, form: shipInfo, told: 0, seaEnd,
-            shipGone: St.ship_gone ? 1 + St.stops.findIndex(s => s.name === St.ship_gone) : Infinity, fill: rail.querySelector('.fill'), uOf, scrollOf, coarse: false };
+            shipGone: !map.ship ? -1 : St.ship_gone ? 1 + St.stops.findIndex(s => s.name === St.ship_gone) : Infinity, fill: rail.querySelector('.fill'), uOf, scrollOf, coarse: false,
+            chart: !!map.chart, snow: map.snow && { from: 1 + St.stops.findIndex(s => s.name === map.snow.start), to: 1 + St.stops.findIndex(s => s.name === map.snow.end) } };
   world.hullWater = hullWater; world.wake = wake;
   world.scenes = makeScenes(stage);
   world.berths = world.scenes.filter(sc => sc.berth).map(berthOf);

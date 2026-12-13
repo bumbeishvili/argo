@@ -658,7 +658,51 @@ def march(soft, height, dry, start):
     return p, t, under, at
 
 
+def drawn(height):
+    """The road as the story draws it (voyage.ROAD, longitude and latitude, the old roads followed point by point),
+    for a story that is on foot from its first step and goes back over its own tracks, which the cheapest way
+    cannot do. The points are joined by a centripetal Catmull-Rom curve and set every 1.5 km. Each stop falls on
+    the first point after the previous stop where the road comes nearest its `halt`.
+    Returns points in elevation pixels, km at each, the height of the ground under each (m), and the stops' points."""
+    km = metres_per_px() / 1000.0
+    q = np.stack([np.asarray(v, np.float64) for v in proj(*np.asarray(V.ROAD, np.float64).T)], axis=1)
+    q = q[np.r_[True, np.hypot(*np.diff(q, axis=0).T) > 1e-6]]
+    ends = np.concatenate([[2 * q[0] - q[1]], q, [2 * q[-1] - q[-2]]])
+    dense = []
+    for i in range(1, len(ends) - 2):
+        p0, p1, p2, p3 = ends[i - 1:i + 3]
+        t0, t1 = 0.0, np.hypot(*(p1 - p0)) ** 0.5 + 1e-9
+        t2, t3 = t1 + np.hypot(*(p2 - p1)) ** 0.5 + 1e-9, 0.0
+        t3 = t2 + np.hypot(*(p3 - p2)) ** 0.5 + 1e-9
+        n = max(2, int(np.hypot(*(p2 - p1)) * km / 0.25))
+        t = np.linspace(t1, t2, n, endpoint=False)[:, None]
+        a1 = (t1 - t) / (t1 - t0) * p0 + (t - t0) / (t1 - t0) * p1
+        a2 = (t2 - t) / (t2 - t1) * p1 + (t - t1) / (t2 - t1) * p2
+        a3 = (t3 - t) / (t3 - t2) * p2 + (t - t2) / (t3 - t2) * p3
+        b1 = (t2 - t) / (t2 - t0) * a1 + (t - t0) / (t2 - t0) * a2
+        b2 = (t3 - t) / (t3 - t1) * a2 + (t - t1) / (t3 - t1) * a3
+        dense.append((t2 - t) / (t2 - t1) * b1 + (t - t1) / (t2 - t1) * b2)
+    dense = np.concatenate(dense + [q[-1:]])
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(dense, axis=0).T))]) * km
+    t = np.linspace(0.0, s[-1], int(s[-1] / 1.5) + 1)
+    p = np.stack([np.interp(t, s, dense[:, 0]), np.interp(t, s, dense[:, 1])], axis=1)
+    at, start = [], 0
+    for st in (st for st in V.STOPS if st.get("halt")):
+        hx, hy = (float(v) for v in proj(*st["halt"]))
+        d = np.hypot(p[start:, 0] - hx, p[start:, 1] - hy) * km
+        near = np.nonzero(d < d.min() + 4.0)[0]  # the first time the road passes within 4 km of its nearest
+        run = near[0] + int(np.argmin(d[near[0]:near[0] + int(12 / 1.5)]))
+        if d[run] > 6.0:
+            raise SystemExit(f"{st['name']}: the road passes {d[run]:.1f} km from its halt")
+        start += int(run)
+        at.append(start)
+    under = ndimage.map_coordinates(height, [p[:, 1], p[:, 0]], order=1)
+    return p, t, under, at
+
+
 def route_key():
+    if getattr(V, "ROAD", None):
+        return json.dumps([V.ROAD, [[st["name"], st["halt"]] for st in V.STOPS], REGION, ZOOM, COAST_M, "drawn 1"])
     walk = [[st["name"], st["halt"], st.get("via", [])] for st in V.STOPS if st.get("halt")]
     return json.dumps([st["anchor"] for st in V.STOPS] + [REGION, ZOOM, COAST_M, "ride 3.5 km"] + ([walk, LAKES, "on foot 1"] if walk else []))
 
@@ -673,9 +717,13 @@ def load_route(soft, height, dry):
             r = json.load(f)
         if r.get("key") == route_key():
             return r
-    p, t, ride, at = sail(soft, height, dry)
     r = dict(key=route_key())
-    if any(st.get("halt") for st in V.STOPS):
+    if getattr(V, "ROAD", None):  # on foot from the first step: the whole road is land
+        p, t, ride, at = drawn(height)
+        r["land"] = 0
+    else:
+        p, t, ride, at = sail(soft, height, dry)
+    if "land" not in r and any(st.get("halt") for st in V.STOPS):
         q, s, under, on = march(soft, height, dry, p[-1])
         gap = LAND_GAP_KM + float(np.hypot(*(q[0] - p[-1]))) * metres_per_px() / 1000.0
         r["land"] = len(p)
@@ -726,8 +774,9 @@ def main():
     lakes = put_lakes(dem)
 
     countries = load("ne_10m_admin_0_countries")
-    home_polys = [p for f in countries if f["properties"]["ADM0_A3"] == SUBJECT for p in parts(f["geometry"])]
-    other_polys = [p for f in countries if f["properties"]["ADM0_A3"] != SUBJECT for p in parts(f["geometry"])]
+    home = SUBJECT if isinstance(SUBJECT, (tuple, list)) else (SUBJECT,)  # a story may be told across several countries
+    home_polys = [p for f in countries if f["properties"]["ADM0_A3"] in home for p in parts(f["geometry"])]
+    other_polys = [p for f in countries if f["properties"]["ADM0_A3"] not in home for p in parts(f["geometry"])]
     all_polys = home_polys + other_polys
 
     # ---- land and sea. Natural Earth's coast is a few hundred metres off in places, so wherever it
@@ -751,8 +800,11 @@ def main():
     log("height saved")
     route = load_route(soft, height, lakes)
     sea_end = route.get("land", len(route["km"]))
-    log(f"sea route: {route['km'][sea_end - 1]:.0f} km, rides up to {max(route['ride_m'][:sea_end]):.0f} m over the straits"
-        + (f"; on foot {route['km'][-1] - route['km'][sea_end]:.0f} km more" if "land" in route else ""))
+    if sea_end == 0:
+        log(f"the road, all on foot: {route['km'][-1]:.0f} km")
+    else:
+        log(f"sea route: {route['km'][sea_end - 1]:.0f} km, rides up to {max(route['ride_m'][:sea_end]):.0f} m over the straits"
+            + (f"; on foot {route['km'][-1] - route['km'][sea_end]:.0f} km more" if "land" in route else ""))
 
     # ---- elevation tints
     idx = np.clip(dem, 0, 5700).astype(np.uint16)

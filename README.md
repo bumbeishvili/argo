@@ -1,8 +1,8 @@
 # Journeys on relief maps
 
-| [The Voyage of the Argo](https://argo.davidb.dev/argo/) | [The Road to Tenochtitlan](https://argo.davidb.dev/cortes/) |
-|---|---|
-| <a href="https://argo.davidb.dev/argo/"><img src="argo/card.jpg" width="430" alt="The Argo at the mouth of the Phasis, with the land of Colchis turned gold"></a> | <a href="https://argo.davidb.dev/cortes/"><img src="cortes/card.jpg" width="430" alt="The battle at Potonchán: Maya warriors and Spanish foot meet on the plain, the flagship off the shore"></a> |
+| [The Voyage of the Argo](https://argo.davidb.dev/argo/) | [The Road to Tenochtitlan](https://argo.davidb.dev/cortes/) | [The March on Moscow](https://argo.davidb.dev/napoleon/) |
+|---|---|---|
+| <a href="https://argo.davidb.dev/argo/"><img src="argo/card.jpg" width="430" alt="The Argo at the mouth of the Phasis, with the land of Colchis turned gold"></a> | <a href="https://argo.davidb.dev/cortes/"><img src="cortes/card.jpg" width="430" alt="The battle at Potonchán: Maya warriors and Spanish foot meet on the plain, the flagship off the shore"></a> | <a href="https://argo.davidb.dev/napoleon/"><img src="napoleon/card.jpg" width="430" alt="Minard's chart of the march on Moscow drawn over the relief of Lithuania, Belarus and western Russia"></a> |
 
 Scroll stories on relief maps, live at [argo.davidb.dev](https://argo.davidb.dev/). Scrolling moves the story along
 its road, and at each stop small figures act out that part of it beside its lines.
@@ -11,9 +11,14 @@ its road, and at each stop small figures act out that part of it beside its line
   the outward voyage in Apollonius of Rhodes' *Argonautica*.
 - **The Road to Tenochtitlan** follows Hernán Cortés in 1519 from the western tip of Cuba along the coast of
   Yucatán and the Gulf, then on foot over the mountains to Tenochtitlan, the island capital of the Mexica.
+- **The March on Moscow** follows Napoleon's army in 1812 from the Niemen to Moscow and back. Charles Joseph
+  Minard's chart of 1869 is drawn on the ground as the army marches: close to, its band is a faint wash under
+  the figures; from higher up its bands, lettering and cold graph come up, and at the end the whole chart lies
+  over the land it describes.
 
 The front page lists the stories, each with a short clip ([argo/card.mp4](argo/card.mp4),
-[cortes/card.mp4](cortes/card.mp4)); a story's map loads only when its page is opened.
+[cortes/card.mp4](cortes/card.mp4), [napoleon/card.mp4](napoleon/card.mp4)); a story's map loads only when its
+page is opened.
 
 ## Running it
 
@@ -38,5 +43,8 @@ are made, how to rebuild them, and how to add a story, is in [docs/how-it-works.
 - Town, peak and stop positions and heights are typed by hand in each story's `make/labels.py` and `make/voyage.py`.
 - The tales: Apollonius of Rhodes, *Argonautica*; Bernal Díaz del Castillo, *The True History of the Conquest of
   New Spain*; Cortés's letters to Charles V; the Mexica accounts gathered by Bernardino de Sahagún.
+- The march on Moscow: the numbers, temperatures and lettering of Charles Joseph Minard's *Carte figurative des
+  pertes successives en hommes de l'Armée Française dans la campagne de Russie 1812–1813* (1869), public domain,
+  retyped in `napoleon/make/chart.py`.
 - three.js (MIT) is vendored in `engine/vendor/` so the pages work offline.
 - IM Fell types by Igino Marini (SIL Open Font License), in `engine/fonts/`.

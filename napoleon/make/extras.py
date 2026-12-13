@@ -98,11 +98,14 @@ def extras(meta, h):
     paths_out, paths_back, groups = [adv], [(road[moscow:], width[moscow:], km[moscow:])], {}
     stretch = lambda n, a, b: np.linspace(a, b, n)
     v_km = km[stop_i[names.index("Vitebsk")]]
-    s_back = km[stop_i[names.index("Smolensk")]] + 120.0   # where the main army is when the corps of the north turns back
+    # the second corps turns back from Polotsk after its second battle there (20 October), as the main army leaves
+    # Moscow, and comes to the Berezina with it; the third comes back to Kovno as the main army reaches it
+    s_back = km[stop_i[names.index("Maloyaroslavets")]]
     bz_km = km[back_i[[lo for (lo, la), _ in C.BACK].index(28.42)]]
     out_time = dict(second=(0.0, v_km), third=(0.0, v_km))
-    back_time = dict(second=(s_back, bz_km), third=(km[stop_i[names.index("Smorgon")]], km[-1]))
+    back_time = dict(second=(s_back, bz_km), third=(km[stop_i[names.index("Smorgon")]], km[stop_i[names.index("Kovno")]]))
     outside = 0.0                                      # the corps already laid beside the main band, further out
+    north = []                                         # (for the page: the way each corps takes, its men, and when)
     for g in C.NORTH:
         gw = lambda m: m / 1000.0 * C.BAND_KM * px_km
         own = np.array([at_px(lo, la) for lo, la, _ in g["out"]])
@@ -124,6 +127,13 @@ def extras(meta, h):
         arc = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(bk, axis=0).T))])
         paths_back.append((bk, bw, t0 + (t1 - t0) * arc / arc[-1]))
         groups[g["name"]] = dict(out=(pts, wid, paths_out[-1][2]), back=(bk, bw, paths_back[-1][2]))
+        # each point of its own way with Minard's number there and the km of the main march at which the chart draws it
+        out_at = paths_out[-1][2]
+        nearest = lambda path, q: int(np.argmin(np.hypot(*(path - q).T)))
+        north.append(dict(
+            name=g["name"], split=float(km[j]), outside=float((outside - own_w[0]) / px_km), half=float(own_w[0] / 2 / px_km),
+            out=[[lo, la, m, float(out_at[nearest(pts, at_px(lo, la))])] for lo, la, m in g["out"]],
+            back=[[lo, la, m, float(paths_back[-1][2][nearest(bk, at_px(lo, la))])] for lo, la, m in g["back"]]))
     tan, tan_at = band(paths_out)
     black, black_at = band(paths_back)
     print(f"chart: band out {tan.mean() * 100:.1f} % of the sheet, back {black.mean() * 100:.1f} %")
@@ -277,7 +287,7 @@ def extras(meta, h):
 
     snow = getattr(V, "SNOW", None)
     # the men of the main army at each point of the road, for the page's column: one figure for every 10,000
-    return dict(chart=dict(step=AT_STEP, never=NEVER, men=[int(round(m, -2)) for m in men]), snow=dict(snow) if snow else None)
+    return dict(chart=dict(step=AT_STEP, never=NEVER, men=[int(round(m, -2)) for m in men], north=north), snow=dict(snow) if snow else None)
 
 
 def smooth_line(p, w, px_km, every_km=1.5):

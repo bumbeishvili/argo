@@ -13,6 +13,7 @@ engine runs every story; a story is a folder of its own.
 | `engine/` | what every story's page runs on: `engine.js` (the map, the ship, the camera, the words), `stagecraft.js` (the shared ways of acting: walking, fighting, landing, smoke), `kit.js` (props built in the page: fire, smoke, reeds, shields, the gangplank, spades), `page.js` and `story.css` (the page round the map), the fonts and three.js |
 | `<story>/index.html` | the story's page: scroll to follow it, move the mouse to lean the view, "Explore the map" to move and zoom by hand |
 | `<story>/scenes.js` | what is acted out at each stop, and which line of the text goes with it |
+| `napoleon/sound.js` | the march on Moscow's sound, made in the page: volleys, cannon, the clash of a melee, feet and hooves on the road |
 | `<story>/make/` | what the story's map is built from (see Rebuilding) |
 | `<story>/web/` | what its page loads: the baked sheet, the heights, the ship, the figures, the story's text |
 | `<story>/card.mp4`, `card.jpg` | its clip and still on the list of stories |
@@ -52,6 +53,12 @@ left out, or it would stretch them across the whole sea and leave the ship on st
 fixed grid and are read with a smooth filter, so shadows do not flicker or crawl while figures walk or the view
 moves. While anything moves the page draws at about two-thirds size to stay smooth, and redraws at full size the
 moment it rests. A machine that cannot hold the full-size picture while a scene plays keeps to the lighter one.
+
+Every figure of one kind is drawn at once, as copies of one shape (a crowd, `Crowd` in `engine/engine.js`). A
+scene says where each copy stands, or hides it, in the crowd's own lists; before each frame is drawn the crowd
+packs the copies that are shown to the front, and only those are drawn and sent to the graphics card. So the
+four hundred of the march on Moscow, of whom most are hidden or lying in any one view, cost only what is on the
+sheet.
 
 ## Rebuilding
 
@@ -115,6 +122,7 @@ to use.
 | Minard's chart: his numbers, the width of a band, where his lettering and title stand | `napoleon/make/chart.py` | `build_web.py` |
 | How strongly the chart shows at each camera height (`CHART`) | the constants at the top of `engine/engine.js` | nothing |
 | The typeface | the `@font-face` rules at the top of `engine/story.css`, files in `engine/fonts/` | nothing |
+| How much a screen of scrolling takes the march on Moscow, how fast its march may go between two stops however fast the reader scrolls, how high the eye rises over a long leg (`PACE`) | `napoleon/make/voyage.py` | `build_web.py --story` |
 | How fast the story scrolls, how far the mouse leans the view, how strong the lens blur is (`LENS`), how "Explore the map" behaves (`ROAM`), how dark the graticule is (`GRID`), at what height the larger names take over (`FAR_NAMES`) | the constants at the top of `engine/engine.js` | nothing |
 
 `build_maps.py` also writes `build/<story>/preview_flat.jpg`, the whole sheet with no light on it but with names
@@ -200,20 +208,35 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   the ground the band going out is a faint tan wash and the band coming back a dark trail the column walks in; the
   higher the camera stands, the stronger the bands, and from about 200 km up his lettering, the temperatures and his
   title come up, while the map's own names give way to his. The bands are as wide as Minard drew them, 0.16 km for
-  every thousand men, along the real road rather than his straightened one.
-- **The army** is one figure for every 10,000 men: 34 in the main army at the Niemen, three for the corps that
-  went north, and one, Ney, who comes back. The men who last longest walk at the front: Ney, the Guard, the line, and the cavalry last. Whenever Minard's number at a point of
-  the road falls below what a figure stands for, the hindmost goes down there and lies where he fell, so the road
-  behind the army is strewn with the dead in the proportion he counted. The corps that went north walk behind the
-  column from the Niemen, turn away soon after it, and come back to it from the north-east at the Berezina, two of
-  them too late to cross. Napoleon rides a grey beside the column until Smorgon, where he gets down and leaves in a
-  sleigh. Snow lies on the ground from Vyazma to the end. Where the column crosses a river it closes up into one
-  lane to a bridge and opens out again on the far side; the roads are laid to cross each river straight.
+  every thousand men, along the real road rather than his straightened one. The opening view shows the whole of
+  it; as the eye comes down to the Niemen what the march has not yet come to fades, to be drawn again as it comes.
+- **The army** is one figure for every thousand men, as Minard counts them: 422 cross the Niemen (340 of the main
+  army, 60 of the second corps and 22 of the third, which went north), with 84 horses under the horsemen; the
+  garrison of Vilna, two more, joins beyond Smorgon. The horsemen ride at the head, then Napoleon, then the foot,
+  and Ney last. Whenever Minard's number at a point of the road falls below what the figures stand for, the next
+  to fall goes down there (the Guard last) and lies where he fell, so the road behind the army is strewn with the
+  dead in the proportion he counted. The horses die faster than the men, as they did, from the heat of the first
+  weeks on: a horse lies where it dropped, and its rider walks on. The dead of the battles are those the
+  scenes show falling, and the Russians who fall lie on the field after it. Those who fell before the first snow
+  lie under it while it lies (from before Vyazma to Kovno) and are seen again in the afterword. The second corps
+  comes back from the north at the Berezina, the third at Kovno. Napoleon rides a grey beside the column until
+  Smorgon, where he gets down and leaves in a sleigh. Where the column crosses a river or goes through a town it
+  closes up into lanes, to a bridge or down a street kept clear of houses, and opens out again beyond; a man
+  falls back into the lane over a stretch longer than he falls back by, and closes up again more gently still,
+  so that none is ever much faster than the column. The roads are laid to cross each river straight.
+- **The march's pace**: a screen of scrolling takes the army about 185 km, but however fast the reader scrolls,
+  the march goes no faster than 0.15 of the window's width a second (`PACE` in `napoleon/make/voyage.py`; the
+  page follows the scroll bar at that pace between two stops, and catches up sooner with a reader who is far
+  ahead). Over a long leg the eye rises a little higher to see more of the road. The 426 km from the Niemen to
+  Vitebsk take about fifteen seconds, the 105 km from Moscow to Maloyaroslavets about five. What a stop's scene
+  was still doing when the reader went on is done hurried, but never at more than three times its own pace.
 - **The figures** are sculpted with `tools/sculpt.py` from rounded forms that melt into each other (limbs, chest,
   folds of cloth), so a body is one skin and not stacked parts. They are meant to look like small models of pale
   clay standing on the sheet, washed with the sheet's own inks. Rocks, islets and Prometheus's crag are cut like
   the relief itself. The tool also works out, for every vertex, how much sky it sees, which gives the soft shade
-  under arms, in folds and near the ground. A person is 7.5 km tall on the sheet. Places and buildings are
+  under arms, in folds and near the ground. A person is 7.5 km tall on the sheet; in the march on Moscow 2.9 km,
+  so that four hundred fit on the road, with Napoleon 4.5 km and Ney 3.8 km, and the many are cut coarser than the
+  few, so that they cost less to draw. Places and buildings are
   stretched for the same reason: the distances at a stop are those that let the figures be told apart, not those
   of the ground.
 - **Set pieces** show how a scene is put together. The forges of the Chalybes: a furnace of clay with a stone
@@ -225,7 +248,10 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   the action happens left clear, and lanes left clear along every way someone walks through the town and along
   the road the column takes through it: a figure is taller than a house, so one drawn in a house looks wrong. The map's relief is raised, so its plains are seldom flat: a house is set into
   the slope, its uphill side a little buried, on a stone footing that reaches down to the lowest ground under it.
-  A lot too steep for that becomes a garden.
+  A lot too steep for that becomes a garden. The towns of the march on Moscow are izbas, town houses and churches
+  laid out the same way: the column goes through each down a street kept clear, a battle in a town is fought on
+  its square (at Maloyaroslavets the Russians come up the main street in a column three abreast and spread out on
+  it), and no house stands where anyone lies: a lot where a man or a horse falls is given up.
 - **The burials** at Cyzicus and Heraclea are acted out with tools. The dead man lies where he fell, or is carried
   from the ship on a bier and set down. Two of the crew throw earth on him a spadeful at a time, and the barrow is
   as high as the earth thrown so far. The barrow is laid over the ground (`drape` in `argo/scenes.js`), so it lies
@@ -236,6 +262,12 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   and lie still. A stride lengthens with speed, as a real one does, and legs never turn over faster than a
   runner's: a figure carried along faster than anyone runs (a reader scrolling hard) closes its legs and glides
   rather than pedalling.
+- **Sound** (the march on Moscow only): a speaker button above "Explore the map" turns it on; it is off until the
+  reader turns it on, and stops while the page is out of sight. Every sound is made in the page, with no files:
+  each volley and gun of a scene is heard as its smoke comes, from its side of the window, fainter when it is out
+  of the picture; a melee is heard while men fight, as loud as there are fighters; and under it the tramp of feet
+  (a crunch in the snow) and the hooves of the horse, as many as are walking. Anything that goes wrong with it
+  turns it off and leaves the page as it was.
 - **Staging**: every stop is laid out for its own camera, as the window sees it. Groups stand in rows across the
   picture, far enough apart that no one stands before another; two sides that meet in battle face each other
   across the picture, each line running on a slant away from the eye so that its men stand side by side; ships,
@@ -260,7 +292,8 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   through once when the page loads to learn where its figures will go (a scene that borrows the company on the
   road counts the company's figures as its own), and the words are placed only where none of that comes, so text
   never covers the action, other text or the way back to the list of stories. A line's place is chosen once, as
-  the stop's own view sees the scene when the story has come to rest there, and kept: while the view leans or
+  the stop's own view sees the scene when the story has come to rest there (where the fine line to it would not
+  cross the heading or another line), and kept: while the view leans or
   moves the line goes with its figure, and never jumps to another side. The scene whose lines are shown is the
   one most on stage; of two equally on, the one whose own stop is nearer. The same run tells when a scene's acting
   is over: once it is, and the last line has been up long enough to read, a small mark at the foot of the window

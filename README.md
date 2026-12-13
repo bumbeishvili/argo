@@ -14,7 +14,8 @@ its road, and at each stop small figures act out that part of it beside its line
 - **The March on Moscow** follows Napoleon's army in 1812 from the Niemen to Moscow and back. Charles Joseph
   Minard's chart of 1869 is drawn on the ground as the army marches: close to, its band is a faint wash under
   the figures; from higher up its bands, lettering and cold graph come up, and at the end the whole chart lies
-  over the land it describes.
+  over the land it describes. One figure stands for a thousand men, so the road behind the army is strewn with
+  its losses as he counted them. This story has sound (volleys, cannon, marching feet), off until it is turned on.
 
 The front page lists the stories, each with a short clip ([argo/card.mp4](argo/card.mp4),
 [cortes/card.mp4](cortes/card.mp4), [napoleon/card.mp4](napoleon/card.mp4)); a story's map loads only when its

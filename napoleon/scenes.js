@@ -1,21 +1,36 @@
 // The scenes of the march on Moscow: what is acted out on the map at each stop, and which line of the tale goes with it.
 // What a scene is, and the shared ways of acting, are described in engine/stagecraft.js.
 //
-// The army is a column of figures, one for every 10,000 men of the main army as Minard counts them (the page has his
-// numbers for every point of the road, S.chart.men): 34 at the Niemen. It walks in the band of his chart, as wide as
-// the band lets it. Whenever his number falls below what a figure stands for, the last of them falls where he is and
-// lies there; the men who last longest walk at the front: Ney, then the Guard, the line, and last the cavalry, whose
-// horses died first. Three more, behind the column, are the corps that turned north; they come back at the Berezina.
-// Where the road crosses a river that a scene shows, the files close up into lanes, one to a bridge, and cross them.
+// Every figure is 1,000 men; Napoleon and Ney are themselves, drawn a little larger. The army is Minard's, figure for
+// figure (S.chart: his count of the main army at every point of the road, and the ways and counts of the two corps that
+// went north): 422 cross the Niemen, the 340 of the main army and the 60 and 22 of the second and third corps. Wherever
+// his count falls by a thousand, a figure falls, and lies where he fell for the rest of the story.
+//
+// The main army marches as a body: the horsemen in front, Napoleon behind them, then the foot, and Ney behind the foot.
+// Each man has his place by how long he will last, those who last longest in the middle and those who fall soonest at
+// the edges, so that the body wears away from its sides as Minard's band narrows. The horses die faster than the men:
+// a horseman whose horse dies gets down and walks on in his place, and the horse lies where it fell. Where the road
+// goes over a river or through a town, the body closes up into lanes and goes through in turn, the rear waiting, and
+// opens out again beyond (narrows), so that no one walks on water or through a house. The corps of the north follow the
+// main army, turn away where Minard turns them and go his ways, and come back: the second at the Berezina, the third at
+// Kovno; and 2,000 of the garrison of Vilna come out to meet the army at Smorgon, where his count rises.
+//
+// The Russians are drawn at the same scale where they fight. They are there before the French come, or come by a road,
+// and go away by one; those who fall lie where they fell (graves), as the French do.
 import { stagecraft } from '../engine/stagecraft.js';
+import { makeSound } from './sound.js';
 
 export function makeScenes(S) {
-  const { K, THREE, C, U, V, TAU, clamp01, lerp, sm, seg, ss, bump, gy, P, near, facing, turnTo, rnd, scenes, crowd, add, along, place, walk, stand, handOf,
-    HAIL, LOW, wave, beat, fight, lyingAt, fallen, LAND, smoke, plume, fire, tell, above } = stagecraft(S);
-  const F = 7.5 * U;                                  // how tall a figure stands on this map, as in the other stories
+  const { K, THREE, U, V, TAU, clamp01, lerp, seg, ss, bump, gy, P, near, facing, turnTo, rnd, scenes, crowd, add, along, walk, stand,
+    beat, fight: hand, lyingAt, fallen, LAND, plume, fire, tell, above } = stagecraft(S);
+  const F = 7.5 * U;                                  // houses, bridges and props, at the size of the other stories
+  const MAN = 2.9 * U;                                // one figure, 1,000 men, on foot or on a horse, French or Russian
+  const NAP = 4.5 * U, NEY = 3.8 * U;                 // Napoleon and Ney, who are themselves
   const keyOf = S.keyOf, last = S.stops.length, kmOf = name => S.stops[keyOf(name) - 1].km;
+  const sound = makeSound(S, scenes);                 // the guns as they fire and the tramp of the march (sound.js)
+  /** Copy i of c fighting hand to hand at w (stagecraft's fight), heard as it is seen. */
+  const fight = (c, i, w, ...rest) => { sound.fights(w); return hand(c, i, w, ...rest); };
   const ROAD = S.road, END_ROAD = ROAD.km.at(-1);
-  const NONE = [];
 
   // cloth: the line's blue coats in thin washes (the allies of France wore white, green, light blue); the Russians' green
   const TINTS = [[1.0, 1.0, 1.0], [0.92, 0.96, 1.06], [1.06, 1.02, 0.96], [0.97, 0.97, 0.97], [1.08, 1.08, 1.06], [0.95, 1.0, 0.98]];
@@ -23,37 +38,43 @@ export function makeScenes(S) {
   const CHAR = [[0.42, 0.38, 0.34]];                  // timber burnt black
 
   // ---- small helpers, as in the other stories
-  const rank = (q, yaw, n, apart, stagger = 0) => Array.from({ length: n }, (_, k) => {
-    const across = (k - (n - 1) / 2) * apart, back = (k % 2) * stagger, side = yaw + Math.PI / 2;
-    return near(q, Math.cos(side) * across - Math.cos(yaw) * back, -Math.sin(side) * across + Math.sin(yaw) * back);
-  });
+  /** n places in ranks about q, facing yaw: `deep` ranks, `apart` km across, `back` km between ranks, the front rank
+      first along each file; every other file half a rank back. */
+  function ranks(q, yaw, n, deep, apart, back) {
+    const files = Math.ceil(n / deep), side = yaw + Math.PI / 2;
+    return Array.from({ length: n }, (_, k) => {
+      const f = Math.floor(k / deep), r = k % deep, across = (f - (files - 1) / 2) * apart, b = (r + (f & 1) * 0.5) * back;
+      return near(q, Math.cos(side) * across - Math.cos(yaw) * b, -Math.sin(side) * across + Math.sin(yaw) * b);
+    });
+  }
   const step = (q, yaw, km) => near(q, Math.cos(yaw) * km, -Math.sin(yaw) * km);
   const roadAt = km => S.onRoad(Math.max(0, Math.min(END_ROAD, km)), new V());
+  const kmNear = (q, from, to) => { let best = Infinity, km = from; for (let k = from; k <= to; k += 0.25) { const p = roadAt(k), d = Math.hypot(p.x - q.x, p.z - q.z); if (d < best) { best = d; km = k; } } return km; };
   /** What the eye sees at a stop (as in the Cortés story): on(r, f) is the place r km to the right of the middle of the
       picture and f km further off; RIGHT, LEFT, AWAY, TOWARD are the ways to face to look so. */
   function sight(name) {
     const st = S.stops[keyOf(name) - 1], h = st.cam[0] * Math.PI / 180;
     const mid = new V(st.look[0], 0, -st.look[1]), fx = Math.sin(h), fz = -Math.cos(h), rx = -fz, rz = fx;
     const on = (r, f) => { const x = mid.x + (rx * r + fx * f) * U, z = mid.z + (rz * r + fz * f) * U; return new V(x, gy(x, z), z); };
-    /** Where a place is in the picture: [r, f]. */
-    const rf = q => { const dx = (q.x - mid.x) / U, dz = (q.z - mid.z) / U; return [dx * rx + dz * rz, dx * fx + dz * fz]; };
     const way = (x, z) => Math.atan2(-z, x);
-    return { on, rf, RIGHT: way(rx, rz), LEFT: way(-rx, -rz), AWAY: way(fx, fz), TOWARD: way(-fx, -fz) };
+    return { on, RIGHT: way(rx, rz), LEFT: way(-rx, -rz), AWAY: way(fx, fz), TOWARD: way(-fx, -fz) };
   }
+  const NORTH = Math.PI / 2, SOUTH = -Math.PI / 2, EAST = 0, WEST = Math.PI;
 
+  const TOWNS = [];                                   // every town's houses and gardens (see clearTheDead)
   /** A town, laid out once in blocks along its streets (as in the Cortés story): o.at its middle, o.r how far it reaches
       (km), o.pitch one block, o.yaw the way its streets run, o.kinds [[piece, size of a figure, how often]], o.clear
       [[place, km]] or [[place, km, to]]: where nothing may stand. Returns put(p). A house stands level, set into the
       ground a little more than halfway up; a lot too steep is a garden. */
   function town(g, o) {
-    const { at, r, pitch, yaw = 0, square = 0, kinds, clear = [], keep = () => true, trees = 0.15, seed = 1, tree = 'birch' } = o;
+    const { at, r, pitch, yaw = 0, kinds, clear = [], keep = () => true, trees = 0.15, seed = 1, tree = 'birch' } = o;
     const lots = kinds.map(() => []), gardens = [], c = Math.cos(yaw), sn = Math.sin(yaw), n = Math.ceil(r / pitch) + 1;
     const all = kinds.reduce((a, k) => a + k[2], 0);
     let k = 0;
     for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
       k++;
       const e = (i + (rnd(k, seed) - 0.5) * 0.25) * pitch, so = (j + (rnd(k, seed + 7) - 0.5) * 0.25) * pitch, d = Math.hypot(e, so);
-      if (d > r * (0.8 + 0.4 * rnd(k, seed + 3)) || d < square / 2) continue;
+      if (d > r * (0.8 + 0.4 * rnd(k, seed + 3))) continue;
       const q = near(at, e * c + so * sn, -e * sn + so * c);
       if (cleared(q, clear) || !keep(q)) continue;
       let pick = 0, w = rnd(k, seed + 11) * all;
@@ -69,10 +90,11 @@ export function makeScenes(S) {
     const crowds = kinds.map(([name], m) => lots[m].length ? crowd(g, S.fig(name), lots[m].length, { scenery: true }) : null);
     const grove = gardens.length ? crowd(g, S.fig(tree), gardens.length, { scenery: true }) : null;
     const put = p => {
-      lots.forEach((list, m) => list.forEach((h, i) => crowds[m].put(i, h.x, h.y, h.z, h.yaw, h.size * p)));
-      gardens.forEach((h, i) => grove.put(i, h.x, h.y, h.z, h.yaw, h.size * p));
+      lots.forEach((list, m) => list.forEach((h, i) => { if (h.gone) crowds[m].hide(i); else crowds[m].put(i, h.x, h.y, h.z, h.yaw, h.size * p); }));
+      gardens.forEach((h, i) => { if (h.gone) grove.hide(i); else grove.put(i, h.x, h.y, h.z, h.yaw, h.size * p); });
     };
     put.lots = lots.flat();
+    TOWNS.push([...put.lots, ...gardens]);
     return put;
   }
   /** Whether q lies in one of `clear` ([place, km] or [place, km, to]: within km of a place, or of the line to `to`). */
@@ -84,38 +106,89 @@ export function makeScenes(S) {
   }
   /** For a town's o.clear: the road from km `from` to km `to`, `far` km either side of it. */
   const roadSide = (from, to, far) => { const out = []; for (let k = from; k < to; k += 1.5) out.push([roadAt(k), far, roadAt(Math.min(to, k + 1.5))]); return out; };
-  /** A wood: n trees of `kind` scattered over a disc of radius r (km) about q, clear of `clear` (as for a town). */
-  function wood(g, q, r, n, o = {}) {
-    const pts = [], { clear = [], seed = 3, kind = 'fir', size = 0.9 } = o;
-    for (let k = 0; pts.length < n && k < n * 6; k++) {
-      const a = rnd(k, seed) * TAU, d = r * Math.sqrt(rnd(k, seed + 1)), p = near(q, Math.cos(a) * d, Math.sin(a) * d);
-      if (gy(p.x, p.z) < LAND || cleared(p, clear)) continue;
-      pts.push({ x: p.x, y: p.y, z: p.z, yaw: rnd(k, seed + 2) * TAU, s: F * size * (0.8 + 0.4 * rnd(k, seed + 4)) });
-    }
-    const c = crowd(g, S.fig(kind), Math.max(1, pts.length), { scenery: true });
-    return p => pts.forEach((t, i) => c.put(i, t.x, t.y, t.z, t.yaw, t.s * p));
-  }
 
-  /** Water laid on the sheet along a way (lon, lat), `half` km to either side: a river, or the ice on it. It multiplies
+  // ---- the rivers the scenes show: Natural Earth's courses, west to east or downstream
+  const NIEMEN = [[23.58, 55.02], [23.60, 54.968], [23.631, 54.944], [23.667, 54.938], [23.72, 54.937], [23.80, 54.918], [23.86, 54.902], [23.91, 54.893],
+    [23.955, 54.884], [24.00, 54.879], [24.04, 54.885], [24.09, 54.902], [24.13, 54.877], [24.19, 54.846], [24.20, 54.815], [24.14, 54.80], [24.12, 54.75], [24.095, 54.723]];
+  const DNIEPER = [[31.43, 54.69], [31.511, 54.670], [31.60, 54.715], [31.68, 54.749], [31.80, 54.762], [31.90, 54.772], [31.99, 54.780], [32.05, 54.789], [32.12, 54.782],
+    [32.18, 54.770], [32.25, 54.745], [32.30, 54.725], [32.33, 54.70], [32.386, 54.688], [32.445, 54.674]];
+  const BEREZINA = [[28.181, 54.730], [28.205, 54.684], [28.234, 54.648], [28.265, 54.625], [28.288, 54.603], [28.334, 54.584], [28.348, 54.566], [28.394, 54.550],
+    [28.42, 54.535], [28.394, 54.486], [28.365, 54.449], [28.328, 54.419], [28.320, 54.389], [28.323, 54.369], [28.333, 54.349],
+    [28.368, 54.320], [28.374, 54.298], [28.389, 54.283], [28.414, 54.271], [28.471, 54.261], [28.517, 54.228], [28.559, 54.206], [28.643, 54.158], [28.737, 54.110], [28.794, 54.083], [28.853, 54.045]];
+  const DVINA = [[30.376, 55.342], [30.343, 55.322], [30.193, 55.254], [30.137, 55.254], [30.117, 55.242], [30.193, 55.198], [30.186, 55.181], [30.169, 55.173],
+    [29.953, 55.168], [29.906, 55.175], [29.886, 55.184], [29.867, 55.217], [29.844, 55.214], [29.809, 55.195]];
+  const MOSKVA = [[37.230, 55.759], [37.267, 55.766], [37.318, 55.800], [37.348, 55.817], [37.376, 55.828], [37.412, 55.824], [37.426, 55.806], [37.448, 55.787],
+    [37.514, 55.763], [37.561, 55.732], [37.617, 55.725], [37.630, 55.712], [37.638, 55.699], [37.671, 55.683], [37.683, 55.662], [37.704, 55.656], [37.768, 55.652],
+    [37.787, 55.642], [37.805, 55.630], [37.860, 55.614], [37.895, 55.583], [37.932, 55.567], [37.972, 55.560]];
+  const LUZHA = [[36.572, 55.195], [36.571, 55.176], [36.541, 55.149], [36.535, 55.131], [36.539, 55.117], [36.562, 55.107], [36.577, 55.075], [36.594, 55.064],
+    [36.614, 55.055], [36.646, 55.033], [36.676, 55.026], [36.695, 55.019], [36.712, 55.008], [36.741, 54.982], [36.768, 54.964]];
+  const VYAZMA = [[34.211, 55.394], [34.235, 55.392], [34.255, 55.387], [34.265, 55.370], [34.275, 55.345], [34.309, 55.300], [34.311, 55.288], [34.303, 55.276],
+    [34.295, 55.254], [34.291, 55.228], [34.292, 55.205], [34.285, 55.195], [34.257, 55.201], [34.217, 55.213], [34.179, 55.218]];
+  const NERIS = [[24.104, 55.028], [24.093, 55.019], [24.077, 54.992], [24.068, 54.986], [24.005, 54.976], [23.979, 54.957], [23.967, 54.954], [23.941, 54.955],
+    [23.928, 54.954], [23.920, 54.946], [23.909, 54.928], [23.879, 54.905], [23.837, 54.908]];
+  const courseOf = way => way.map(([lo, la]) => P(lo, la));
+  /** Where two lines cross: how far along p..p2 (0..1), or null. */
+  function crossing(p, p2, q, q2) {
+    const ax = p2.x - p.x, az = p2.z - p.z, bx = q2.x - q.x, bz = q2.z - q.z, den = ax * bz - az * bx;
+    if (Math.abs(den) < 1e-15) return null;
+    const ex = q.x - p.x, ez = q.z - p.z, t = (ex * bz - ez * bx) / den, u = (ex * az - ez * ax) / den;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : null;
+  }
+  /** The km of the road where it crosses a river, the crossing nearest `around`. */
+  function crossKm(river, around, span = 40) {
+    const q = courseOf(river);
+    let best = null, a = roadAt(around - span);
+    for (let k = around - span; k < around + span; k += 0.5) {
+      const b = roadAt(k + 0.5);
+      for (let i = 0; i < q.length - 1; i++) {
+        const t = crossing(a, b, q[i], q[i + 1]);
+        if (t !== null && (best === null || Math.abs(k + 0.5 * t - around) < Math.abs(best - around))) best = k + 0.5 * t;
+      }
+      a = b;
+    }
+    return best ?? around;
+  }
+  /** For a town's o.clear: a river, `far` km either side of its course. */
+  const riverSide = (river, far) => { const q = courseOf(river); return q.slice(0, -1).map((p, i) => [p, far, q[i + 1]]); };
+  /** Which side of a river q is on (1 or -1, by its nearest reach). */
+  const sideOf = (river, q) => {
+    const c = courseOf(river);
+    let best = Infinity, side = 1;
+    for (let i = 0; i < c.length - 1; i++) {
+      const a = c[i], b = c[i + 1], dx = b.x - a.x, dz = b.z - a.z, f = clamp01(((q.x - a.x) * dx + (q.z - a.z) * dz) / (dx * dx + dz * dz || 1));
+      const d = Math.hypot(q.x - a.x - dx * f, q.z - a.z - dz * f);
+      if (d < best) { best = d; side = dx * (q.z - a.z) - dz * (q.x - a.x) >= 0 ? 1 : -1; }
+    }
+    return side;
+  };
+
+  /** Water laid on the sheet along a river (lon, lat), `half` km to either side: a river, or the ice on it. It multiplies
       the paper as ink does (the decal of the other stories, drawn as one ribbon), follows the ground, and thins out at
-      either end into the river the map draws. */
-  function ribbon(g, way, half, o = {}) {
-    const pts = way.map(([lo, la]) => P(lo, la));
-    const fine = [];
+      either end into the river the map draws. o.near = [place, km]: only the stretch of it within km of the place. */
+  function ribbon(g, river, half, o = {}) {
+    const pts = courseOf(river);
+    let fine = [];
     for (let i = 0; i < pts.length - 1; i++) for (let f = 0; f < 1; f += 0.125) fine.push(pts[i].clone().lerp(pts[i + 1], f));
     fine.push(pts.at(-1));
-    const n = fine.length, pos = new Float32Array(n * 3 * 3), uv = new Float32Array(n * 3 * 2), idx = [], END = 0.18;
+    if (o.near) {                                     // the longest stretch within reach of the place
+      const [c, R] = o.near, inside = fine.map(q => Math.hypot(q.x - c.x, q.z - c.z) < R * U);
+      let best = [0, 0], from = -1;
+      inside.forEach((v, i) => { if (v && from < 0) from = i; if ((!v || i === inside.length - 1) && from >= 0) { const to = v ? i + 1 : i; if (to - from > best[1] - best[0]) best = [from, to]; from = -1; } });
+      fine = fine.slice(best[0], best[1]);
+    }
+    const n = fine.length, pos = new Float32Array(n * 3 * 3), uv = new Float32Array(n * 3 * 2), idx = [], END = 0.12;
     fine.forEach((q, i) => {
       const a = fine[Math.max(0, i - 1)], b = fine[Math.min(n - 1, i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = -(b.z - a.z) / l, nz = (b.x - a.x) / l;
       const e = i / (n - 1), u = e < 0.5 ? 0.5 * Math.min(1, e / END) : 1 - 0.5 * Math.min(1, (1 - e) / END);
       for (let s = 0; s < 3; s++) {
         const across = (s - 1) * half * U, x = q.x + nx * across, z = q.z + nz * across;
-        pos.set([x, gy(x, z) + 0.00025, z], (i * 3 + s) * 3);
+        const d = 1.6 * U, y = Math.max(gy(x, z), gy(x + d, z), gy(x - d, z), gy(x, z + d), gy(x, z - d));
+        pos.set([x, y + 0.0003, z], (i * 3 + s) * 3);                 // (over the highest ground near: in a narrow valley the sheet is drawn coarser than it is)
         uv.set([u, s / 2], (i * 3 + s) * 2);
       }
       if (i < n - 1) for (let s = 0; s < 2; s++) { const p0 = i * 3 + s; idx.push(p0, p0 + 1, p0 + 3, p0 + 1, p0 + 4, p0 + 3); }   // (wound to face up)
     });
-    const m = S.decal({ colour: o.colour || [0.58, 0.70, 0.80], power: o.power ?? 0.95, inner: o.inner ?? 0.55, ripple: o.ripple ?? 0.25 });
+    const m = S.decal({ colour: o.colour || [0.44, 0.58, 0.74], power: o.power ?? 1, inner: o.inner ?? 0.62, ripple: o.ripple ?? 0.25 });
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -124,14 +197,7 @@ export function makeScenes(S) {
     g.add(m);
     return m;
   }
-  // the courses of the rivers the scenes show (Natural Earth's, the bends eased), upstream to down or west to east
-  const NIEMEN = [[23.58, 55.02], [23.60, 54.968], [23.631, 54.944], [23.667, 54.938], [23.72, 54.937], [23.80, 54.918], [23.86, 54.902], [23.91, 54.893],
-    [23.955, 54.884], [24.00, 54.879], [24.04, 54.885], [24.09, 54.902], [24.13, 54.877], [24.19, 54.846], [24.20, 54.815], [24.14, 54.80], [24.12, 54.75], [24.095, 54.723]];
-  const DNIEPER = [[31.43, 54.69], [31.511, 54.670], [31.60, 54.715], [31.68, 54.749], [31.80, 54.762], [31.90, 54.772], [31.99, 54.780], [32.05, 54.789], [32.12, 54.782],
-    [32.18, 54.770], [32.25, 54.745], [32.30, 54.725], [32.33, 54.70], [32.386, 54.688], [32.445, 54.674]];
-  const BEREZINA = [[28.181, 54.730], [28.205, 54.684], [28.234, 54.648], [28.265, 54.625], [28.288, 54.603], [28.334, 54.584], [28.348, 54.566], [28.394, 54.550],
-    [28.42, 54.535], [28.394, 54.486], [28.365, 54.449], [28.328, 54.419], [28.320, 54.389], [28.323, 54.369], [28.333, 54.349],
-    [28.368, 54.320], [28.374, 54.298], [28.389, 54.283], [28.414, 54.271], [28.471, 54.261], [28.517, 54.228], [28.559, 54.206], [28.643, 54.158], [28.737, 54.110], [28.794, 54.083], [28.853, 54.045]];
+  const ICE = { colour: [0.66, 0.76, 0.9], ripple: 0, inner: 0.72 };            // (swept ice, greyer and bluer than the snow on the banks)
 
   /** Gun smoke (as in the Cortés story): a gun fired at the moments `when` from its muzzle at q, facing yaw. Returns how
       bright the flash is now. */
@@ -148,8 +214,11 @@ export function makeScenes(S) {
   }
   const muzzleAt = new V();
   /** A gun (big) or a musket fired from where w stands, facing yaw, at the moments `shots`: seven puffs of `smoke` from first. */
-  const shoot = (smokeC, first, w, yaw, shots, t, p, big) => gunfire(smokeC, first, 7, above(muzzleAt, step(w, yaw, (big ? 0.75 : 0.62) * F * p), (big ? 0.38 : 0.78) * F * p),
-    yaw, t, shots, (big ? 2.4 : 1.6) * U * p);
+  const shoot = (smokeC, first, w, yaw, shots, t, p, big) => {
+    const q = above(muzzleAt, step(w, yaw, (big ? 0.75 * F : 0.62 * MAN) * p), (big ? 0.38 * F : 0.78 * MAN) * p);
+    sound.shot(smokeC, first, shots, t, q, big);
+    return gunfire(smokeC, first, 7, q, yaw, t, shots, (big ? 2.4 : 1.4) * U * p);
+  };
   /** A musket brought up to fire: how far the arm that holds it at the shoulder is turned (the left: arms(i, 0, AIM * f)). */
   const AIM = 1.15;
   /** Snow, or dust, kicked up behind a horse at a gallop (w from along). */
@@ -168,207 +237,490 @@ export function makeScenes(S) {
     const e = f * f;
     c.put(i, at.x, gy(at.x, at.z) + 0.13 * size * e, at.z, yaw, size, 0, -1.45 * e);
   }
-  /** A fire on the ground: logs and a flame, and its smoke (o.smoke: a crowd of puffs, o.first, o.n). */
+  /** A fire on the ground: logs and a flame. */
   function campfire(logsC, flames, i, q, size, time, on = 1) {
     logsC.put(i, q.x, q.y, q.z, i * 1.3, size * 0.5);
     if (on > 0) fire(flames, i, q.x, q.y, q.z, size * 0.55 * on, time); else flames.hide(i);
   }
+  /** Houses set on fire one after another from `from`, every `every` seconds: flames and black smoke. */
+  function burning(flames, burnC, lots, tt, from, every, time, o = {}) {
+    lots.forEach((h, j) => {
+      const on1 = ss(tt, from + every * j, from + every * j + 1.5) * (o.dying ? 1 - 0.6 * ss(tt, o.dying[0], o.dying[1]) : 1);
+      if (on1 > 0) fire(flames, j, h.x, h.y + 0.2 * h.size, h.z, 0.9 * h.size * on1, time); else flames.hide(j);
+      plume(burnC, 10 * j, 10, h.x, h.y + 0.5 * h.size, h.z, time, { on: on1, rise: (o.rise || 30) * U, size: 1.9 * U, seed: j * 0.37 });
+    });
+  }
 
-  // ---- the men of the main army along the road, as Minard counts them (S.chart.men, at each point of the road)
+  // ---- Minard's count of the main army along the road (S.chart.men, at each point of the road), and when a count falls
   const MEN = S.chart.men, RK = ROAD.km;
-  const menAt = km => {
-    let lo = 0, hi = RK.length - 1;
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (RK[mid] <= km) lo = mid; else hi = mid; }
-    return lerp(MEN[lo], MEN[hi], clamp01((km - RK[lo]) / (RK[hi] - RK[lo] || 1)));
-  };
-  /** Half the width of Minard's band at km (km of map): 0.16 km for every thousand men. */
-  const bandHalf = km => menAt(km) / 1000 * 0.16 / 2;
-  /** The first km of the road, from `from` on, where his number falls below `men`. */
-  const fallsBelow = (men, from = 0) => { for (let i = 0; i < RK.length; i++) if (RK[i] >= from && MEN[i] < men) return RK[i]; return Infinity; };
+  /** The first x (of a rising list xs, the count ys) from `from` on where the count is below `n`: Infinity if never. */
+  function firstBelow(xs, ys, n, from = -Infinity) {
+    for (let i = 0; i < xs.length; i++) {
+      if (xs[i] < from || ys[i] >= n) continue;
+      if (i === 0 || xs[i - 1] < from || ys[i - 1] < n) return Math.max(from, xs[i]);
+      return xs[i - 1] + (xs[i] - xs[i - 1]) * (ys[i - 1] - n) / (ys[i - 1] - ys[i]);
+    }
+    return Infinity;
+  }
 
-  // ---- the rivers the column crosses at the figures' scale: a river WATER km either side of its course, a bridge BAY km
-  // to a bay. Within CLOSE km of where the road crosses one, the files close up into lanes LANE km apart (one to a
-  // bridge), each behind the one before it in its lane, and open out again on the far side.
-  const WATER = 3.0, BAY = 4.5, LANE = 3.2, STAGGER = 1.7, CLOSE = [4, 34];
-  const crossAt = (lon, lat, around) => {
-    const q = P(lon, lat);
-    let best = Infinity, km = around;
-    for (let k = Math.max(0, around - 60); k <= Math.min(END_ROAD, around + 60); k += 0.25) { const p = roadAt(k), d = Math.hypot(p.x - q.x, p.z - q.z); if (d < best) { best = d; km = k; } }
-    return km;
-  };
-  const CROSS = {
-    niemen: { km: crossAt(23.955, 54.884, kmOf('The Niemen')), lanes: [-LANE, 0, LANE] },
-    dnieper: { km: crossAt(32.05, 54.789, kmOf('Smolensk') + 15), lanes: [-LANE, 0, LANE], close: [4, 50] },    // (through the city)
-    berezina: { km: crossAt(28.352, 54.334, kmOf('The Berezina')), lanes: [-LANE, LANE] },
-    kovno: { km: crossAt(23.905, 54.894, kmOf('Kovno') + 4), lanes: [0] },
-  };
-  const CROSSINGS = Object.values(CROSS);
-  const crossingNear = km => CROSSINGS.find(c => Math.abs(km - c.km) < (c.close || CLOSE)[1]);
-  /** Which lane of n a file takes (col -3..3; Napoleon, riding beside the column, is -9), and how many are before it there. */
-  const laneOf = (col, n) => {
-    if (col < -5) return [0, n === 3 ? 0.8 : 1];
-    if (n === 1) return [0, col === 0 ? 0 : 2 * Math.abs(col) - (col < 0 ? 1 : 0)];
-    if (n === 2) return col < 0 ? [0, -col - 1] : [1, col];
-    return col < -1 ? [0, -col - 2] : col > 1 ? [2, col - 2] : [1, col === 0 ? 0 : col < 0 ? 1 : 2];
+  // ---- the road's ways: a point `side` km to the right of the road at km (beyond its ends, straight on)
+  const ra = new V(), rb = new V(), la = new V(), lb = new V();
+  function roadPt(km, out) {
+    if (km >= 0 && km <= END_ROAD) return S.onRoad(km, out);
+    const e = km < 0 ? 0 : END_ROAD;
+    S.onRoad(e, ra); S.onRoad(km < 0 ? 1.5 : END_ROAD - 1.5, rb);
+    const l = Math.hypot(ra.x - rb.x, ra.z - rb.z) || 1, d = Math.abs(km - e) * U / l;
+    out.x = ra.x + (ra.x - rb.x) * d; out.z = ra.z + (ra.z - rb.z) * d; out.y = gy(out.x, out.z);
+    return out;
+  }
+  /** The place `side` km to the right of the road at km (seen going on along it), its heading in yaw, its km in d. */
+  function lateral(km, side, out) {
+    roadPt(km - 0.75, la); roadPt(km + 0.75, lb);
+    const l = Math.hypot(lb.x - la.x, lb.z - la.z) || 1, nx = -(lb.z - la.z) / l, nz = (lb.x - la.x) / l;
+    roadPt(km, la);
+    out.x = la.x + nx * side * U; out.z = la.z + nz * side * U; out.yaw = facing(la, lb); out.d = km * U; out.y = undefined;
+    return out;
+  }
+  /** A way of its own, through points {q, men, km} (km: where the main army's head is when it is there): at(s, side) the
+      place s km along it, `side` km to the right; sAt(h) how far along it one has come when the head is at h (before its
+      start, the km still to go, as negative). */
+  function way(points) {
+    const q = points.map(p => p.q), arc = [0], km = points.map(p => p.km), men = points.map(p => p.men);
+    for (let i = 1; i < q.length; i++) arc.push(arc[i - 1] + Math.hypot(q[i].x - q[i - 1].x, q[i].z - q[i - 1].z) / U);
+    const len = arc.at(-1);
+    return { q, arc, km, men, len,
+      at(s, side, out) {
+        let i = 0;
+        while (i < q.length - 2 && s > arc[i + 1]) i++;
+        const a = q[i], b = q[i + 1], f = (s - arc[i]) / (arc[i + 1] - arc[i] || 1), dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1;
+        out.x = a.x + dx * f - dz / l * side * U; out.z = a.z + dz * f + dx / l * side * U; out.yaw = Math.atan2(-dz, dx); out.y = undefined;
+        return out;
+      },
+      sAt(h) {
+        if (h <= km[0]) return h - km[0];
+        for (let i = 0; i < km.length - 1; i++) if (h < km[i + 1]) return arc[i] + (arc[i + 1] - arc[i]) * (h - km[i]) / (km[i + 1] - km[i] || 1);
+        return len;
+      } };
+  }
+
+  // ---- the narrow places: where the road goes over a river (n.decks, laid by a scene's bridges) or through a town's
+  // street, from km n.from to n.to: `lanes` across, `abreast` files to a lane, PIECE km apart
+  const WATER = 4.0, BAY = 4.5, PIECE = 1.25, ROW_Q = 1.4;
+  const NARROWS = [];
+  /** A narrow place. o.last: who goes through it last; o.hold: those (o.last) do not go beyond this km of the road. */
+  const narrows = o => { const n = { lanes: [-1.7, 1.7], abreast: 2, decks: [], ...o, q: new Map() }; NARROWS.push(n); return n; };
+  const laneHalf = n => Math.max(...n.lanes.map(Math.abs)) + (n.abreast - 1) / 2 * PIECE + 0.8;
+  /** The narrow place n reaches over the whole of a town r km about q (looking along the road from km lo to hi): the
+      body goes through all of it in lanes, down a street kept clear of houses, and never through a house. */
+  const overTown = (n, q, r, lo = 0, hi = END_ROAD) => {
+    for (let k = Math.max(0, lo); k <= Math.min(END_ROAD, hi); k += 0.5) {
+      const p = roadAt(k);
+      if (Math.hypot(p.x - q.x, p.z - q.z) < (r + 5) * U) { n.from = Math.min(n.from ?? Infinity, k); n.to = Math.max(n.to ?? -Infinity, k); }
+    }
+    return n;
   };
 
-  // ---- the army on the road
+  // ==================================================================== the army
+  const ACROSS = 1.5, ROW = 1.5, ROWS = 16;           // the foot: km between files and between ranks; ranks deep
+  const ACROSS_C = 1.95, ROW_C = 2.9, CROWS = 6;      // the horse
+  const PACE = 9, EASE = 10;
+  const fileX = f => f === 0 ? 0 : (f % 2 ? 1 : -1) * Math.ceil(f / 2);      // files from the middle out, right and left
+  const stag = f => (Math.abs(fileX(f)) & 1) * 0.5;                          // every other file half a rank back
+  // how many of the 84 horses are left (stop, km beyond it, horses): they die faster than the men
+  const HORSES = [['The Niemen', 30, 84], ['The Niemen', 180, 60], ['Vitebsk', 0, 30], ['Smolensk', 0, 25], ['Borodino', -1, 22], ['Borodino', 3, 14],
+    ['Moscow', 0, 12], ['Maloyaroslavets', 0, 11], ['Vyazma', -30, 9], ['Vyazma', 25, 4], ['The Berezina', -150, 1], ['The Berezina', 0, 0]];
+  // when the corps of the north come back: the second while the army stands at the Berezina, the third at Kovno
+  const BACK = { second: kmOf('The Berezina') + 8, third: kmOf('Kovno') + 8 };
+  // the first snow comes on the way to Vyazma: those who fell before it, men, horses and the Russians of the battles,
+  // lie under it while it lies, so that the winter's stops show the winter's dead; when it is gone (the afterword) they
+  // are seen again, all along the road
+  const SNOW_KM = lerp(kmOf('Maloyaroslavets'), kmOf('Vyazma'), 0.45), SUNK = new THREE.Matrix4();
+  /** Copy i of crowd c, put this frame lying on the ground, let down into the snow as far as `cover` (0..1) has come. */
+  function under(c, i, cover, size) {
+    if (cover <= 0) return;
+    if (cover >= 0.999) { c.hide(i); return; }
+    c.matrixAt(i, SUNK); SUNK.elements[13] -= cover * 0.7 * size; c.setMatrix(i, SUNK);
+  }
+
   const army = (() => {
     const g = S.group();
     g.userData.company = true;                        // (for the page's tests)
-    // who walks, in the order they last: the first is the last man of all
-    const ROLES = [['ney', 1], ['grenadier', 5, TINTS], ['fusilier', 18, TINTS], ['cuirassier', 6], ['lancer', 4]];
-    const crowds = {}, members = [];
-    for (const [name, n, tints] of ROLES) {
-      crowds[name] = crowd(g, S.fig(name), n, tints ? { tints } : {});
-      for (let i = 0; i < n; i++) members.push({ c: crowds[name], i, name, mounted: name === 'cuirassier' || name === 'lancer' });
-    }
-    const MAIN = members.length;
-    // the corps that went north: three more, who walk behind the column from the Niemen, turn away north soon after
-    // it (SPLIT), and come back to it at the Berezina (JOIN), out of the north-east
-    crowds.north = crowd(g, S.fig('fusilier'), 3, { tints: TINTS.slice(2) });
-    for (let i = 0; i < 3; i++) members.push({ c: crowds.north, i, name: 'fusilier', north: true });
-    crowds.napoleon = crowd(g, S.fig('napoleon_horse'), 1);
-    const JOIN = kmOf('The Berezina'), SPLIT = CROSS.niemen.km + 7, AWAY = 1.6, BACK = 120;
-    // when each falls: a man of the main army when Minard's number drops below what he stands for (10,000 each);
-    // after the Berezina the main army and the corps of the north count as one. Ney never falls.
-    const dies = members.map((m, k) => k === 0 ? Infinity : m.north ? Infinity : fallsBelow((k + 0.5) * 10000));
-    const after = members.map((m, k) => k).filter(k => members[k].north || (k < MAIN && dies[k] > JOIN));
-    after.forEach((k, r) => { if (k !== 0 && members[k].north) dies[k] = fallsBelow((r + 0.5) * 10000, CROSS.berezina.km + 6); });
-    const ROW = 5.2, COLS = [3, 2, 4, 1, 5, 0, 6];
-    /** Where member k walks in the column when the head is at `head`: its row, and its file across the band. The corps
-        of the north walk as a sixth row till the Berezina, and among the rest after it. */
-    const fileOf = (k, head) => {
-      const m = members[k];
-      if (m.north && head < JOIN) return { row: 5, col: [0, -1, 1][m.i] };
-      const f = m.north ? after.indexOf(k) : k;
-      return { row: Math.floor(f / 7), col: COLS[f % 7] - 3 };
-    };
-    const apartAt = km => Math.max(2.4, Math.min(8, bandHalf(km) * 0.8 / 3));
-    const a = new V(), b = new V();
-    /** The place `side` km to the left of the road at km (its heading in yaw, and how far along in d). */
-    function lateral(km, side, out) {
-      km = Math.max(0, Math.min(END_ROAD, km));
-      S.onRoad(Math.max(0, km - 0.75), a); S.onRoad(Math.min(END_ROAD, km + 0.75), b);
-      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = -(b.z - a.z) / l, nz = (b.x - a.x) / l;
-      S.onRoad(km, a);
-      out.x = a.x + nx * side * U; out.z = a.z + nz * side * U; out.yaw = facing(a, b); out.d = km * U;
-      return out;
-    }
-    /** Where one of the column stands whose own place is km `km` of the road, in file `col` (`side` km off the road):
-        every other file half a row back, so that seen from the side the files do not hide one another; in its lane, and
-        on the bridge's deck (out.y) while it crosses one (CROSS). */
-    function placeAt(km, col, side, out) {
-      const c = crossingNear(km), half = col > -5 && col & 1 ? ROW / 2 : 0;
-      let along = km - half, lift = 0;
-      if (c) {
-        const [c0, c1] = c.close || CLOSE, s = 1 - ss(Math.abs(km - c.km), c0, c1), [lane, idx] = laneOf(col, c.lanes.length);
-        side = lerp(side, c.lanes[lane], s); along = km - half * (1 - s) - idx * STAGGER * s;
-        if (c.deck !== undefined) lift = ss(c.half + 1.2 - Math.abs(along - c.km), 0, 1.5);
+    // ---- who they are: the main army (Ney, the Guard, the line, and the horse), the corps of the north, the garrison
+    // of Vilna, and Napoleon
+    const members = [];
+    const join = (name, group, n, o = {}) => { for (let j = 0; j < n; j++) members.push({ name, group, ...o }); };
+    join('ney', 'main', 1, { ney: true });
+    join('grenadier', 'main', 40, { guard: true });
+    join('fusilier', 'main', 215);
+    join('cuirassier', 'main', 30, { mounted: 'cuirassier_foot' });
+    join('lancer', 'main', 24, { mounted: 'lancer_foot' });
+    join('hussar', 'main', 30, { mounted: 'hussar_foot' });
+    join('fusilier', 'second', 60);
+    join('fusilier', 'third', 22);
+    join('fusilier', 'garrison', 2);
+    join('napoleon_horse', 'nap', 1, { nap: true });
+    const count = {}, slotIn = name => { const i = count[name] || 0; count[name] = i + 1; return i; };
+    members.forEach(m => { m.i = slotIn(m.name); if (m.mounted) { m.fi = slotIn(m.mounted); m.hi = slotIn('horse'); } });
+    const crowds = {};
+    for (const name in count) crowds[name] = crowd(g, S.fig(name), count[name], /^(fusilier|grenadier|.*_foot)$/.test(name) ? { tints: TINTS } : {});
+    members.forEach(m => { m.c = crowds[m.name]; if (m.mounted) m.fc = crowds[m.mounted]; m.size = m.nap ? NAP : m.ney ? NEY : MAN; });
+    const NAPK = members.findIndex(m => m.nap);
+
+    // ---- how long each of the main army lasts: the Guard longest, the line and the horse after it (Minard's count)
+    const main = members.filter(m => m.group === 'main');
+    main.forEach((m, j) => { m.key = m.ney ? -1 : m.guard ? 0.5 * rnd(j, 41) : m.mounted ? 0.18 + 0.82 * rnd(j, 43) : 0.15 + 0.85 * rnd(j, 47); });
+    [...main].sort((a, b) => a.key - b.key).forEach((m, r) => { m.rank = r; });
+    main.forEach(m => { m.dies = m.ney ? Infinity : firstBelow(RK, MEN, (m.rank + 0.5) * 1000); });
+    members[NAPK].dies = Infinity;
+    for (const grp of ['second', 'third', 'garrison']) members.filter(m => m.group === grp).map((m, j) => [m, rnd(j, 50 + grp.length)]).sort((a, b) => a[1] - b[1]).forEach(([m], r) => { m.own = r; });
+
+    // ---- their places in the body: the horse by how long they last, from the middle file out and from the front rank
+    // back; the foot the same, behind; those who join later after those still standing then
+    const byRank = (a, b) => a.rank - b.rank;
+    const van = main.filter(m => m.mounted).sort(byRank), foot = main.filter(m => !m.mounted && !m.ney).sort(byRank);
+    van.forEach((m, o) => { m.block = 'van'; m.order = o; });
+    foot.forEach((m, o) => { m.block = 'foot'; m.order = o; });
+    const inFoot = [...foot], inVan = [...van];
+    const alive = (list, h) => { let n = 0; for (const m of list) if (m.dies > h && (m.joins === undefined || h >= m.joins)) n++; return n; };
+
+    // ---- how deep the horse goes, where Napoleon rides, where the foot begins, how wide it is and where Ney walks, at
+    // each km (eased over the 10 km behind, so that the body closes up as men fall, and does not jump)
+    const T0 = -160, TN = Math.ceil(END_ROAD + 160 - T0);
+    let napT, d0T, neyT, halfT;
+    function tables() {
+      const rows = new Float32Array(TN), centre = new Float32Array(TN), files = new Float32Array(TN);
+      for (let j = 0; j < TN; j++) {
+        const h = T0 + j, nf = alive(inFoot, h);
+        rows[j] = Math.min(CROWS, alive(inVan, h)); centre[j] = Math.min(ROWS, nf); files[j] = Math.ceil(nf / ROWS);
       }
-      lateral(along, side, out);
-      out.y = lift > 0 ? lerp(gy(out.x, out.z), c.deck, lift) : undefined;
-      return out;
+      const avg = a => a.map((_, j) => { let s = 0, n = 0; for (let d = 0; d <= 10; d++) if (j - d >= 0) { s += a[j - d]; n++; } return s / n; });
+      const r = avg(rows), cn = avg(centre), fl = avg(files);
+      napT = r.map(x => x * ROW_C + 2.5 * Math.min(1, x));
+      d0T = napT.map(x => x + 4.5);
+      neyT = d0T.map((x, j) => x + cn[j] * ROW + 1.5);
+      halfT = fl.map(x => Math.max(1, x) * ACROSS / 2);
     }
-    function slot(k, head, out) {
-      const { row, col } = fileOf(k, head), km = Math.max(0, head - row * ROW);
-      return placeAt(km, col, col * apartAt(km), out);
+    const look = (T, h) => { const x = Math.max(0, Math.min(TN - 1.001, h - T0)), j = Math.floor(x); return lerp(T[j], T[j + 1], x - j); };
+    tables();
+
+    // ---- the corps of the north: behind the main army on the road, the second in the middle and the third on its left,
+    // till each comes to where Minard turns it away; then along its own way (S.chart.north) at the army's pace, and
+    // waiting at the end of it; back along the way back, and into the body. They fall as his count of them falls.
+    const corps = {};
+    for (const n of S.chart.north || []) {
+      const out = way(n.out.map(([lo, la_, men, km]) => ({ q: P(lo, la_), men, km })));
+      const pts = n.back.map(([lo, la_, men, km]) => ({ q: P(lo, la_), men, km }));
+      pts.at(-1).km = BACK[n.name];                    // (they come back while the scene there is played)
+      if (n.name === 'third') pts.at(-1).q = lateral(BACK.third - 16, 7, new V());    // (in from the north, beside the road)
+      const c = corps[n.name] = { name: n.name, split: n.split, out, back: way(pts), rows: n.name === 'second' ? 10 : 8 };
+      c.files = Math.ceil(n.out[0][2] / 1000 / c.rows);
     }
-    const napSlot = (head, out) => { const km = Math.max(0, head - 0.4 * ROW); return placeAt(km, -9, -(3.6 * apartAt(km) + 1.5), out); };
-    // the corps of the north on its own way: from where it leaves the road, away north-east; and back to the column
-    // out of the north-east before the Berezina
-    const offN = members.map(() => null), offB = members.map(() => null);
-    function northAway(k, head, out) {
-      const own = head - 5 * ROW;
-      if (own < SPLIT) return slot(k, head, out);
-      const from = offN[k] ||= slot(k, SPLIT + 5 * ROW, {}), d = (own - SPLIT) * AWAY, dir = -1.1;   // (north, a little east of it)
-      out.x = from.x + Math.cos(dir) * d * U; out.z = from.z - Math.sin(dir) * d * U; out.yaw = dir; out.y = undefined; out.far = d;
-      return out;
+    if (corps.third && corps.second) corps.third.side = -(corps.second.files / 2 * ACROSS + 3 + corps.third.files / 2 * ACROSS);
+    for (const c of Object.values(corps)) {
+      c.side ||= 0;
+      c.lead = h => look(neyT, h) + 4;
+      const at = c.split + c.lead(c.split);              // the head's km when they set out on their way
+      c.xs = [0, ...c.out.arc.map(s => at + s), ...c.back.km];
+      c.ys = [c.out.men[0], ...c.out.men, ...c.back.men];
+      c.joins = c.back.km.at(-1);
     }
-    function northBack(k, head, out) {
-      const there = slot(k, head, out), f = ss(head, JOIN - BACK, JOIN);
-      const from = offB[k] ||= (() => { const q = slot(k, JOIN, {}); return { x: q.x + 70 * U, z: q.z - 95 * U }; })();
-      out.yaw = f < 1 ? facing(from, there) : there.yaw;
-      out.x = lerp(from.x, there.x, f); out.z = lerp(from.z, there.z, f);
-      return out;
+    // when each of them falls; who comes back into the body, and where he goes in it
+    const BZ = kmOf('The Berezina');
+    members.forEach(m => {
+      if (!corps[m.group]) return;
+      const c = corps[m.group], own = firstBelow(c.xs, c.ys, (m.own + 0.5) * 1000);
+      if (own < Infinity) { m.dies = own; return; }
+      m.joins = c.joins;
+      // after the Berezina the main army and the second corps are one in Minard's count: those of the second who are
+      // more than he counts there are left on the east bank (the scene there says when they die)
+      if (m.group === 'second') { m.rank = 20 + m.own; m.left = m.rank >= 28; m.dies = m.left ? Infinity : firstBelow(RK, MEN, (m.rank + 0.5) * 1000, BZ + 60); }
+      else { m.rank = 4 + m.own; m.dies = Infinity; }
+    });
+    // the garrison of Vilna: out of the town to meet the army a little beyond Smorgon, where Minard's count rises
+    const JOIN_G = kmOf('Smorgon') + 6, VILNA = kmNear(P(25.28, 54.69), JOIN_G, JOIN_G + 160), START_G = JOIN_G - 2 * (VILNA - JOIN_G);
+    members.filter(m => m.group === 'garrison').forEach(m => { m.rank = 12 + m.own; m.joins = JOIN_G; m.dies = firstBelow(RK, MEN, (m.rank + 0.5) * 1000, JOIN_G + 2); });
+    for (const grp of ['second', 'third']) {
+      const js = members.filter(m => m.group === grp && m.joins !== undefined).sort((a, b) => a.own - b.own);
+      if (!js.length) continue;
+      const n0 = alive(inFoot, js[0].joins);
+      js.forEach((m, j) => { m.order = n0 + j; m.block = 'foot'; inFoot.push(m); });
     }
-    // where those who fall lie: where they were in the column at that km, unless a scene has them fall elsewhere (fellAt)
-    const fellAt = new Map(), downAt = members.map(() => ({ t: null }));
-    const lieOf = (k, out) => {
-      const at = fellAt.get(k);
-      if (at) { out.x = at.x; out.z = at.z; out.yaw = at.yaw; out.y = undefined; return out; }
-      // (a little before or after, and turned every way, so that those who fell at one place do not lie side by side)
-      const { row } = fileOf(k, dies[k]);
-      slot(k, dies[k] + row * ROW + (rnd(k, 13) - 0.5) * 9, out);
-      out.yaw += (rnd(k, 17) - 0.5) * 2.6;
+    { const js = members.filter(m => m.group === 'garrison'), n0 = alive(inVan, JOIN_G);    // (they come from ahead, and fall in at the front)
+      js.forEach((m, j) => { m.order = n0 + j; m.block = 'van'; inVan.push(m); }); }
+    members[NAPK].block = 'nap';
+    // the horses: how many are left at each stop (HORSES); a horse dies with its rider if he falls first
+    const HK = HORSES.map(([s, d]) => kmOf(s) + d), HV = HORSES.map(h => h[2]);
+    members.filter(m => m.mounted).map((m, j) => [m, rnd(j, 61)]).sort((a, b) => a[1] - b[1]).forEach(([m], r) => { m.horseDies = Math.min(m.dies, firstBelow(HK, HV, r + 0.5)); });
+    tables();
+
+    /** Where member m's place in the body is when the head is at h: D km behind the head, `side` km to the right. */
+    function blockAt(m, h, b) {
+      if (m.block === 'van') { const f = Math.floor(m.order / CROWS), r = m.order % CROWS; b.D = (r + stag(f)) * ROW_C; b.side = fileX(f) * ACROSS_C; }
+      else if (m.ney) { b.D = look(neyT, h); b.side = 0; }
+      else if (m.nap) { b.D = look(napT, h); b.side = 0; }
+      else { const f = Math.floor(m.order / ROWS), r = m.order % ROWS; b.D = look(d0T, h) + (r + stag(f)) * ROW; b.side = fileX(f) * ACROSS; }
+      return b;
+    }
+    /** A corps man's place on the road behind the body, and how far along his own way he has come (a). */
+    function corpsRoad(m, h, b) {
+      const c = corps[m.group], f = Math.floor(m.own / c.rows), r = m.own % c.rows, D2 = (r + stag(f)) * ROW;
+      b.D = c.lead(h) + D2; b.side = c.side + fileX(f) * ACROSS; b.file = fileX(f) * ACROSS;
+      b.a = Math.min(h - c.lead(h) - c.split, c.out.len) - D2;
+      return b;
+    }
+    // ---- through a narrow place: each who goes through has a place in its queue (n.q), lanes across and ROW_Q km
+    // between ranks, which he takes as he comes up to it, eased over a stretch as long as he falls back by (so that he
+    // walks on, only slower, while the rear waits); and leaves it again beyond
+    function funnel(k, h, b) {
+      b.lift = 0;
+      for (const n of NARROWS) {
+        const q = n.q.get(k);
+        if (!q) continue;
+        // going in, he falls back over a stretch 1.6 times as long as he falls back by (the rear waits); coming out,
+        // he closes up again over one more than three times as long, so that he is never more than half as fast again
+        // as the column, and does not race past it over the bridge or down the street
+        const E = n.from - 3, X = n.to + 3, aq = h - q.D, dD = Math.abs(q.D - b.D), Lt = Math.max(18, 1.6 * dD), Lo = Math.max(24, 3.2 * dD);
+        if (aq < E - Lt || aq > X + Lo) continue;
+        const s = Math.min(ss(aq, E - Lt, E), 1 - ss(aq, X, X + Lo));
+        b.D = lerp(b.D, q.D, s); b.side = lerp(b.side, q.side, s);
+        const at = h - b.D;
+        for (const d of n.decks) { const l = ss(d.half + 1.2 - Math.abs(at - d.km), 0, 1.5) * s; if (l > b.lift) { b.lift = l; b.deck = d.deck; } }
+        return b;
+      }
+      return b;
+    }
+    const B = {}, tmp = {}, tmp2 = {};
+    const blendTo = (out, q, f) => { out.x = lerp(out.x, q.x, f); out.z = lerp(out.z, q.z, f); out.yaw = turnTo(out.yaw, q.yaw, f); out.y = f > 0.5 ? q.y : out.y; return out; };
+    const onRoad = (k, h, out) => {
+      funnel(k, h, B);
+      const m = members[k];
+      if (m.holdAt !== undefined && h - B.D > m.holdAt) B.D = h - m.holdAt;
+      lateral(h - B.D, B.side, out);
+      out.y = B.lift > 0 ? lerp(gy(out.x, out.z), B.deck, B.lift) : undefined;
       return out;
     };
-    const lent = new Array(members.length).fill(false), w = {}, there = {};
-    let napLent = false, napGone = Infinity, pushed = -Infinity;
-    const PACE = 9, EASE = 10;
-    let was = null, walked = 0;
+    /** Member k's place in the body at h, through any narrow place. */
+    const inBody = (k, h, out) => { blockAt(members[k], h, B); return onRoad(k, h, out); };
+    /** Where a corps man is at h: behind the main army, on his way, waiting at its end, or on the way back. */
+    function corpsAt(m, k, h, out) {
+      const c = corps[m.group];
+      corpsRoad(m, h, B);
+      if (h >= c.back.km[0]) { const b = c.back.sAt(h) - (B.D - c.lead(h)); return b >= 0 ? c.back.at(b, B.file, out) : c.out.at(c.out.len + b, B.file, out); }
+      const a = B.a;
+      if (a >= 25) return c.out.at(a, B.file, out);
+      onRoad(k, h, out);
+      if (a > 0) blendTo(out, c.out.at(a, B.file, tmp), ss(a, 0, 25));
+      return out;
+    }
+    function garrisonAt(m, h, out) {
+      const f = clamp01((h - START_G) / (JOIN_G - START_G));
+      lateral(lerp(VILNA, JOIN_G, f) + m.own * ROW, -2, out); out.yaw += Math.PI;
+      return out;
+    }
+    /** Where member k is when the head is at h (standing, or walking: not where he lies). */
+    function placeOf(k, h, out) {
+      const m = members[k];
+      if (m.joins !== undefined && h < m.joins + 2) {
+        const w = ss(h, m.joins - 16, m.joins + 2);
+        if (m.group === 'garrison') garrisonAt(m, h, out); else corpsAt(m, k, h, out);
+        if (w > 0) blendTo(out, inBody(k, h, tmp2), w);
+        return out;
+      }
+      if (corps[m.group] && m.joins === undefined) return corpsAt(m, k, h, out);
+      return inBody(k, h, out);
+    }
+    // where those who fall lie: where they were at that km, unless a scene has them fall elsewhere (fellAt); a little
+    // before or after, aside, and turned every way, so that those who fell together do not lie in rows
+    const fellAt = new Map(), lies = new Map(), horseLies = new Map();
+    function lieOf(k, out) {
+      let q = lies.get(k);
+      if (!q) {
+        const at = fellAt.get(k);
+        if (at) q = { x: at.x, z: at.z, yaw: at.yaw };
+        else {
+          const m = members[k], p = placeOf(k, m.dies, {}), j = (rnd(k, 13) - 0.5) * 1.3 * U, s = (rnd(k, 23) - 0.5) * 1.1 * U;
+          q = { x: p.x + Math.cos(p.yaw) * j + Math.sin(p.yaw) * s, z: p.z - Math.sin(p.yaw) * j + Math.cos(p.yaw) * s, yaw: p.yaw + (rnd(k, 17) - 0.5) * 2.6 };
+        }
+        lies.set(k, q);
+      }
+      out.x = q.x; out.z = q.z; out.yaw = q.yaw; out.y = undefined;
+      return out;
+    }
+    function horseOf(k, out) {
+      let q = horseLies.get(k);
+      if (!q) {
+        const m = members[k], at = fellAt.get(-1 - k), p = at || placeOf(k, m.horseDies, {});
+        q = { x: p.x, z: p.z, yaw: p.yaw + (at ? 0 : (rnd(k, 19) - 0.5) * 1.2) };
+        horseLies.set(k, q);
+      }
+      out.x = q.x; out.z = q.z; out.yaw = q.yaw;
+      return out;
+    }
+    /** Where member k would stand in the body at h, before any narrow place: {D, side}, or null if he is not on the road. */
+    function wouldStand(m, h) {
+      if (m.group === 'main' || m.nap || (m.joins !== undefined && h >= m.joins - 20)) return blockAt(m, h, {});
+      if (corps[m.group] && m.joins === undefined) { const b = corpsRoad(m, h, {}); return b.a < 0 ? b : null; }
+      return null;
+    }
+    // ---- the queues of the narrow places, once every scene has laid its bridges and streets
+    function queues() {
+      for (const n of NARROWS) {
+        const h = (n.from + n.to) / 2, list = [];
+        n.q.clear();
+        members.forEach((m, k) => {
+          if (m.dies <= n.from - 20) return;
+          const b = wouldStand(m, h);
+          if (b) list.push([k, b.D, Math.abs(b.side), n.last?.(m) ? 1 : 0]);
+        });
+        list.sort((a, b) => a[3] - b[3] || a[1] - b[1] || a[2] - b[2]);
+        const nl = n.lanes.length, ab = n.abreast, W = nl * ab, D0 = list.length ? list[0][1] : 0, firstLast = list.findIndex(e => e[3]);
+        list.forEach(([k, , , l], qi) => {
+          const row = Math.floor(qi / W), cc = qi % W, lane = cc % nl, a = Math.floor(cc / nl);
+          n.q.set(k, { D: D0 + (row + (a & 1) * 0.5) * ROW_Q, side: n.lanes[lane] + (a - (ab - 1) / 2) * PIECE });
+          if (l && n.hold !== undefined) members[k].holdAt = n.hold - (Math.floor((qi - firstLast) / W) + (a & 1) * 0.5) * ROW_Q;
+        });
+      }
+    }
+
+    // ---- the march
+    const lent = new Array(members.length).fill(false), horseLent = new Array(members.length).fill(false), w = {}, there = {}, hq = {};
+    const downT = new Float64Array(members.length).fill(NaN), horseT = new Float64Array(members.length).fill(NaN);
+    const lastX = new Float64Array(members.length).fill(NaN), lastZ = new Float64Array(members.length).fill(NaN);
+    let napGone = Infinity, pushed = -Infinity, was = null;
     const headNow = () => Math.max(S.told(), pushed);
-    return { g, crowds, members, MAIN, JOIN, ROW, dies, slot, napSlot, lateral, lent, lieOf, fellAt, fileOf, headNow,
+    /** How a fall at km `at` is seen when the head is at h: as it happens, if the column has just come there at a walk;
+        else as already done. */
+    const fresh = (h, at, dt, v) => h - at < 4 && dt > 0 && v > 0.2 && v < 40;
+    function march(t, dt, p, time) {
+      const head = headNow(), moved = was === null ? 0 : Math.abs(head - was), v = dt > 0 ? moved / dt : 0, size = MAN * p, cover = S.snow?.() ?? 0;
+      pushed = -Infinity;
+      was = head;
+      members.forEach((m, k) => {
+        // a horse that has died lies where it fell, its rider walking on
+        if (m.mounted) {
+          if (horseLent[k]) horseLent[k] = false;
+          else if (head >= m.horseDies && m.horseDies < m.dies) {
+            if (isNaN(horseT[k])) horseT[k] = fresh(head, m.horseDies, dt, v) ? time : -1e9;
+            const q = horseOf(k, hq);
+            down(crowds.horse, m.hi, q, q.yaw, size, ss(time - horseT[k], 0, 0.9), true);
+            if (m.horseDies < SNOW_KM) under(crowds.horse, m.hi, cover, size);
+          } else { crowds.horse.hide(m.hi); horseT[k] = NaN; }
+        }
+        if (lent[k]) { lent[k] = false; return; }
+        if (m.mounted) { m.c.hide(m.i); m.fc.hide(m.fi); }
+        if (m.nap && head >= napGone) { m.c.hide(m.i); return; }
+        if (m.group === 'garrison' && head < START_G) { m.c.hide(m.i); return; }
+        if (head >= m.dies) {
+          if (isNaN(downT[k])) downT[k] = fresh(head, m.dies, dt, v) ? time : -1e9;
+          const f = ss(time - downT[k], 0, 0.9), q = lieOf(k, w);
+          const both = m.mounted && m.horseDies >= m.dies, c = m.mounted && !both ? m.fc : m.c, i = m.mounted && !both ? m.fi : m.i;
+          down(c, i, q, q.yaw, m.mounted ? size : m.size * p, f, both);         // (a horseman and his horse fall together)
+          if (m.dies < SNOW_KM) under(c, i, cover, size);
+          return;
+        }
+        downT[k] = NaN;
+        placeOf(k, head, w);
+        const d = Math.hypot(w.x - lastX[k], w.z - lastZ[k]) / U;
+        lastX[k] = w.x; lastZ[k] = w.z;
+        const sp = dt > 0 && d < 40 ? d / dt : 0;
+        w.go = sp > 0.3; w.v = Math.min(sp, PACE) * U;
+        if (m.mounted) { const rides = head < m.horseDies; walk(rides ? m.c : m.fc, rides ? m.i : m.fi, w, size, t + k * 0.37, { y: w.y }); }
+        else walk(m.c, m.i, w, m.size * p, t + k * 0.37, { y: w.y });
+      });
+    }
+
+    return { g, crowds, members, NAPK, corps, lateral, placeOf, lieOf, horseOf, fellAt, headNow, march, JOIN_G,
+      /** A place among the horsemen at the head of the body, for words to hang on. */
+      headAt: out => lateral(headNow() - 5, 0, out),
+      /** Member k's place in the body before narrow places, {D, side}. */
+      blockOf: (k, h) => blockAt(members[k], h, {}),
+      /** Half the width of the foot at h. */
+      halfAt: h => look(halfT, h),
+      /** Member k is in the body (on the road with the main army) and standing when the head is at h. */
+      inBody: (k, h) => { const m = members[k]; return !m.nap && m.dies > h && (m.group === 'main' || (m.joins !== undefined && h >= m.joins)); },
+      /** Once all scenes are made: the depths and widths of the body at each km, and the queues of the narrow places. */
+      ready() { tables(); queues(); },
       /** A scene takes the head of the column on to km (a river crossed, a city left): the column walks there, and stays
           till the story's own march passes it. Called every frame the scene wants it. */
       push(km) { pushed = Math.max(pushed, km); S.ahead(km); },
-      /** member k acts in a scene at km `at` (as company.eased in the Cortés story): borrowed while the story is there,
-          eased back into the column over EASE km as it goes on. False when the column has it. */
+      /** Member k acts in a scene at km `at`: borrowed while the story is there, eased back into his place over EASE km
+          as it goes on. False when the column has him. */
       eased(k, at, w) {
         const f = ss(Math.abs(S.told() - at), 0, EASE);
         if (f >= 1) return false;
         lent[k] = true;
         if (f > 0) {
-          const head = headNow();
-          if (head - fileOf(k, head).row * ROW >= dies[k]) lieOf(k, there); else slot(k, head, there);
-          w.d = (w.d || 0) + f * Math.hypot(there.x - w.x, there.z - w.z);
+          const h = headNow();
+          if (h >= members[k].dies) lieOf(k, there); else placeOf(k, h, there);
           w.x = lerp(w.x, there.x, f); w.z = lerp(w.z, there.z, f); w.yaw = turnTo(w.yaw ?? there.yaw, there.yaw, f); w.go = true;
+          if (f > 0.5) w.y = there.y;
         }
         return true;
       },
       lend(k) { lent[k] = true; return members[k]; },
-      lendNapoleon() { napLent = true; },
-      /** From km `km` on Napoleon is no longer with the army (he left it at Smorgon). */
+      /** Member k's horse is drawn by a scene this frame (alive under him, or going down). */
+      lendHorse(k) { horseLent[k] = true; },
+      /** From km `km` on, Napoleon is no longer with the army (he left it at Smorgon). */
       napoleonLeaves(km) { napGone = km; },
-      /** Is member k still standing when the head is at km `head`? */
-      standing: (k, head) => head - fileOf(k, head).row * ROW < dies[k] && (!members[k].north || head >= JOIN),
-      march(t, dt, p, time) {
-        const head = headNow(), moved = was === null ? 0 : Math.abs(head - was), v = dt > 0 ? moved / dt : 0, size = F * p;
-        pushed = -Infinity;
-        was = head;
-        walked += Math.min(moved, PACE * Math.max(dt, 0));
-        members.forEach((m, k) => {
-          if (lent[k]) { lent[k] = false; return; }
-          if (m.north && head < JOIN) {
-            // (away in the north between: the band shows them)
-            if (head - 5 * ROW < SPLIT + 90 / AWAY) northAway(k, head, w);
-            else if (head > JOIN - BACK) northBack(k, head, w);
-            else { m.c.hide(m.i); return; }
-            if (w.far > 90) { m.c.hide(m.i); return; }
-            w.go = v > 0.5; w.v = Math.min(v * (w.far !== undefined ? AWAY : 1), PACE) * U; w.d = walked * U; w.far = undefined;
-            walk(m.c, m.i, w, size, t + k * 0.37, { y: w.y });
-            return;
-          }
-          const { row } = fileOf(k, head), own = head - row * ROW;
-          if (own >= dies[k]) {
-            // fallen: it goes down where it was as the column passes, and lies there after
-            const d = downAt[k];
-            if (d.t === null) d.t = own - dies[k] > 4 || !(dt > 0) ? -1e9 : time;
-            lieOf(k, w);
-            down(m.c, m.i, w, w.yaw, size, ss(time - d.t, 0, 0.9), m.mounted);
-            return;
-          }
-          downAt[k].t = null;
-          slot(k, head, w);
-          w.go = v > 0.5; w.v = Math.min(v, PACE) * U; w.near = F; w.d = walked * U;
-          walk(m.c, m.i, w, size, t + k * 0.37, { y: w.y });
-        });
-        const n = crowds.napoleon;
-        if (napLent) napLent = false;
-        else if (head >= napGone) n.hide(0);
-        else { napSlot(head, w); w.go = v > 0.5; w.v = Math.min(v, PACE) * U; w.d = walked * U; walk(n, 0, w, size, t, { y: w.y }); }
-      } };
+      /** Draw member k where a scene has him: walking (w from along), or o.down 0..1 going down; mounted while his horse
+          lives (o.rides to say otherwise), and the figure he is not hidden. */
+      act(k, w, t, o = {}) {
+        const m = members[k];
+        let c = m.c, i = m.i, mounted = false;
+        if (m.mounted) {
+          const rides = o.rides ?? headNow() < m.horseDies;
+          (rides ? m.fc : m.c).hide(rides ? m.fi : m.i);
+          if (!rides) { c = m.fc; i = m.fi; } else mounted = true;
+        }
+        const size = o.size ?? m.size;           // (o.size: smaller as a scene leaves the stage with him)
+        if (o.down !== undefined) down(c, i, w, w.yaw, size, o.down, mounted && !o.afoot);
+        else if (o.fight) fight(c, i, w, w.yaw, size, o.fight[0], o.fight[1], 1, { thrust: true });
+        else walk(c, i, w, size, t + k * 0.37, o);
+      },
+      /** Member k's horse, when a scene kills it: where it lies, and how far down it is (f 0..1). */
+      horseDown(k, q, yaw, f) { const m = members[k]; fellAt.set(-1 - k, { x: q.x, z: q.z, yaw }); down(crowds.horse, m.hi, q, yaw, MAN, f, true); },
+    };
   })();
+
+  // ---- the Russians who fall: each scene draws its own while it is on stage; after it, they lie where they fell, drawn
+  // with the army (so that the field of Borodino is still strewn when the army comes back by it)
+  const graves = [];
+  // (where and how the scene laid him down, to the metre: the grave takes him over from the scene without a stir)
+  const grave = (sc, name, q, yaw, mounted = false) => { graves.push({ sc, name, q: near(q, 0, 0), yaw, mounted }); };
+  /** Once everyone's fall is known: no house or tree stands where a man or a horse lies (the town gives up that lot).
+      Those who fall in a town fall in its streets and yards. */
+  function clearTheDead() {
+    const lying = [];                                 // (where each falls, as lieOf and horseOf will have it, give or take a km)
+    army.members.forEach((m, k) => {
+      if (m.dies < END_ROAD + 1) lying.push(army.fellAt.get(k) || army.placeOf(k, m.dies, {}));
+      if (m.mounted && m.horseDies < m.dies) lying.push(army.fellAt.get(-1 - k) || army.placeOf(k, m.horseDies, {}));
+    });
+    graves.forEach(d => lying.push(d.q));
+    let gone = 0;
+    for (const lots of TOWNS) for (const h of lots) {
+      const r = 0.62 * h.size + 1.5 * U;
+      if (lying.some(d => d && Math.abs(d.x - h.x) < r && Math.abs(d.z - h.z) < r && Math.hypot(d.x - h.x, d.z - h.z) < r)) { h.gone = true; gone++; }
+    }
+    clearTheDead.gone = gone;
+    clearTheDead.of = TOWNS.reduce((a, l) => a + l.length, 0);
+  }
+  function buryReady() {
+    const count = {};
+    graves.forEach(d => { d.i = count[d.name] || 0; count[d.name] = d.i + 1; });
+    const cs = {};
+    for (const n in count) cs[n] = crowd(army.g, S.fig(n), count[n], n === 'russian' ? { tints: GREENS } : {});
+    graves.forEach(d => { d.c = cs[d.name]; });
+  }
+  /** p: how far the army is on stage (it leaves before the closing view, and they with it). */
+  function buryDraw(p = 1) {
+    const told = S.told(), cover = S.snow?.() ?? 0;
+    for (const d of graves) {
+      if (d.sc.group.visible || told < d.sc.group.userData.km) { d.c.hide(d.i); continue; }
+      down(d.c, d.i, d.q, d.yaw, MAN * p, 1, d.mounted);
+      if (d.sc.group.userData.km < SNOW_KM) under(d.c, d.i, cover, MAN * p);
+    }
+  }
+
   /** A scene in which the army acts: its figures count as the scene's own where the page keeps words clear of the
       action, and when the page runs through the scene unseen, the column stands with it. */
   const withArmy = sc => {
@@ -377,59 +729,74 @@ export function makeScenes(S) {
     sc.update = function (a) { act.call(this, a); if (a.dry) army.march(0, 0, a.p, a.time); };
     return sc;
   };
-  const LEAVE = 3;
+  // a scene's clock runs on LEAVE s for each km the reader goes on beyond its stop, but never more than HURRY s faster
+  // than the clock itself each second (the march leaves a stop at a walk, and what was going on there does not race)
+  const LEAVE = 2, HURRY = 2, hurry = new Map();
   /** A scene's clock, run on faster once the reader goes on from its stop, so that what it was doing is done. */
-  const hurried = (t, at) => t + LEAVE * Math.max(0, S.told() - at);
+  const hurried = (t, at) => {
+    const want = LEAVE * Math.max(0, S.told() - at);
+    if (S.dry()) return t + want;
+    const now = performance.now() / 1000, h = hurry.get(at) || { x: want, at: now };
+    h.x += THREE.MathUtils.clamp(want - h.x, -HURRY * (now - h.at), HURRY * (now - h.at)); h.at = now;
+    hurry.set(at, h);
+    return t + h.x;
+  };
   /** A scene's push of the column (army.push), `adv` km beyond the stop at km `at`: undone as the reader scrolls back
-      before the stop, so that the column walks back to where the story is (and is not held at the stop till the scene
-      leaves, then thrown back). */
+      before the stop, so that the column walks back to where the story is. */
   const pushFrom = (at, adv, local) => { if (adv > 0) army.push(lerp(S.told(), at + adv, clamp01(1 + local / 0.25))); };
-  /** Member k of the army in a stop's scene at km `at`: from its place in the column along `marks`, then eased back. */
+  const M = army.members;
+  /** Those in the body standing when the head is at `at`, who pass `keep`. */
+  const standing = (at, keep = () => true) => M.map((m, k) => army.inBody(k, at) && keep(m, k) ? k : -1).filter(k => k >= 0);
+  /** Those of the body who fall between km a and b (as Minard counts), the soonest to fall first. */
+  const fallingIn = (a, b) => M.map((m, k) => k).filter(k => army.inBody(k, a) && M[k].dies < b).sort((x, y) => M[y].rank - M[x].rank);
+  const isFoot = m => m.group === 'main' && !m.mounted && !m.ney && !m.nap;
+  /** Member k of the army in a scene at km `at`: from his place in the body along `marks`, eased back after. */
   function acts(k, at, marks, t, w) {
-    along([[0, army.slot(k, at, {})], ...marks], t, w);
+    along([[0, army.placeOf(k, at, {})], ...marks], t, w);
     return army.eased(k, at, w);
   }
-  const homeOf = (k, at, out = {}) => army.slot(k, at, out);
-  /** Those of the army still standing when the head is at `at`, of the kinds named (all, without names). */
-  const standing = (at, ...names) => army.members.map((m, k) => (!names.length || names.includes(m.name)) && army.standing(k, at) ? k : -1).filter(k => k >= 0);
-  /** Napoleon in a scene at km `at`: along marks from his place beside the column, eased back to it as the story goes on.
-      Returns where he is (w), or null when the column has him. */
-  function napoleonAt(at, marks, t, w) {
-    along([[0, army.napSlot(at, {})], ...marks], t, w);
-    const f = ss(Math.abs(S.told() - at), 0, 10);
-    if (f >= 1) return null;
-    army.lendNapoleon();
-    if (f > 0) { const q = army.napSlot(army.headNow(), {}); w.x = lerp(w.x, q.x, f); w.z = lerp(w.z, q.z, f); w.yaw = turnTo(w.yaw, q.yaw, f); w.go = true; }
-    return w;
-  }
-  /** One lent to a scene at `spot` walks back into the column between t0 and t1, to where its place there is then. */
+  /** One lent to a scene at `spot` walks back to his place in the body between t0 and t1. */
   function rejoin(k, spot, t0, t1, t, w) {
-    const q = army.slot(k, army.headNow(), {}), f = ss(t, t0, t1);
+    const q = army.placeOf(k, army.headNow(), {}), f = ss(t, t0, t1);
     w.x = lerp(spot.x, q.x, f); w.z = lerp(spot.z, q.z, f); w.go = f > 0 && f < 1; w.v = 6 * U;
     w.yaw = w.go ? facing(spot, q) : f >= 1 ? q.yaw : w.yaw;
+    w.y = f >= 1 ? q.y : undefined;
     return w;
   }
-  /** The bridges of a crossing (c from CROSS), one to a lane: `bays` bays of `kind` (pontoon or trestle) across the
-      river, level at the height of the higher bank. Sets c.deck and c.half: the height of the decks, and how far either
-      side of the crossing they reach along the road (km). Returns put(p, built, o): built 0..1 lays them bay by bay,
-      rising from the water; o.burn 0..1 blackens them, o.sink 0..1 lets them down into the river. put.bays lists them. */
-  function bridges(g, c, kind, o = {}) {
-    const n = o.bays ?? 2, half = n * BAY / 2, size = BAY * U, sink = kind === 'trestle' ? 0.20 : 0.03, top = kind === 'trestle' ? 0.364 : 0.097;
-    const ends = c.lanes.flatMap(l => [army.lateral(c.km - half, l, {}), army.lateral(c.km + half, l, {})]);
+  /** Out of the body to the side (sign 1 right, -1 left of the road): the place beside member k's own, clear of the body. */
+  const aside = (k, at, sign, more = 3) => { const q = army.placeOf(k, at, {}); return army.lateral(q.d / U, sign * (army.halfAt(at) + more), {}); };
+  /** Spread `fallers` (members) evenly among the places of `all`: the place of each member of `all`. */
+  function spread(all, fallers) {
+    const n = all.length, f = fallers.length, at = fallers.map((k, i) => Math.round((i + 0.5) * n / Math.max(1, f) - 0.5));
+    const taken = new Set(at), out = new Map(), others = all.filter(k => !fallers.includes(k));
+    fallers.forEach((k, i) => out.set(k, at[i]));
+    let j = 0;
+    for (const k of others) { while (taken.has(j)) j++; out.set(k, j++); }
+    return out;
+  }
+  /** Bridges over a river where narrows n crosses it at km: one to a lane, each n.abreast pieces wide, `bays` bays of
+      `kind` (pontoon or trestle), level at the height of the higher bank. Returns put(p, o): o.burn 0..1 blackens them,
+      o.sinkBy 0..1 lets them down into the river. put.bays lists them. */
+  function bridges(g, n, km, kind, bays) {
+    const half = bays * BAY / 2, size = BAY * U, sink = kind === 'trestle' ? 0.20 : 0.03, top = kind === 'trestle' ? 0.364 : 0.097;
+    const offs = n.lanes.flatMap(l => Array.from({ length: n.abreast }, (_, a) => l + (a - (n.abreast - 1) / 2) * PIECE));
+    const ends = offs.flatMap(l => [lateral(km - half, l, {}), lateral(km + half, l, {})]);
     const level = Math.max(...ends.map(q => gy(q.x, q.z)));
-    c.half = half; c.deck = level + (top - sink) * size;
-    const bays = c.lanes.flatMap((l, li) => Array.from({ length: n }, (_, j) => { const q = army.lateral(c.km - half + (j + 0.5) * BAY, l, {}); return { x: q.x, z: q.z, yaw: q.yaw, lane: li }; }));
-    const pieces = crowd(g, S.fig(kind), bays.length);
-    const put = (p, built = 1, { burn = 0, sinkBy = 0 } = {}) => bays.forEach((q, i) => {
-      const rise = clamp01(built * bays.length - i);
-      if (rise <= 0) { pieces.hide(i); return; }
-      pieces.put(i, q.x, level - sink * size - (1 - sm(rise)) * 0.5 * size - sinkBy * 0.32 * size, q.z, q.yaw, size * p, 0, 0.12 * sinkBy * (i % 2 ? 1 : -1));
+    n.decks.push({ km, half, deck: level + (top - sink) * size });
+    n.from = Math.min(n.from ?? Infinity, km - half); n.to = Math.max(n.to ?? -Infinity, km + half);
+    const list = offs.flatMap((l, li) => Array.from({ length: bays }, (_, j) => { const q = lateral(km - half + (j + 0.5) * BAY, l, {}); return { x: q.x, z: q.z, yaw: q.yaw, lane: li }; }));
+    const pieces = crowd(g, S.fig(kind), list.length);
+    const put = (p, { burn = 0, sinkBy = 0 } = {}) => list.forEach((q, i) => {
+      pieces.put(i, q.x, level - sink * size - sinkBy * 0.32 * size, q.z, q.yaw, size * p, 0, 0.12 * sinkBy * (i % 2 ? 1 : -1));
       const k = 1 - 0.55 * burn; pieces.tint(i, k, k * 0.97, k * 0.94);
     });
-    put.bays = bays;
-    put.size = size;
+    put.bays = list;
     return put;
   }
+  /** For a town's o.clear: the street of narrows n, `more` km wider than its lanes. */
+  const street = (n, more = 2.2) => roadSide(n.from - 6, n.to + 6, laneHalf(n) + more);
+  /** For a town's o.clear: where the body passes at km from..to, `far` km either side of the road. */
+  const bodyClear = (from, to, far) => roadSide(from, to, far);
 
   // ==================================================================== the scenes
 
@@ -444,535 +811,724 @@ export function makeScenes(S) {
       } }));
   }
 
-  // ---- I. The Niemen. The eye looks west over the river at Ponemon, above Kovno, the army on the left bank to the
-  // left. Three bridges of boats lie across the river (it runs up the picture), and the column crosses them, from left
-  // to right, closing up into three lanes; on the far bank it opens out again and goes on, to the right and towards the
-  // eye. The three at the back are the corps of the north: over the river they turn away to the right. Cossacks on the
-  // far bank watch, and ride off east.
+  // ---- I. The Niemen. The eye looks north-west over the river at Ponemon, above Kovno. Three bridges of boats lie across
+  // it; the body comes up from the left, closes up into lanes, crosses, and opens out again on the far bank. The two
+  // corps of the north follow it over.
   {
-    const g = S.group(), AT = kmOf('The Niemen'), c = CROSS.niemen, { on, rf, RIGHT } = sight('The Niemen');
-    const T_CROSS = 1.2, T_NORTH = 11, T_RUSS = 16, PUSH = 42, PUSH_S = 16;
-    ribbon(g, NIEMEN, WATER);
-    const lay = bridges(g, c, 'pontoon');
-    const cossacks = crowd(g, S.fig('cossack'), 3), dirt = crowd(g, K.puff([0.62, 0.56, 0.46], 2), 15, { cast: false });
-    const COSS = [on(38, -4), on(42, 1), on(40, 6)], OFF = [on(80, -40), on(84, -34), on(82, -28)];
-    const w = {}, bridgeAt = new V(), northAt = new V(), cossAt = new V();
-    add(withArmy({ key: keyOf('The Niemen'), centre: on(0, 0), radius: 0.06, group: g, rest: 12, focus: new V(),
-      update({ t, local, p, time }) {
-        const tt = hurried(t, AT), adv = PUSH * ss(tt, T_CROSS, T_CROSS + PUSH_S);
-        pushFrom(AT, adv, local);
+    const g = S.group(), AT = kmOf('The Niemen'), X = crossKm(NIEMEN, AT + 24);
+    const T_CROSS = 1.0, PUSH = X + 40 - AT, PUSH_S = 24, T_ARMY = 5, T_NORTH = 11;
+    const n = narrows({ lanes: [-4.6, 0, 4.6], abreast: 3 });
+    ribbon(g, NIEMEN, WATER, { near: [roadAt(X), 16] });
+    const lay = bridges(g, n, X, 'pontoon', 3);
+    const bridgeAt = new V(), armyAt = new V(), northAt = new V();
+    const GUARD = M.findIndex(m => m.guard), SECOND = M.findIndex(m => m.group === 'second' && m.own === 0);
+    add(withArmy({ key: keyOf('The Niemen'), centre: roadAt(X), radius: 0.06, group: g, rest: 16, focus: new V(),
+      update({ t, local, p }) {
+        const tt = hurried(t, AT);
+        pushFrom(AT, PUSH * ss(tt, T_CROSS, T_CROSS + PUSH_S), local);
         lay(p);
-        above(bridgeAt, army.lateral(c.km, 0, {}), 1.3 * F);
-        // (the corps of the north, where they are: for the line about them)
-        const nq = army.slot(army.members.length - 2, army.headNow(), {});
-        above(northAt, army.headNow() - 5 * army.ROW > c.km + 7 ? { x: nq.x, z: nq.z } : on(30, 30), 1.3 * F);
-        // the Cossacks watch from the far bank, and ride off east
-        COSS.forEach((q, k) => {
-          along([[0, q], [T_RUSS + 0.8 + 0.4 * k, q], [T_RUSS + 6 + 0.4 * k, OFF[k]]], tt, w);
-          if (!w.go && tt < T_RUSS) w.yaw = facing(q, bridgeAt);
-          walk(cossacks, k, w, F * p, t + k, { turn: 1 });
-          dust(dirt, 5 * k, 5, w, time, 1.8 * U * p);
-        });
-        above(cossAt, COSS[1], 1.3 * F);
+        above(bridgeAt, lateral(X, 0, {}), 1.6 * MAN);
+        above(armyAt, army.placeOf(GUARD, army.headNow(), {}), 1.6 * MAN);
+        above(northAt, army.placeOf(SECOND, army.headNow(), {}), 1.6 * MAN);
         this.focus.copy(bridgeAt);
-        tell(this, t, local, [[0, bridgeAt, 'n'], [T_NORTH, northAt, 'ne'], [T_RUSS, cossAt, 'n']]);
+        tell(this, t, local, [[0, bridgeAt, 'n'], [T_ARMY, armyAt, 'n'], [T_NORTH, northAt, 'n']]);
       } }));
   }
 
-  // ---- II. Vitebsk. The eye looks north: the column comes in from the left, along the road it has strewn with its dead
-  // horses, and halts before the town. Across the valley, on the right, the Russian camp: tents, fires, the army drawn
-  // up facing the French. Then the Russians turn and march away east, out of the picture, and their fires burn on.
+  // ---- II. Vitebsk. The eye looks north: the body comes in from the left along the road, strewn behind it with the
+  // horses that have died, and halts before the town, which lies on the Dvina. At the front of the column four more
+  // horses drop dead, and their riders get down and go on foot (they are the next four that Minard's count of the horses
+  // loses). Beyond the town to the right, clear of it, the Russian camp: tents, fires, the army drawn up facing the
+  // French. In the night the Russians turn and march away east, out of the picture, and their fires burn on.
   {
-    const g = S.group(), AT = kmOf('Vitebsk'), { on, RIGHT, LEFT } = sight('Vitebsk');
-    const T_GO = 6, T_HERE = 13;
-    const tents = crowd(g, S.fig('tent'), 5), logsC = crowd(g, K.logs(), 3), flames = crowd(g, K.flame(), 3, { cast: false });
-    const puffs = crowd(g, K.puff([0.56, 0.54, 0.52], 1), 30, { cast: false }), horses = crowd(g, S.fig('horse'), 4);
-    const russians = crowd(g, S.fig('russian'), 6, { tints: GREENS });
-    const TENTS = [on(20, 24), on(27, 27), on(34, 23), on(24, 31), on(31, 33)], FIRES = [on(22, 18), on(30, 19), on(37, 28)];
-    const LINE = rank(on(28, 12), LEFT, 6, 3.4), OFF = LINE.map((q, k) => on(90 + 3 * k, 6 + 2 * k));
-    const DEAD = [[AT - 26, 9, 0.4], [AT - 33, -11, 2.2], [AT - 44, 12, 1.1], [AT - 52, -9, 2.9]].map(([km, side, yaw]) => { const q = army.lateral(km, side, {}); return { x: q.x, z: q.z, yaw: q.yaw + yaw }; });
-    const w = {}, deadAt = new V(), campAt = new V(), headAt = new V();
-    add(withArmy({ key: keyOf('Vitebsk'), centre: on(0, 4), radius: 0.06, group: g, rest: 9, focus: new V(),
+    const g = S.group(), AT = kmOf('Vitebsk'), TOWN = P(30.215, 55.19), CAMP = P(30.80, 55.17);
+    const T_RUSS = 6, T_GO = 9, T_COUNT = 14, N = 80;
+    const n = narrows({ from: AT + 5, to: kmNear(TOWN, AT, AT + 60) + 14 });
+    ribbon(g, DVINA, WATER * 0.6, { near: [P(30.30, 55.22), 21] });         // (through the town, and away north-east: not under the column)
+    const homes = town(g, { at: TOWN, r: 21, pitch: 2.9, yaw: 0.2, seed: 21, trees: 0.1,
+      kinds: [['izba', 0.42, 5], ['town_house', 0.45, 3], ['church', 0.52, 0.8]], clear: [...street(n), ...riverSide(DVINA, WATER * 0.6 + 1.6)] });
+    const tents = crowd(g, S.fig('tent'), 8), logsC = crowd(g, K.logs(), 6), flames = crowd(g, K.flame(), 6, { cast: false });
+    const puffs = crowd(g, K.puff([0.56, 0.54, 0.52], 1), 60, { cast: false }), russians = crowd(g, S.fig('russian'), N, { tints: GREENS });
+    const LINE = ranks(near(CAMP, -4, 0), WEST, N, 8, 1.6, 1.6), OFF = LINE.map((q, k) => near(q, 100 + 3 * (k % 8), -8));
+    const TENTS = ranks(near(CAMP, 8, 0), WEST, 8, 2, 7, 6), FIRES = ranks(near(CAMP, 2, 0), WEST, 6, 1, 6, 0);
+    const w = {}, horseAt = new V(), campAt = new V(), bodyAt = new V();
+    // the four horses that drop here: the next to die after the stop, of riders who live on. They lead the column, a
+    // little ahead of it on the road, and fall there; their riders walk back into it
+    const DROP = M.map((m, k) => k).filter(k => M[k].mounted && M[k].horseDies > AT && M[k].horseDies < M[k].dies && M[k].horseDies < kmOf('Smolensk'))
+      .sort((a, b) => M[a].horseDies - M[b].horseDies).slice(0, 4);
+    const T_DROP = [1.0, 1.9, 2.6, 3.4], T_BACK = 6, hw = {};
+    const LEAD = DROP.map((k, j) => { const q = lateral(AT + 3 + 1.6 * (j % 2), (j - 1.5) * 2.5, {}); return { x: q.x, z: q.z, y: q.y, yaw: q.yaw }; });
+    DROP.forEach((k, j) => { M[k].horseDies = AT; army.fellAt.set(-1 - k, { x: LEAD[j].x, z: LEAD[j].z, yaw: LEAD[j].yaw + (rnd(k, 19) - 0.5) * 1.2 }); });
+    const GUARD = M.findIndex(m => m.guard);
+    add(withArmy({ key: keyOf('Vitebsk'), centre: TOWN, radius: 0.06, group: g, rest: 12, focus: new V(),
       update({ t, local, p, time }) {
-        const s = F * p;
-        TENTS.forEach((q, k) => tents.put(k, q.x, q.y, q.z, LEFT + 0.3 * k, 0.9 * s));
-        FIRES.forEach((q, k) => { campfire(logsC, flames, k, q, s, time); plume(puffs, 10 * k, 10, q.x, q.y + 0.3 * s, q.z, time, { rise: 22 * U, size: 1.2 * U, seed: k * 0.3 }); });
-        DEAD.forEach((q, k) => horses.put(k, q.x, gy(q.x, q.z) + 0.13 * s, q.z, q.yaw, s, 0, -1.45));
-        above(deadAt, DEAD[0], 0.6 * F);
-        // the Russian line, facing the French; in the night it turns and marches away east
-        const tm = hurried(t, AT);
-        LINE.forEach((q, k) => {
-          along([[0, q], [T_GO + 0.5 + 0.3 * k, q], [T_GO + 7.5 + 0.3 * k, OFF[k]]], tm, w);
-          walk(russians, k, w, s, t + k, { yaw: w.go ? undefined : tm < T_GO ? LEFT : RIGHT, turn: 1 });
+        const s = MAN * p, tm = hurried(t, AT);
+        homes(p);
+        TENTS.forEach((q, k) => tents.put(k, q.x, q.y, q.z, WEST + 0.3 * k, 0.8 * F * p));
+        FIRES.forEach((q, k) => { campfire(logsC, flames, k, q, 0.7 * F * p, time); plume(puffs, 10 * k, 10, q.x, q.y + 0.3 * s, q.z, time, { rise: 22 * U, size: 1.2 * U, seed: k * 0.3 }); });
+        // the horses drop under their riders, who get down and stand by them; they walk on with the column on foot
+        DROP.forEach((k, j) => {
+          const q = army.horseOf(k, {}), th = T_DROP[j], m = M[k], lead = LEAD[j];
+          if (j === 0) above(horseAt, q, 0.8 * MAN);
+          if (S.told() < AT - EASE) return;                    // (till the story is near, the column has him)
+          army.lendHorse(k);
+          if (tm < th) {
+            army.crowds.horse.hide(m.hi);
+            hw.x = lead.x; hw.z = lead.z; hw.yaw = lead.yaw; hw.go = false; hw.y = undefined;
+            if (army.eased(k, AT, hw)) army.act(k, hw, t, { rides: true });
+            return;
+          }
+          army.horseDown(k, q, q.yaw, ss(tm, th, th + 0.9));
+          const off = step(q, q.yaw - Math.PI / 2, 1.8);
+          along([[th, lead], [th + 0.5, lead], [th + 1.4, off]], tm, hw);
+          hw.yaw = hw.go ? facing(lead, off) : q.yaw;
+          if (tm > T_BACK + 0.3 * j) rejoin(k, off, T_BACK + 0.3 * j, T_BACK + 2.5 + 0.3 * j, tm, hw);
+          if (army.eased(k, AT, hw)) army.act(k, hw, t, { rides: false });
         });
-        above(campAt, LINE[2], 1.3 * F);
-        above(headAt, army.slot(0, AT, {}), 1.3 * F);
-        this.focus.copy(on(10, 8));
-        tell(this, t, local, [[0, deadAt, 'n'], [T_GO, campAt, 'n'], [T_HERE, headAt, 'n']]);
+        if (!DROP.length) above(horseAt, lateral(AT - 30, 0, {}), MAN);
+        // the Russian line, facing the French; in the night it turns and marches away east
+        LINE.forEach((q, k) => {
+          const go = T_GO + 0.06 * k;
+          along([[0, q], [go, q], [go + 16, OFF[k]]], tm, w);                // (a hundred km in sixteen seconds: a march, as the French walk)
+          walk(russians, k, w, s, t + k * 0.3, { yaw: w.go ? undefined : tm < T_GO ? WEST : EAST, turn: 1 });
+        });
+        above(campAt, LINE[36], 1.5 * MAN);
+        above(bodyAt, army.placeOf(GUARD, army.headNow(), {}), 1.6 * MAN);
+        this.focus.copy(TOWN);
+        tell(this, t, local, [[0, horseAt, 's'], [T_RUSS, campAt, 'n'], [T_COUNT, bodyAt, 's']]);
       } }));
   }
 
-  // ---- III. Smolensk. The eye looks north over the city, the Dnieper beyond it. The column comes up the left bank
-  // from the left and halts before the city's west gate; the Russians hold the wall. The French attack across the
-  // picture, left to right, and fire on the wall; the city burns. The Russians leave it along its main street, which
-  // runs on to the bridges, cross the river and march away east; the French march in at the gate. The wall goes round
-  // the city from the west by the south, and the city lies open to the river, its houses back from the bank, so that
-  // the eye sees the bridges over them.
+  // ---- III. Smolensk. The eye looks north over the walled city, the Dnieper beyond it. The body comes up from the left
+  // and halts on the road short of the city's west gate; the Russians hold the wall. Thirty of the French go out to the
+  // right, up to the wall by the gate, and fire on it; ten of them fall, and ten of the Russians on the wall. The city
+  // burns. The Russians come down off the wall and go along the lane inside it to the gate, then along the main street,
+  // which runs on to the bridge, cross the river and march away east;
+  // the French go back into the body, and it marches in at the gate and over the bridge.
   {
-    const g = S.group(), AT = kmOf('Smolensk'), c = CROSS.dnieper, { on, rf, RIGHT, LEFT } = sight('Smolensk');
-    const minster = crowd(g, S.fig('cathedral'));
-    const T_FIGHT = 5.5, T_BURN = 8, T_LEAVE = 12.5, T_IN = 19, R = 15, GATE = 0.35, STREET = 7.5;
-    ribbon(g, DNIEPER, WATER);
-    const lay = bridges(g, c, 'pontoon');
-    // the city: south of the river, the road through its north part; the wall, an arc about it from the north-west round
-    // by the south to the north-east, with a gate where the road comes in
-    const [xr, xf] = rf(army.lateral(c.km, 0, {})), CITY = on(xr - 6, xf - 19), [cr, cf] = rf(CITY);
-    let gate = 0, gateKm = AT;
-    for (let k = AT; k < c.km; k += 0.25) { const q = roadAt(k); if (Math.hypot(q.x - CITY.x, q.z - CITY.z) < R * U) { const [r, f] = rf(q); gate = Math.atan2(f - cf, r - cr); gateKm = k; break; } }
-    const gN = gate < 0 ? gate + TAU : gate, arcs = [[Math.PI * 0.75, gN - GATE], [gN + GATE, Math.PI * 2.25]].filter(([a, b]) => b - a > 0.2);
-    const segs = [];
-    for (const [a, b] of arcs) {
-      const n = Math.max(1, Math.round(R * (b - a) / 6.5));
-      for (let j = 0; j < n; j++) segs.push([a + (b - a) * j / n, a + (b - a) * (j + 1) / n]);
+    const g = S.group(), AT = kmOf('Smolensk'), X = crossKm(DNIEPER, AT + 34), CITY = P(32.02, 54.695), R = 18, GATE = 0.2;
+    const T_UP = 0.4, T_FIGHT = 7.5, T_BURN = 10.5, T_LEAVE = 14.5, T_IN = 21.5, NR = 30;
+    ribbon(g, DNIEPER, WATER, { near: [P(32.22, 54.76), 21] });               // (past the city and away east: not beside the road the body comes by)
+    const dz = DNIEPER.map(([lo, la_]) => P(lo, la_)), riverZ = x => { for (let i = 0; i < dz.length - 1; i++) if (x >= dz[i].x && x <= dz[i + 1].x) return lerp(dz[i].z, dz[i + 1].z, (x - dz[i].x) / (dz[i + 1].x - dz[i].x)); return dz[0].z; };
+    const south = (q, more) => q.z > riverZ(q.x) + (WATER + more) * U;                   // (south of the river, by `more` km from the water)
+    const ring = th => near(CITY, R * Math.cos(th), -R * Math.sin(th)), inner = th => near(CITY, (R - 1.8) * Math.cos(th), -(R - 1.8) * Math.sin(th));
+    let gateKm = AT, gate = 0;
+    for (let k = AT; k < X; k += 0.25) { const q = roadAt(k); if (Math.hypot(q.x - CITY.x, q.z - CITY.z) < R * U) { gateKm = k; gate = Math.atan2(-(q.z - CITY.z), q.x - CITY.x); break; } }
+    const n = narrows({ from: gateKm });
+    const lay = bridges(g, n, X, 'trestle', 3);
+    // the wall: an arc about the city south of the river, with a gate where the road comes in
+    const segs = [], SEG = 34;
+    for (let j = 0; j < SEG; j++) {
+      const a = gate + GATE + (TAU - 2 * GATE) * j / SEG, b = gate + GATE + (TAU - 2 * GATE) * (j + 1) / SEG;
+      if (south(ring(a), 1.2) && south(ring(b), 1.2)) segs.push([a, b]);
     }
-    const ring = th => on(cr + R * Math.cos(th), cf + R * Math.sin(th));
-    const MINSTER = on(cr + 4, cf - 5.5);
-    const wallC = crowd(g, S.fig('kremlin_wall'), segs.length), towers = crowd(g, S.fig('kremlin_tower'), segs.length + arcs.length);
-    // the houses: inside a street that runs round within the wall, back from the main street, and clear of the bank
-    const homes = town(g, { at: CITY, r: (R - 3) / 1.2, pitch: 2.8, yaw: 0.2, seed: 5, trees: 0.1,
-      kinds: [['izba', 0.41, 5], ['town_house', 0.43, 1.5], ['church', 0.5, 0.6]], clear: [...roadSide(gateKm - 6, c.km, STREET), [MINSTER, 4.2]],
-      keep: q => Math.hypot(q.x - CITY.x, q.z - CITY.z) < (R - 3) * U && rf(q)[1] < xf - 6 });
-    // the Russians on the wall about the gate, and their way out: round the street inside the wall to the gate, along
-    // the main street to the middle bridge, over it, and east
-    const inner = th => on(cr + (R - 1.6) * Math.cos(th), cf + (R - 1.6) * Math.sin(th));
-    const POSTS = [-0.5, 0.5, 0.72, 0.94, 1.16, 1.38].map(d => gN + d);
-    const B0 = army.lateral(c.km - c.half - 1.2, 0, {}), B1 = army.lateral(c.km + c.half + 1.2, 0, {});
-    const IN = army.lateral(gateKm + 4, 0, {}), MID = army.lateral(c.km - c.half - 9, 0, {});
-    const russians = crowd(g, S.fig('russian'), 6, { tints: GREENS }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 49 + 42, { cast: false });
-    const flames = crowd(g, K.flame(), 6, { cast: false }), burnC = crowd(g, K.puff([0.40, 0.38, 0.36], 3), 60, { cast: false });
-    const BURN = homes.lots.filter((h, k) => k % 5 === 2).slice(0, 6);
-    // the French: the front of the column, drawn up before the wall, facing it
-    const FRONT = [0, 1, 2, 3, 4, 5, 6], SPOT = rank(step(ring(gate), facing(ring(gate), CITY) + Math.PI, 7), facing(ring(gate), CITY), 7, 3.2);
+    // and along the river bank, between the ends of the arc, the north wall, with a gate where the road goes out to
+    // the bridge: the walls are pieces from q0 to q1
+    const pieces = segs.map(([a, b]) => [ring(a), ring(b)]), nArc = pieces.length;
+    {
+      const bank = x => riverZ(x) + (WATER + 1.8) * U, at = x => new V(x, gy(x, bank(x)), bank(x));
+      const byRoad = q => { for (let k = gateKm - 4; k < X; k += 0.5) { const r = roadAt(k); if (Math.hypot(r.x - q.x, r.z - q.z) < 2.6 * U) return true; } return false; };
+      let wx = CITY.x;
+      for (let x = CITY.x - R * U; x < CITY.x; x += 0.2 * U) if (Math.hypot(x - CITY.x, bank(x) - CITY.z) <= R * U) { wx = x; break; }
+      const E = ring(segs.at(-1)[1]), np = Math.max(1, Math.round((E.x - wx) / U / 2.8));
+      for (let j = 0; j < np; j++) {
+        const q0 = at(lerp(wx, E.x, j / np)), q1 = at(lerp(wx, E.x, (j + 1) / np));
+        if (!byRoad(q0.clone().lerp(q1, 0.5))) pieces.push([q0, q1]);
+      }
+      const e = at(E.x);
+      if (Math.hypot(e.x - E.x, e.z - E.z) > 0.6 * U) pieces.push([e, E]);
+    }
+    const MINSTER = near(CITY, 3, -1);
+    const wallC = crowd(g, S.fig('kremlin_wall'), pieces.length), towers = crowd(g, S.fig('kremlin_tower'), pieces.length + 1), minster = crowd(g, S.fig('cathedral'));
+    // the Russians on the wall on one side of the gate, where the wall stands; the first ten to fall spread along it.
+    // Inside the wall runs a lane, kept clear of houses: when the city burns the rest go along it to the gate, and
+    // down the street to the bridge, never through a house
+    const POSTS = [];
+    for (let j = 0; POSTS.length < NR && j < 200; j++) {
+      const a = gate + GATE + 0.08 + 0.055 * j;
+      if (segs.some(([s0, s1]) => { const x = ((a - s0) % TAU + TAU) % TAU; return x <= ((s1 - s0) % TAU + TAU) % TAU; })) POSTS.push(a);
+    }
+    const RFALL = new Set([0, 1, 2, 3, 5, 6, 7, 9, 10, 12].filter(j => j < POSTS.length));
+    const LANE_R = R - 2.6, lane = th => near(CITY, LANE_R * Math.cos(th), -LANE_R * Math.sin(th));
+    const homes = town(g, { at: CITY, r: R - 4, pitch: 2.4, yaw: 0.2, seed: 5, trees: 0.06,
+      kinds: [['izba', 0.4, 5], ['town_house', 0.44, 3], ['church', 0.5, 0.7]], clear: [...street(n), [MINSTER, 4.2]],
+      keep: q => Math.hypot(q.x - CITY.x, q.z - CITY.z) < (R - 6) * U && south(q, 3.4) });
+    const russians = crowd(g, S.fig('russian'), NR, { tints: GREENS }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 7 * 16, { cast: false });
+    const flames = crowd(g, K.flame(), 12, { cast: false }), burnC = crowd(g, K.puff([0.40, 0.38, 0.36], 3), 120, { cast: false });
+    const BURN = homes.lots.filter((h, k) => k % 5 === 2).slice(0, 12);
+    const LANE = n.lanes[1], B0 = lateral(X - 8, LANE, {}), B1 = lateral(X + 8, LANE, {}), IN = lateral(gateKm + 3, LANE, {});
+    // each one's way out: down off the wall to the lane, along it to the gate (those nearest it first), and out
+    const AG = gate + GATE + 0.03;
+    const WAY = POSTS.map((a, k) => {
+      if (RFALL.has(k)) return null;
+      const t0 = T_LEAVE + 0.12 * k, out = near(B1, 50 + 2 * (k % 6), -10 - 2.5 * Math.floor(k / 6)), steps = Math.max(1, Math.ceil((a - AG) / 0.1));
+      const way = [[0, inner(a)], [t0, inner(a)]];
+      let tk = t0 + 0.5;
+      way.push([tk, lane(a)]);
+      for (let j = 1; j <= steps; j++) { tk += (a - AG) / steps * LANE_R / 7; way.push([tk, lane(lerp(a, AG, j / steps))]); }     // (7 km a second: a brisk walk, as the army's)
+      way.push([tk + 1.2, IN], [tk + 3.6, B0], [tk + 6, B1], [tk + 13, out]);
+      return way;
+    });
+    // the French who go up to the wall: thirty from the front of the foot, on the right of the body (the city's side);
+    // the ten who fall here are the first of them that Minard's count loses
+    const cands = standing(AT, isFoot).filter(k => army.blockOf(k, AT).side > 0 && !M[k].guard);
+    const FALL = [...cands].sort((a, b) => M[b].rank - M[a].rank).slice(0, 10);
+    const FRONT = [...FALL, ...cands.filter(k => !FALL.includes(k)).sort((a, b) => army.blockOf(a, AT).D - army.blockOf(b, AT).D).slice(0, 20)];
+    const toWall = gate + 0.45, SPOT0 = near(CITY, (R + 7) * Math.cos(toWall), -(R + 7) * Math.sin(toWall)), facingWall = facing(SPOT0, CITY);
+    const SPOT = ranks(SPOT0, facingWall, FRONT.length, 3, 1.65, 1.65), place_ = spread(FRONT, FALL);
+    const T_FALL = new Map(FALL.map((k, j) => [k, T_FIGHT + 0.8 + 0.55 * j]));
+    FALL.forEach(k => { const q = SPOT[place_.get(k)]; army.fellAt.set(k, { x: q.x, z: q.z, yaw: facingWall + (rnd(k, 3) - 0.5) * 0.8 }); M[k].dies = AT + 0.5; });
     const w = {}, wallAt = new V(), fightAt = new V(), leaveAt = new V();
-    add(withArmy({ key: keyOf('Smolensk'), centre: on(0, -4), radius: 0.06, group: g, rest: 11, focus: new V(),
+    const sc = add(withArmy({ key: keyOf('Smolensk'), centre: CITY, radius: 0.06, group: g, rest: 12, focus: new V(),
       update({ t, local, p, time, fx }) {
-        const s = F * p, tt = hurried(t, AT);
-        pushFrom(AT, (gateKm + 3 - AT) * ss(tt, T_IN, T_IN + 4), local);
+        const s = MAN * p, tt = hurried(t, AT);
+        pushFrom(AT, (X + 14 - AT) * ss(tt, T_IN, T_IN + 8), local);
         lay(p);
         homes(p);
-        minster.put(0, MINSTER.x, MINSTER.y, MINSTER.z, LEFT, 0.9 * s);
-        segs.forEach(([a, b], j) => { const q0 = ring(a), q1 = ring(b), m = ring((a + b) / 2); wallC.put(j, m.x, m.y, m.z, facing(q0, q1), Math.hypot(q1.x - q0.x, q1.z - q0.z) * p * 1.02); });
-        [...segs.map(sg => sg[0]), ...arcs.map(a => a[1])].forEach((a, j) => { const q = ring(a); towers.put(j, q.x, q.y, q.z, a, 0.62 * s); });
-        above(wallAt, ring(gate + GATE + 0.3), 1.4 * F);
-        // the Russians fire from the wall, and when the city burns they leave it by the bridge and go east
+        minster.put(0, MINSTER.x, MINSTER.y, MINSTER.z, WEST, 0.75 * F * p);
+        pieces.forEach(([q0, q1], j) => { const mx = (q0.x + q1.x) / 2, mz = (q0.z + q1.z) / 2; wallC.put(j, mx, gy(mx, mz), mz, facing(q0, q1), Math.hypot(q1.x - q0.x, q1.z - q0.z) * p * 1.02); });
+        pieces.forEach(([q0], j) => { if (j % 2 === 0) towers.put(j, q0.x, q0.y, q0.z, 0, 0.5 * F * p); else towers.hide(j); });
+        { const q = pieces[nArc - 1]?.[1]; if (q) towers.put(pieces.length, q.x, q.y, q.z, 0, 0.5 * F * p); }
+        above(wallAt, ring(gate - GATE - 0.4), 1.6 * MAN);
         let flash = 0;
+        // the Russians fire from the wall; ten fall; when the city burns the rest leave by the bridge and go east
         POSTS.forEach((a, k) => {
-          const q = inner(a), out = on(60 + 3 * k, 14 + 2.5 * k), t0 = T_LEAVE + 0.4 * k, round = [];
-          // (round the inside of the wall to the gate, a step at a time)
-          const n = Math.ceil(Math.abs(a - gN) / 0.3);
-          for (let j = 1; j <= n; j++) round.push([t0 + 1.6 * j / n, inner(a + (gN - a) * j / n)]);
-          along([[0, q], [t0, q], ...round, [t0 + 2.6, IN], [t0 + 4.4, MID], [t0 + 5.2, B0], [t0 + 6.6, B1], [t0 + 10.5, out]], tt, w);
-          const onDeck = Math.hypot(w.x - (B0.x + B1.x) / 2, w.z - (B0.z + B1.z) / 2) < (c.half + 0.6) * U;
-          const aim = !w.go && tt < T_LEAVE ? ss(tt, T_FIGHT - 1.5 + 0.2 * k, T_FIGHT - 0.8 + 0.2 * k) : 0;
-          walk(russians, k, w, s, t + k, { yaw: w.go ? undefined : tt < T_LEAVE ? facing(CITY, q) : undefined, turn: 1, arms: [0, AIM * aim], y: onDeck ? c.deck : undefined });
-          if (k % 2 === 0 && !w.go && tt < T_LEAVE) flash = Math.max(flash, shoot(smokeC, 7 * (k / 2), w, facing(CITY, q), [T_FIGHT + 0.3 * k, T_FIGHT + 2.6 + 0.3 * k], tt, p));
+          const q = inner(a), yaw = facing(CITY, q);
+          if (RFALL.has(k)) {
+            const tf = T_FIGHT + 1.2 + 0.5 * k;
+            if (tt > tf) { down(russians, k, q, yaw, MAN, ss(tt, tf, tf + 0.9), false); return; }
+            walk(russians, k, { x: q.x, z: q.z, yaw, go: false }, s, t + k, { arms: [0, AIM * ss(tt, T_FIGHT - 1.5, T_FIGHT - 0.8)] });
+            return;
+          }
+          along(WAY[k], tt, w);
+          const onDeck = Math.hypot(w.x - (B0.x + B1.x) / 2, w.z - (B0.z + B1.z) / 2) < 7.0 * U;
+          const aim = !w.go && tt < T_LEAVE ? ss(tt, T_FIGHT - 1.5, T_FIGHT - 0.8) : 0;
+          walk(russians, k, w, s, t + k, { yaw: w.go ? undefined : tt < T_LEAVE ? yaw : undefined, turn: 1, arms: [0, AIM * aim], y: onDeck ? n.decks[0].deck : undefined });
+          if (k % 4 === 1 && !w.go && tt < T_LEAVE) flash = Math.max(flash, shoot(smokeC, 7 * ((k - 1) / 4), w, yaw, [T_FIGHT + 0.3 * k / 4, T_FIGHT + 2.6 + 0.3 * k / 4], tt, p));
         });
-        above(leaveAt, B0, 1.3 * F);
-        // the front of the column comes up to the wall and fires on it, then goes back into the column, which marches in
-        const facingWall = facing(ring(gate), CITY);
+        above(leaveAt, B0, 1.5 * MAN);
+        // the French go out to the right of the body and up to the wall, and fire on it; ten fall; the rest go back
         FRONT.forEach((k, j) => {
-          const m = army.members[k], from = homeOf(k, AT);
-          along([[0, from], [T_FIGHT - 3 + 0.15 * j, from], [T_FIGHT + 0.15 * j, SPOT[j]]], tt, w);
-          if (tt > T_IN - 2) rejoin(k, SPOT[j], T_IN - 2 + 0.1 * j, T_IN + 1 + 0.1 * j, tt, w);
+          const spot = SPOT[place_.get(k)], from = army.placeOf(k, AT, {}), out = aside(k, AT, 1), tf = T_FALL.get(k);
+          along([[0, from], [T_UP + 0.04 * j, from], [T_UP + 1.6 + 0.04 * j, out], [T_FIGHT - 0.5 + 0.04 * j, spot]], tt, w);
+          if (!tf && tt > T_IN - 4) rejoin(k, spot, T_IN - 4 + 0.05 * j, T_IN + 0.5 + 0.05 * j, tt, w);
           if (!army.eased(k, AT, w)) return;
-          const aim = !w.go && tt < T_IN - 2 ? ss(tt, T_FIGHT + 0.2, T_FIGHT + 0.8) : 0;
-          walk(m.c, m.i, w, F, t + k * 0.37, { yaw: w.go ? undefined : tt < T_IN - 2 ? facingWall : undefined, turn: 1, arms: [0, AIM * aim] });
-          if (j % 2 === 1 && aim > 0.9) flash = Math.max(flash, shoot(smokeC, 21 + 7 * ((j - 1) / 2), w, facingWall, [T_FIGHT + 1 + 0.3 * j, T_FIGHT + 3.6 + 0.3 * j, T_FIGHT + 6 + 0.3 * j], tt, p));
+          if (tf && tt > tf) { const at = army.fellAt.get(k); army.act(k, { x: at.x, z: at.z, yaw: at.yaw }, t, { down: ss(tt, tf, tf + 0.9) }); return; }
+          const aim = !w.go && tt < T_IN - 4 ? ss(tt, T_FIGHT + 0.2, T_FIGHT + 0.8) : 0;
+          army.act(k, w, t, { yaw: w.go ? undefined : tt < T_IN - 4 ? facingWall : undefined, turn: 1, arms: [0, AIM * aim] });
+          if (j % 4 === 0 && aim > 0.9) flash = Math.max(flash, shoot(smokeC, 56 + 7 * (j / 4), w, facingWall, [T_FIGHT + 1 + 0.3 * j / 4, T_FIGHT + 3.6 + 0.3 * j / 4, T_FIGHT + 6 + 0.3 * j / 4], tt, p));
         });
         fx.flash = Math.max(fx.flash, 0.1 * flash);
-        above(fightAt, SPOT[3], 1.3 * F);
-        // the city burns
-        BURN.forEach((h, j) => {
-          const on1 = ss(tt, T_BURN + 0.7 * j, T_BURN + 2 + 0.7 * j);
-          if (on1 > 0) fire(flames, j, h.x, h.y + 0.2 * h.size, h.z, 0.9 * h.size * on1, time); else flames.hide(j);
-          plume(burnC, 10 * j, 10, h.x, h.y + 0.5 * h.size, h.z, time, { on: on1, rise: 30 * U, size: 1.8 * U, seed: j * 0.37 });
-        });
+        above(fightAt, SPOT[Math.floor(SPOT.length / 2)], 1.6 * MAN);
+        burning(flames, burnC, BURN, tt, T_BURN, 0.6, time, { rise: 32 });
         this.focus.copy(CITY);
         tell(this, t, local, [[0, wallAt, 'n'], [T_FIGHT, fightAt, 'nw'], [T_LEAVE, leaveAt, 'ne']]);
       } }));
+    POSTS.forEach((a, k) => { if (RFALL.has(k)) grave(sc, 'russian', inner(a), facing(CITY, inner(a))); });
   }
 
-  // ---- IV. Borodino. The eye looks north over the field: the road runs across the picture, the French come in along
-  // it from the left, the Russians wait on the right behind their earthworks, the great battery on a rise north of the
-  // road and the flèches south of it. The French go forward and fire, and three of them fall; their cuirassiers ride in
-  // from the left and take the great battery; the Russians who are left march away east, out of the picture.
+  // ---- IV. Borodino. The eye looks north over the field: the road runs across the picture, the French come in along it
+  // from the left, the Russians wait on the right, at the great battery north of the road, the flèches south of it, and
+  // in reserve behind. The French line goes out south of the road and fires on the flèches; north of it their horsemen
+  // ride at the great battery and take it. The Guard stays in the body, unused, as Napoleon kept it. A hundred and
+  // twenty Russians are on the field and forty-five of them fall; twenty-seven French. The Russians who are left march
+  // away east, out of the picture; the French go on.
   {
     const g = S.group(), AT = kmOf('Borodino'), { on, RIGHT, LEFT } = sight('Borodino');
-    const T_FIGHT = 3.2, T_CHARGE = 8.5, T_TAKEN = 12.5, T_GONE = 15.5;
-    const BATTERY = on(19, 10), FLECHES = on(17, -11);
-    const works = crowd(g, S.fig('redoubt'), 2), guns = crowd(g, S.fig('gun'), 3), russians = crowd(g, S.fig('russian'), 8, { tints: GREENS });
-    const riders = crowd(g, S.fig('cuirassier'), 4), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 7 * 9, { cast: false }), dirt = crowd(g, K.puff([0.58, 0.54, 0.46], 2), 20, { cast: false });
-    const GUNS = [step(BATTERY, LEFT, -0.5), step(step(BATTERY, LEFT, -0.5), RIGHT - Math.PI / 2, 4), FLECHES];
-    const RUSS = [...rank(step(BATTERY, RIGHT, 3), LEFT, 4, 3.4), ...rank(step(FLECHES, RIGHT, 3.5), LEFT, 4, 3.4)];
-    const FALLS = new Set([0, 1]);                                       // (those at the battery who fall to the cuirassiers)
-    const OFF = RUSS.map((q, k) => on(85 + 3 * k, -4 + 2 * k));
-    // the French: the column's two front rows go forward to a line across the field, facing the Russians
-    const alive = standing(AT - 0.5), ALONG = rank(on(5, 0), RIGHT, alive.length, 2.9);
-    // (those who fall here, the column's next to go by Minard's count, stand apart in the line, and each falls his own way)
-    const FALL_T = { 10: T_FIGHT + 2.8, 11: T_FIGHT + 4.0, 12: T_FIGHT + 5.4 }, FALL_YAW = { 10: 0.5, 11: -0.6, 12: 0.25 };
-    const fallers = alive.filter(k => FALL_T[k]), others = alive.filter(k => !FALL_T[k]), at = fallers.map((k, i) => Math.round((i + 1) * alive.length / (fallers.length + 1)) - 1);
-    const LINE = alive.map((k, j) => { const i = fallers.indexOf(k); if (i >= 0) return ALONG[at[i]]; let n = others.indexOf(k); for (const a of [...at].sort((x, y) => x - y)) if (n >= a) n++; return ALONG[n]; });
-    alive.forEach((k, j) => { if (FALL_T[k]) army.fellAt.set(k, { x: LINE[j].x, z: LINE[j].z, yaw: RIGHT + FALL_YAW[k] }); });
-    const RIDE = j => [on(-80, 15 + 3 * j), on(-30, 13 + 3 * j), on(6, 11 + 2.5 * j), step(BATTERY, LEFT, 2 + 3 * j)];
+    const T_UP = 0.3, T_FIGHT = 6, T_CHARGE = 10.5, T_TAKEN = 14, T_GONE = 17, PUSH = 30;
+    const BATTERY = on(26, 11), FLECHES = on(24, -14);
+    const works = crowd(g, S.fig('redoubt'), 2), guns = crowd(g, S.fig('gun'), 7);
+    const smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 7 * 26, { cast: false }), dirt = crowd(g, K.puff([0.58, 0.54, 0.46], 2), 5 * 30, { cast: false });
+    const GUNS = [...ranks(step(BATTERY, LEFT, 2.5), LEFT, 4, 1, 3.2, 0), ...ranks(step(FLECHES, LEFT, 2), LEFT, 3, 1, 3.4, 0)];
+    // the Russians: forty at the battery, forty at the flèches, forty in reserve behind the road
+    const NR = 120, RUSS = [...ranks(step(BATTERY, RIGHT, 4), LEFT, 40, 4, 1.6, 1.6), ...ranks(step(FLECHES, RIGHT, 4), LEFT, 40, 4, 1.6, 1.6), ...ranks(on(40, 0), LEFT, 40, 5, 1.6, 1.6)];
+    const russians = crowd(g, S.fig('russian'), NR, { tints: GREENS });
+    // forty-five fall: at the flèches under the line's fire, at the battery when the horse takes it, in the reserve
+    // under the guns
+    const RFALL = new Map();
+    for (let j = 0; j < 18; j++) RFALL.set(40 + Math.round(j * 39 / 17), T_FIGHT + 1.2 + 0.4 * j);
+    for (let j = 0; j < 20; j++) RFALL.set(Math.round(j * 39 / 19), T_TAKEN - 1.6 + 0.18 * j);
+    for (let j = 0; j < 7; j++) RFALL.set(80 + Math.round(j * 39 / 6), T_FIGHT + 3 + 1.3 * j);
+    // they march away east, out of the picture, but stop short of Moscow, whose houses the next stop shows
+    const MOSCOW = P(37.58, 55.745), OFF = RUSS.map((q, k) => {
+      let d = 90 + 2 * (k % 5), o = step(q, RIGHT, d);
+      while (d > 30 && Math.hypot(o.x - MOSCOW.x, o.z - MOSCOW.z) < 44 * U) o = step(q, RIGHT, d -= 2);
+      return o;
+    });
+    // the French: the line goes out to a line south of the road; the horse rides at the battery; those who fall here are
+    // among them
+    const alive = standing(AT - 0.5), FALL = fallingIn(AT - 3, AT + 5);
+    const lineAll = alive.filter(k => { const m = M[k]; return !m.guard && !m.ney && (!m.mounted || m.horseDies <= AT - 0.5); });
+    const horse = alive.filter(k => M[k].mounted && M[k].horseDies > AT - 0.5);
+    const LINE = ranks(on(2, -18), RIGHT, lineAll.length, 12, 1.6, 1.5), at = spread(lineAll, FALL.filter(k => lineAll.includes(k)));
+    const T_FALL = new Map(), YAW = RIGHT;
+    FALL.forEach((k, j) => {
+      T_FALL.set(k, (horse.includes(k) ? T_TAKEN - 1.2 : T_FIGHT + 1.5) + 0.25 * j);
+      if (lineAll.includes(k)) { const q = LINE[at.get(k)]; army.fellAt.set(k, { x: q.x, z: q.z, yaw: YAW + (rnd(k, 5) - 0.5) * 0.9 }); }
+      M[k].dies = AT + 0.5;
+    });
+    // the horse: from its place at the front of the body, out to the north, and at the battery at a gallop; the horses
+    // that die here fall in the charge (their riders walk back)
+    const HFALL = horse.filter(k => M[k].horseDies < AT + 5);
+    const RIDE = horse.map((k, j) => { const row = j % 3, col = Math.floor(j / 3); return [on(-8 + 2.8 * col, 22 + 4 * row), on(6 + 2.8 * col, 20 + 4 * row), step(BATTERY, LEFT, 3 + 4.2 * row - 1.5 * col)]; });
+    HFALL.forEach(k => { M[k].horseDies = AT + 0.5; const r = RIDE[horse.indexOf(k)][2]; army.fellAt.set(-1 - k, { x: r.x, z: r.z, yaw: RIGHT }); });
+    horse.filter(k => FALL.includes(k)).forEach(k => { const r = RIDE[horse.indexOf(k)][2]; army.fellAt.set(k, { x: r.x, z: r.z, yaw: RIGHT + 0.4 }); });
     const w = {}, gunsAt = new V(), chargeAt = new V(), endAt = new V();
-    add(withArmy({ key: keyOf('Borodino'), centre: on(4, 0), radius: 0.06, group: g, rest: 11, focus: new V(),
+    const sc = add(withArmy({ key: keyOf('Borodino'), centre: on(4, 0), radius: 0.07, group: g, rest: 12, focus: new V(),
       update({ t, local, p, time, fx }) {
-        const s = F * p, tt = hurried(t, AT);
-        works.put(0, BATTERY.x, BATTERY.y, BATTERY.z, LEFT, 13 * U * p); works.put(1, FLECHES.x, FLECHES.y, FLECHES.z, LEFT, 11 * U * p);
+        const s = MAN * p, tt = hurried(t, AT);
+        pushFrom(AT, PUSH * ss(tt, T_GONE + 4, T_GONE + 12), local);
+        works.put(0, BATTERY.x, BATTERY.y, BATTERY.z, LEFT, 15 * U * p); works.put(1, FLECHES.x, FLECHES.y, FLECHES.z, LEFT, 13 * U * p);
         let flash = 0;
         GUNS.forEach((q, k) => {
-          const silent = k < 2 ? T_TAKEN - 0.5 : T_GONE;
-          stand(guns, k, q, LEFT, 0.8 * s);
-          flash = Math.max(flash, shoot(smokeC, 7 * k, q, LEFT, [T_FIGHT - 1 + 0.8 * k, T_FIGHT + 2.2 + 0.8 * k, T_FIGHT + 5 + 0.8 * k, T_CHARGE + 1 + k].filter(x => x < silent), tt, p, true));
+          const silent = k < 4 ? T_TAKEN - 0.5 : T_GONE;
+          stand(guns, k, q, LEFT, 0.8 * F * p);
+          flash = Math.max(flash, shoot(smokeC, 7 * k, q, LEFT, [T_FIGHT - 1 + 0.6 * k, T_FIGHT + 2.2 + 0.6 * k, T_FIGHT + 5 + 0.6 * k, T_CHARGE + 0.5 + 0.4 * k].filter(x => x < silent), tt, p, true));
         });
-        above(gunsAt, BATTERY, 1.2 * F);
-        // the Russians: stand by their guns; two at the battery fall to the cuirassiers; the rest march away east
+        above(gunsAt, BATTERY, 1.6 * MAN);
+        // the Russians: they stand and fire; those who fall, fall; the rest march away east
         RUSS.forEach((q, k) => {
-          if (FALLS.has(k) && tt > T_TAKEN - 0.8) { fallen(russians, k, q, LEFT, s, ss(tt, T_TAKEN - 0.8 + 0.4 * k, T_TAKEN + 0.1 + 0.4 * k), { lie: lyingAt(q, LEFT, s) }); return; }
-          along([[0, q], [T_GONE + 0.3 * k, q], [T_GONE + 7 + 0.3 * k, OFF[k]]], tt, w);
-          const aim = !w.go && tt < T_GONE ? bump(tt, T_FIGHT - 0.5, T_TAKEN + 1) : 0;
-          walk(russians, k, w, s, t + k, { yaw: w.go ? undefined : LEFT, turn: 1, arms: [0, AIM * Math.min(1, aim * 3)] });
-          if (k === 3 || k === 6) flash = Math.max(flash, aim > 0.3 ? shoot(smokeC, 21 + 7 * (k === 3 ? 0 : 1), w, LEFT, [T_FIGHT + 1.4 + 0.3 * k, T_FIGHT + 4.2 + 0.3 * k], tt, p) : 0);
+          const tf = RFALL.get(k);
+          if (tf !== undefined && tt > tf) { down(russians, k, q, LEFT, MAN, ss(tt, tf, tf + 0.9), false); return; }
+          const go = T_GONE + 0.04 * k;
+          along([[0, q], [go, q], [go + 12, OFF[k]]], tt, w);
+          const aim = !w.go && tt < T_GONE && k < 80 ? bump(tt, T_FIGHT - 0.5, T_GONE) : 0;
+          walk(russians, k, w, s, t + k * 0.3, { yaw: w.go ? undefined : LEFT, turn: 1, arms: [0, AIM * Math.min(1, aim * 3)] });
+          if (k % 10 === 3 && k < 80 && aim > 0.3) flash = Math.max(flash, shoot(smokeC, 49 + 7 * Math.floor(k / 10), w, LEFT, [T_FIGHT + 1.4 + 0.1 * k, T_FIGHT + 4.2 + 0.1 * k], tt, p));
         });
-        // the French line goes forward, fires, and three fall; it holds the field after
-        alive.forEach((k, j) => {
-          const m = army.members[k], fell = FALL_T[k];
-          if (!acts(k, AT, [[T_FIGHT - 2.4 + 0.1 * j, army.slot(k, AT, {})], [T_FIGHT + 0.4 + 0.1 * j, LINE[j]]], tt, w)) return;
-          if (fell && tt > fell) { down(m.c, m.i, LINE[j], RIGHT + FALL_YAW[k], F, ss(tt, fell, fell + 0.9), m.mounted); return; }
-          const aim = !w.go && tt > T_FIGHT ? ss(tt, T_FIGHT + 0.2, T_FIGHT + 0.9) * (1 - ss(tt, T_GONE + 2, T_GONE + 3)) : 0;
-          walk(m.c, m.i, w, F, t + k * 0.37, { yaw: w.go ? undefined : RIGHT, turn: 1, arms: [0, AIM * aim] });
-          if (j % 3 === 0 && aim > 0.9) flash = Math.max(flash, shoot(smokeC, 35 + 7 * (j / 3), w, RIGHT, [T_FIGHT + 1 + 0.2 * j, T_FIGHT + 3.4 + 0.2 * j, T_FIGHT + 6.2 + 0.2 * j], tt, p));
+        // the line goes out, fires, and those who fall here fall; it holds the field after, and goes back to the body
+        lineAll.forEach((k, j) => {
+          const spot = LINE[at.get(k)], tf = T_FALL.get(k);
+          if (!acts(k, AT, [[T_UP + 0.01 * j, army.placeOf(k, AT, {})], [T_UP + 1.6 + 0.01 * j, aside(k, AT, 1)], [T_FIGHT - 0.2 + 0.01 * j, spot]], tt, w)) return;
+          if (tf !== undefined && tt > tf) { army.act(k, { x: spot.x, z: spot.z, yaw: army.fellAt.get(k)?.yaw ?? YAW }, t, { down: ss(tt, tf, tf + 0.9) }); return; }
+          if (tt > T_GONE + 1) rejoin(k, spot, T_GONE + 1 + 0.01 * j, T_GONE + 6 + 0.01 * j, tt, w);
+          const aim = !w.go && tt > T_FIGHT && tt < T_GONE + 1 ? ss(tt, T_FIGHT + 0.2, T_FIGHT + 0.9) : 0;
+          army.act(k, w, t, { yaw: w.go ? undefined : tt < T_GONE + 1 ? YAW : undefined, turn: 1, arms: [0, AIM * aim] });
+          if (j % 12 === 0 && aim > 0.9) flash = Math.max(flash, shoot(smokeC, 133 + 7 * Math.min(6, j / 12), w, YAW, [T_FIGHT + 1 + 0.03 * j, T_FIGHT + 3.4 + 0.03 * j, T_FIGHT + 6.2 + 0.03 * j], tt, p));
         });
-        // the cuirassiers ride in from the left and take the great battery
-        for (let j = 0; j < 4; j++) {
-          const r = RIDE(j);
-          along([[0, r[0]], [T_CHARGE + 0.25 * j, r[0]], [T_CHARGE + 1.6 + 0.25 * j, r[1]], [T_CHARGE + 3.0 + 0.25 * j, r[2]], [T_CHARGE + 4.2 + 0.25 * j, r[3]]], tt, w);
-          walk(riders, j, w, s, t + j, { yaw: w.go ? undefined : RIGHT, turn: 1 });
+        // the horse rides at the battery and takes it; some horses fall there, and some men with them
+        horse.forEach((k, j) => {
+          const r = RIDE[j], tf = T_FALL.get(k), hf = HFALL.includes(k), tDown = T_CHARGE + 3.2 + 0.1 * (j % 7);
+          if (!acts(k, AT, [[T_UP + 0.5, army.placeOf(k, AT, {})], [T_CHARGE - 2, r[0]], [T_CHARGE + 0.1 * (j % 7), r[0]], [T_CHARGE + 1.6 + 0.1 * (j % 7), r[1]], [tDown, r[2]]], tt, w)) return;
+          if (tf !== undefined && tt > tDown) { army.act(k, { x: r[2].x, z: r[2].z, yaw: RIGHT + 0.4 }, t, { down: ss(tt, tDown, tDown + 0.9), rides: true }); return; }
+          if (hf && tt > tDown) {
+            army.horseDown(k, r[2], RIGHT, ss(tt, tDown, tDown + 0.9));
+            const foot = step(r[2], LEFT + Math.PI / 2, 1.4);           // (the rider, on his feet beside it, walks back after the battle)
+            if (tt > T_GONE + 1) rejoin(k, foot, T_GONE + 1, T_GONE + 5, tt, w); else { w.x = foot.x; w.z = foot.z; w.go = false; w.yaw = LEFT; }
+            army.act(k, w, t, { rides: false, turn: 1 });
+            return;
+          }
+          if (tt > T_GONE + 1) rejoin(k, r[2], T_GONE + 1 + 0.05 * j, T_GONE + 6.5 + 0.05 * j, tt, w);
+          army.act(k, w, t, { yaw: w.go ? undefined : RIGHT, turn: 1 });
           dust(dirt, 5 * j, 5, w, time, 1.8 * U * p);
-          if (j === 1) above(chargeAt, w, 1.3 * F);
-        }
+          if (j === 1) above(chargeAt, w, 1.6 * MAN);
+        });
         fx.flash = Math.max(fx.flash, 0.12 * flash);
-        above(endAt, on(4, 6), 1.3 * F);
+        above(endAt, on(10, 6), 1.6 * MAN);
         this.focus.copy(on(10, 0));
         tell(this, t, local, [[0, gunsAt, 'n'], [T_CHARGE, chargeAt, 'n'], [T_GONE, endAt, 'n']]);
       } }));
+    for (const [k] of RFALL) grave(sc, 'russian', RUSS[k], LEFT);
   }
 
-  // ---- V. Moscow. The eye looks north over the city: houses on every side, the Kremlin on its hill beyond the square
-  // where the road ends. The column marches in from the left and halts in the square; there is no one in the streets.
-  // Fires break out all over the city and it burns. Napoleon rides up to the Kremlin and waits; then the column turns
-  // and marches out the way it came, south-west, to the left and towards the eye.
+  // ---- V. Moscow. The eye looks north over the city: houses on every side, the Moskva winding through it, the Kremlin
+  // on its hill beyond the river. The body comes in from the left by the Smolensk road and halts in the west of the city;
+  // there is no one in the streets. Napoleon rides on over the river to the Kremlin, and waits there. Fires break out
+  // all over the city and it burns. Then he rides back, and the body turns and marches out south-west, the way it will go.
   {
-    const g = S.group(), AT = kmOf('Moscow'), { on, rf, RIGHT, LEFT, TOWARD } = sight('Moscow');
-    const T_FIRE = 5, T_WAIT = 11, T_OUT = 16, PUSH = 34;
-    const KREM = on(-1, 18), TRI = [on(-11, 11), on(9, 10), on(-1, 26)];       // the Kremlin's three walls, its gate in the south wall
-    const homes = town(g, { at: on(0, 6), r: 34, pitch: 4.6, yaw: 0.15, seed: 9, trees: 0.12,
-      kinds: [['izba', 0.5, 4], ['town_house', 0.55, 2.4], ['church', 0.62, 0.7]],
-      clear: [...roadSide(AT - 70, AT, 12), ...roadSide(AT, AT + 70, 12), [KREM, 14], [on(-2, 2), 11]] });
-    const wallC = crowd(g, S.fig('kremlin_wall'), 9), towers = crowd(g, S.fig('kremlin_tower'), 6), domes = crowd(g, S.fig('cathedral'), 2), bell = crowd(g, S.fig('bell_tower'));
+    const g = S.group(), AT = kmOf('Moscow'), KREM = P(37.617, 55.752), CITYC = P(37.58, 55.745);
+    const T_RIDE = 3, T_FIRE = 6, T_WAIT = 11, T_OUT = 17, PUSH = 40;
+    ribbon(g, MOSKVA, WATER * 0.4, { near: [CITYC, 26] });
+    // the Kremlin: three walls about its cathedrals, the base along the river, its gate at the west corner
+    const KS = 6.5, TRI = [near(KREM, -KS / 2, 1.6), near(KREM, KS / 2, 1.6), near(KREM, 0, 1.6 - KS * 0.87)];
+    const GATE = near(TRI[0], -2.2, 0.6);
+    // the way Napoleon rides from the body to the Kremlin, and the bridge where it crosses the Moskva
+    const TIP = roadAt(AT), river = courseOf(MOSKVA);
+    let BR = null;
+    for (let i = 0; i < river.length - 1; i++) { const f = crossing(TIP, GATE, river[i], river[i + 1]); if (f !== null) BR = TIP.clone().lerp(GATE, f); }
+    BR ||= TIP.clone().lerp(GATE, 0.5);
+    const byaw = facing(TIP, GATE), BR0 = step(BR, byaw, -4.5), BR1 = step(BR, byaw, 4.5);
+    const deck = Math.max(gy(BR0.x, BR0.z), gy(BR1.x, BR1.z)) + (0.364 - 0.2) * BAY * U;
+    const bridge = crowd(g, S.fig('trestle'), 2);
+    const bodyHalf = army.halfAt(AT) + 2.5;
+    // (Napoleon's way out of the body to the bridge: from his place, out by its side, to the front)
+    const NAP0 = army.placeOf(army.NAPK, AT, {}), NAP1 = aside(army.NAPK, AT, -1, 4), NAP2 = near(TIP, 4, -1);
+    const homes = town(g, { at: CITYC, r: 30, pitch: 3.7, yaw: 0.15, seed: 9, trees: 0.1,
+      kinds: [['izba', 0.46, 4], ['town_house', 0.52, 2.6], ['church', 0.6, 0.8]],
+      clear: [...bodyClear(AT - 80, AT + 1, bodyHalf), ...bodyClear(AT, AT + 60, bodyHalf), [TIP, bodyHalf + 2], ...riverSide(MOSKVA, WATER * 0.4 + 1.3),
+        [KREM, KS * 0.75], [NAP0, 2.8, NAP1], [NAP1, 2.8, NAP2], [NAP2, 2.8, BR0], [TIP, 2.6, BR0], [BR1, 2.6, GATE]] });
+    const wallC = crowd(g, S.fig('kremlin_wall'), 9), towers = crowd(g, S.fig('kremlin_tower'), 6), domes = crowd(g, S.fig('cathedral'), 3), bell = crowd(g, S.fig('bell_tower'));
     const sides = TRI.map((q, k) => [q, TRI[(k + 1) % 3]]);
-    const flames = crowd(g, K.flame(), 10, { cast: false }), burnC = crowd(g, K.puff([0.38, 0.36, 0.34], 3), 100, { cast: false });
-    const BURN = homes.lots.filter((h, k) => k % 7 === 3).slice(0, 10);
-    const GATE = step(step(TRI[0], facing(TRI[0], TRI[1]), Math.hypot(TRI[1].x - TRI[0].x, TRI[1].z - TRI[0].z) / U / 2), TOWARD, 2.5);
-    const w = {}, napW = {}, inAt = new V(), fireAt = new V(), napAt = new V();
-    add(withArmy({ key: keyOf('Moscow'), centre: on(0, 6), radius: 0.07, group: g, rest: 10, focus: new V(),
+    const flames = crowd(g, K.flame(), 20, { cast: false }), burnC = crowd(g, K.puff([0.38, 0.36, 0.34], 3), 200, { cast: false });
+    const BURN = homes.lots.filter((h, k) => k % 9 === 3).slice(0, 20);
+    const w = {}, inAt = new V(), fireAt = new V(), napAt = new V(), NK = army.NAPK;
+    add(withArmy({ key: keyOf('Moscow'), centre: CITYC, radius: 0.07, group: g, rest: 11, focus: new V(),
       update({ t, local, p, time }) {
-        const s = F * p, tt = hurried(t, AT);
-        pushFrom(AT, PUSH * ss(tt, T_OUT, T_OUT + 9), local);
+        const tt = hurried(t, AT);
+        pushFrom(AT, PUSH * ss(tt, T_OUT + 3, T_OUT + 12), local);
         homes(p);
+        [-0.25, 0.25].forEach((f, j) => { const q = step(BR, byaw, f * 2 * BAY); bridge.put(j, q.x, deck - (0.364 - 0.2) * BAY * U - 0.2 * BAY * U, q.z, byaw, BAY * U * p); });
         sides.forEach(([a, b], k) => {
           for (let j = 0; j < 3; j++) {
-            const f0 = j / 3, f1 = (j + 1) / 3, q0 = a.clone().lerp(b, f0), q1 = a.clone().lerp(b, f1), m = q0.clone().lerp(q1, 0.5);
-            if (k === 0 && j === 1) { wallC.hide(3 * k + j); continue; }           // (the gate)
+            const q0 = a.clone().lerp(b, j / 3), q1 = a.clone().lerp(b, (j + 1) / 3), m = q0.clone().lerp(q1, 0.5);
             wallC.put(3 * k + j, m.x, gy(m.x, m.z), m.z, facing(q0, q1), Math.hypot(q1.x - q0.x, q1.z - q0.z) * p);
           }
-          towers.put(2 * k, a.x, a.y, a.z, 0, 1.0 * s);
-          const mid = a.clone().lerp(b, k === 0 ? 0.36 : 0.5);
-          towers.put(2 * k + 1, mid.x, gy(mid.x, mid.z), mid.z, facing(a, b), 0.85 * s);
+          towers.put(2 * k, a.x, a.y, a.z, 0, 1.0 * F * p);
+          const mid = a.clone().lerp(b, 0.5);
+          towers.put(2 * k + 1, mid.x, gy(mid.x, mid.z), mid.z, facing(a, b), 0.9 * F * p);
         });
-        [on(-4, 16), on(2, 18)].forEach((q, k) => domes.put(k, q.x, q.y, q.z, LEFT, 0.95 * s));
-        const bq = on(-1, 21.5); bell.put(0, bq.x, bq.y, bq.z, 0, 0.8 * s);
-        above(inAt, army.slot(0, AT, {}), 1.3 * F);
-        // fires break out all over the city
-        BURN.forEach((h, j) => {
-          const on1 = ss(tt, T_FIRE + 0.5 * j, T_FIRE + 1.6 + 0.5 * j) * (1 - 0.5 * ss(tt, T_OUT + 4, T_OUT + 12));
-          if (on1 > 0) fire(flames, j, h.x, h.y + 0.2 * h.size, h.z, 0.9 * h.size * on1, time); else flames.hide(j);
-          plume(burnC, 10 * j, 10, h.x, h.y + 0.5 * h.size, h.z, time, { on: on1, rise: 34 * U, size: 2.0 * U, seed: j * 0.37 });
-        });
-        above(fireAt, BURN[1] || on(10, 10), 2 * F);
-        // Napoleon rides up to the Kremlin's gate and waits there; he goes with the column when it leaves
-        const nw = napoleonAt(AT, [[T_WAIT, army.napSlot(AT, {})], [T_WAIT + 3, GATE], [T_OUT + 2, GATE]], tt, napW);
-        if (nw) {
-          if (tt > T_OUT + 2) { const q = army.napSlot(army.headNow(), {}), f = ss(tt, T_OUT + 2, T_OUT + 6); nw.x = lerp(GATE.x, q.x, f); nw.z = lerp(GATE.z, q.z, f); nw.go = f > 0 && f < 1; nw.yaw = nw.go ? facing(GATE, q) : q.yaw; }
-          walk(army.crowds.napoleon, 0, nw, F, t, { yaw: !nw.go && tt > T_WAIT + 3 && tt < T_OUT + 2 ? TOWARD : undefined, turn: 1 });
-          above(napAt, nw, 1.4 * F);
-        } else above(napAt, GATE, 1.4 * F);
-        this.focus.copy(on(0, 6));
+        [near(KREM, -1.2, -0.2), near(KREM, 1.0, 0.3), near(KREM, 0, -1.4)].forEach((q, k) => domes.put(k, q.x, q.y, q.z, WEST, 0.9 * F * p));
+        const bq = near(KREM, 1.6, -1.2); bell.put(0, bq.x, bq.y, bq.z, 0, 0.85 * F * p);
+        above(inAt, army.headAt({}), 1.6 * MAN);
+        burning(flames, burnC, BURN, tt, T_FIRE, 0.28, time, { dying: [T_OUT + 4, T_OUT + 12], rise: 36 });
+        above(fireAt, BURN[3] || CITYC, 2.2 * F);
+        // Napoleon rides from his place, out by the side of the body, over the bridge to the Kremlin's gate, and waits;
+        // he rides back to his place when the body turns to go
+        const home = army.placeOf(NK, AT, {}), side = aside(NK, AT, -1, 4), front = near(TIP, 4, -1);
+        const ride = [[T_RIDE, home], [T_RIDE + 0.8, side], [T_RIDE + 2.8, front], [T_RIDE + 3.8, BR0], [T_RIDE + 5.0, BR1], [T_RIDE + 6.2, GATE]];
+        const back = ride.slice(1, -1).reverse().map(([tm, q], j) => [T_OUT + 1.1 * (j + 1), q]);
+        along([[0, home], ...ride, [T_OUT, GATE], ...back], tt, w);
+        if (tt > back.at(-1)[0]) rejoin(NK, side, back.at(-1)[0], back.at(-1)[0] + 1.6, tt, w);
+        if (army.eased(NK, AT, w)) {
+          const onDeck = Math.hypot(w.x - BR.x, w.z - BR.z) < 4.6 * U;
+          army.act(NK, w, t, { yaw: !w.go && tt > T_RIDE + 6.4 && tt < T_OUT ? SOUTH : undefined, turn: 1, y: onDeck ? deck : undefined });
+          above(napAt, w, 1.5 * NAP);
+        } else above(napAt, GATE, 1.5 * NAP);
+        this.focus.copy(CITYC);
         tell(this, t, local, [[0, inAt, 'n'], [T_FIRE, fireAt, 'n'], [T_WAIT, napAt, 'ne']]);
       } }));
   }
 
-  // ---- VI. Maloyaroslavets. The eye looks west over the little town on its hill. The column comes in from the right
-  // and towards the eye, and halts in the town. The Russians come in from the left; the two lines fight in the
-  // streets, forward and back, and the town burns. Then the column turns about and marches back the way it came, to
-  // the right, north.
+  // ---- VI. Maloyaroslavets. The eye looks west over the little town at the bend of the road. The body comes down from
+  // the right over the Luzha and halts at the town. Twenty-four Russians come up from the south, on the left; twenty-four
+  // of the French go out of the body to meet them, and the two lines fight across the south of the town, forward and
+  // back, and the town burns. Six of each fall. The Russians fall back south, out of the picture; the body turns and
+  // marches back north, to the right.
   {
-    const g = S.group(), AT = kmOf('Maloyaroslavets'), { on, RIGHT, LEFT } = sight('Maloyaroslavets');
-    const T_COME = 4, T_FIGHT = 7, T_BACK = 16, PUSH = 26;
-    const homes = town(g, { at: on(-9, 16), r: 9, pitch: 3.6, yaw: 0.3, seed: 13, trees: 0.2,
-      kinds: [['izba', 0.48, 6], ['church', 0.6, 0.7]], clear: [...roadSide(AT - 30, AT + 30, 9.5)] });
-    const russians = crowd(g, S.fig('russian'), 7, { tints: GREENS }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 28, { cast: false });
-    const flames = crowd(g, K.flame(), 5, { cast: false }), burnC = crowd(g, K.puff([0.40, 0.38, 0.36], 3), 50, { cast: false });
-    const BURN = homes.lots.filter((h, k) => k % 3 === 1).slice(0, 5);
-    // the front where they meet swings to and fro across the town: x of it (r km), at each moment of the fight
-    const SWAY = [[T_FIGHT, -6], [T_FIGHT + 2.2, -14], [T_FIGHT + 4.4, -2], [T_FIGHT + 6.6, -12], [T_FIGHT + 8.8, -5]];
+    const g = S.group(), AT = kmOf('Maloyaroslavets'), X = crossKm(LUZHA, AT - 10);
+    let TIPKM = AT; { let best = -Infinity; for (let k = AT - 8; k < AT + 8; k += 0.25) { const q = roadAt(k); if (q.z > best) { best = q.z; TIPKM = k; } } }
+    const TIP = roadAt(TIPKM), TOWN = near(TIP, 1, 23);
+    const T_COME = 3, T_FIGHT = 7, T_BACK = 17, PUSH = 32, NR = 24;
+    const n = narrows({ to: TIPKM + 34 });
+    ribbon(g, LUZHA, WATER * 0.55, { near: [roadAt(X), 16] });
+    const lay = bridges(g, n, X, 'trestle', 2);
+    const LINE_AT = near(TIP, 0, 12);                  // where the two lines meet: between the head of the body and the town
+    // the lines meet on the town's market square, open to the north (the road, and the body on it); houses stand round
+    // it on the other three sides, and along the main street that leaves it to the south. The Russians come up that
+    // street in a column three abreast, spread out over the square into their eight files, and go back down it the
+    // same way. No house stands on the square or in the street
+    const across = j => -9 + 2.6 * (j % 8), depth = j => Math.floor(j / 8) * 2.4;
+    const HQ = near(LINE_AT, -1.5, 3), HEAD0 = near(LINE_AT, -2, 34), HEAD2 = near(LINE_AT, -2.5, 60);    // the column's head: on the square, at the town's edge, gone
+    const inColumn = (j, head) => near(head, (j % 3 - 1) * 1.4, Math.floor(j / 3) * 2.2);              // (the street runs north and south)
+    const open = q => { const a = (q.x - LINE_AT.x) / U, f = (q.z - LINE_AT.z) / U; return f < -2 || (Math.abs(a) < 12.5 && f < 17) || (a > -6.5 && a < 3.5); };
+    const homes = town(g, { at: near(LINE_AT, 0, 14), r: 22, pitch: 3.1, yaw: 0.3, seed: 13, trees: 0.12, keep: q => !open(q),
+      kinds: [['izba', 0.42, 6], ['town_house', 0.46, 1], ['church', 0.55, 0.7]], clear: street(n, 2.6) });
+    const russians = crowd(g, S.fig('russian'), NR, { tints: GREENS }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 7 * 8, { cast: false });
+    const flames = crowd(g, K.flame(), 6, { cast: false }), burnC = crowd(g, K.puff([0.40, 0.38, 0.36], 3), 60, { cast: false });
+    const BURN = homes.lots.filter((h, k) => k % 3 === 1).slice(0, 6);
+    // the front where they meet swings to and fro across the square: how far south of LINE_AT it is at each moment
+    const SWAY = [[T_FIGHT, 0], [T_FIGHT + 2.2, 3], [T_FIGHT + 4.4, -2], [T_FIGHT + 6.6, 2.5], [T_FIGHT + 8.8, 0.5]];
     const frontAt = t => { let k = 0; while (k < SWAY.length - 2 && t >= SWAY[k + 1][0]) k++; const [t0, a] = SWAY[k], [t1, b] = SWAY[k + 1]; return lerp(a, b, ss(t, t0, t1)); };
-    const ROWS = [-14, -11, -8, -5, -2, 1, 4];
-    const FRONT = standing(AT - 0.5).slice(0, 7);
+    // the French who go out: the front of the foot, on the left of the body (the south side, where the town is); the
+    // six who fall are the first of them that Minard's count loses
+    const cands = standing(AT, isFoot).filter(k => !M[k].guard && army.blockOf(k, AT).side < 0);
+    const FALL = [...cands].sort((a, b) => M[b].rank - M[a].rank).slice(0, 6);
+    const FRONT = [...FALL, ...cands.filter(k => !FALL.includes(k)).sort((a, b) => army.blockOf(a, AT).D - army.blockOf(b, AT).D).slice(0, 18)];
+    const order = spread(FRONT, FALL), T_DOWN = new Map(FALL.map((k, j) => [k, T_FIGHT + 2.5 + 1.1 * j]));
+    FALL.forEach(k => { M[k].dies = AT + 0.5; });
+    const RFALL = new Map([[2, 9.6], [5, 10.4], [9, 12.1], [13, 13.0], [17, 14.2], [21, 15.0]]);
+    const french = (j, x) => near(LINE_AT, across(j), x - 0.4 - depth(j)), russian = (j, x) => near(LINE_AT, across(j), x + 3.4 + depth(j));
+    FALL.forEach(k => { const j = order.get(k), q = french(j, frontAt(T_DOWN.get(k))); army.fellAt.set(k, { x: q.x, z: q.z, yaw: SOUTH + (rnd(k, 3) - 0.5) }); });
     const w = {}, townAt = new V(), fightAt = new V(), backAt = new V();
-    add(withArmy({ key: keyOf('Maloyaroslavets'), centre: on(-4, 0), radius: 0.06, group: g, rest: 11, focus: new V(),
+    const sc = add(withArmy({ key: keyOf('Maloyaroslavets'), centre: TOWN, radius: 0.06, group: g, rest: 12, focus: new V(),
       update({ t, local, p, time, fx }) {
-        const s = F * p, tt = hurried(t, AT), x = frontAt(tt);
-        pushFrom(AT, PUSH * ss(tt, T_BACK + 1, T_BACK + 9), local);
+        const s = MAN * p, tt = hurried(t, AT), x = frontAt(tt), fighting = tt > T_FIGHT && tt < SWAY.at(-1)[0];
+        pushFrom(AT, PUSH * ss(tt, T_BACK + 3, T_BACK + 12), local);
+        lay(p);
         homes(p);
-        above(townAt, on(-9, 14), 1.5 * F);
+        above(townAt, TOWN, 1.6 * F);
         let flash = 0;
-        // the Russians march in from the left and fight across the town
-        ROWS.forEach((f, k) => {
-          if (k >= 7) return;
-          const mine = on(x - 4.2, f), wait = on(-24, f * 1.1);
-          along([[0, on(-80, f * 1.4)], [T_COME + 0.2 * k, on(-80, f * 1.4)], [T_FIGHT - 0.4, wait], [T_FIGHT, mine]], tt, w);
-          if (tt >= T_FIGHT) { w.x = mine.x; w.z = mine.z; w.go = tt < SWAY.at(-1)[0]; w.yaw = RIGHT; }
-          if (tt > T_BACK) { along([[T_BACK, mine], [T_BACK + 3, on(-22, f * 1.2)]], tt, w); }
-          const clash = tt > T_FIGHT && tt < T_BACK ? 1 : 0;
-          if (clash && !(tt > SWAY.at(-1)[0])) fight(russians, k, w, RIGHT, s, beat(tt, 1.4, 0.3 * k + 0.5), beat(tt, 1.4, 0.3 * k), 1, { thrust: true });
-          else walk(russians, k, w, s, t + k, { yaw: w.go ? undefined : RIGHT, turn: 1, arms: [0, tt > T_BACK + 3 ? 0 : AIM * ss(tt, SWAY.at(-1)[0], SWAY.at(-1)[0] + 0.6)] });
-          if (k % 3 === 0 && tt > SWAY.at(-1)[0] && tt < T_BACK) flash = Math.max(flash, shoot(smokeC, 7 * (k / 3), w, RIGHT, [SWAY.at(-1)[0] + 1 + 0.3 * k, SWAY.at(-1)[0] + 3.5 + 0.3 * k], tt, p));
-        });
-        // the front of the column goes into the town to meet them, and comes back to the column to turn about
-        FRONT.forEach((k, j) => {
-          const m = army.members[k], f = ROWS[j], mine = on(x + 0.2, f), from = homeOf(k, AT);
-          along([[0, from], [T_FIGHT - 2.5 + 0.12 * j, from], [T_FIGHT, mine]], tt, w);
-          if (tt >= T_FIGHT && tt < T_BACK) { w.x = mine.x; w.z = mine.z; w.go = tt < SWAY.at(-1)[0]; w.yaw = LEFT; }
-          if (tt >= T_BACK) rejoin(k, mine, T_BACK + 0.1 * j, T_BACK + 3.5 + 0.1 * j, tt, w);
+        // the Russians march up from the south and fight across the square; six fall; the rest fall back south
+        for (let j = 0; j < NR; j++) {
+          const mine = russian(j, x), from = inColumn(j, HEAD0);
+          const tf = RFALL.get(j);
+          if (tf !== undefined && tt > tf) { down(russians, j, russian(j, frontAt(tf)), NORTH, MAN, ss(tt, tf, tf + 0.9), false); continue; }
+          along([[0, from], [0.2, from], [4.2, inColumn(j, HQ)], [T_FIGHT, mine]], tt, w);
+          if (tt >= T_FIGHT && tt < T_BACK) { w.x = mine.x; w.z = mine.z; w.go = fighting; w.yaw = NORTH; }
+          if (tt >= T_BACK) along([[T_BACK, mine], [T_BACK + 2.6, inColumn(j, HQ)], [T_BACK + 6.6, from], [T_BACK + 10, inColumn(j, HEAD2)]], tt, w);
+          if (fighting && depth(j) === 0) fight(russians, j, w, NORTH, s, beat(tt, 1.4, 0.3 * j + 0.5), beat(tt, 1.4, 0.3 * j), 1, { thrust: true });
+          else walk(russians, j, w, s, t + j, { yaw: w.go ? undefined : NORTH, turn: 1, arms: [0, tt > SWAY.at(-1)[0] && tt < T_BACK ? AIM : 0] });
+          if (j % 3 === 0 && tt > SWAY.at(-1)[0] && tt < T_BACK) flash = Math.max(flash, shoot(smokeC, 7 * (j / 3), w, NORTH, [SWAY.at(-1)[0] + 1 + 0.1 * j, SWAY.at(-1)[0] + 3.5 + 0.1 * j], tt, p));
+        }
+        // the French go out of the body to the left, and into the square to meet them; and back into the body to turn
+        FRONT.forEach((k, i) => {
+          const j = order.get(k), mine = french(j, x), from = army.placeOf(k, AT, {}), tf = T_DOWN.get(k);
+          along([[0, from], [T_FIGHT - 6.2 + 0.04 * i, from], [T_FIGHT - 4.6 + 0.04 * i, aside(k, AT, -1)], [T_FIGHT, mine]], tt, w);
+          if (tt >= T_FIGHT && tt < T_BACK) { w.x = mine.x; w.z = mine.z; w.go = fighting; w.yaw = SOUTH; }
+          if (tt >= T_BACK) rejoin(k, mine, T_BACK + 0.05 * i, T_BACK + 5.5 + 0.05 * i, tt, w);
           if (!army.eased(k, AT, w)) return;
-          if (tt > T_FIGHT && tt < SWAY.at(-1)[0]) fight(m.c, m.i, w, LEFT, F, beat(tt, 1.4, 0.3 * j), beat(tt, 1.4, 0.3 * j + 0.5), 1, { thrust: true });
-          else walk(m.c, m.i, w, F, t + k * 0.37, { yaw: w.go ? undefined : tt < T_BACK ? LEFT : undefined, turn: 1, arms: [0, tt < T_BACK ? AIM * ss(tt, SWAY.at(-1)[0], SWAY.at(-1)[0] + 0.6) : 0] });
-          if (j === 3) above(fightAt, mine, 1.3 * F);
+          if (tf !== undefined && tt > tf) { const q = army.fellAt.get(k); army.act(k, { x: q.x, z: q.z, yaw: q.yaw }, t, { down: ss(tt, tf, tf + 0.9) }); return; }
+          if (fighting && depth(j) === 0) army.act(k, { x: w.x, z: w.z, yaw: SOUTH }, t, { fight: [beat(tt, 1.4, 0.3 * j), beat(tt, 1.4, 0.3 * j + 0.5)] });
+          else army.act(k, w, t, { yaw: w.go ? undefined : tt < T_BACK ? SOUTH : undefined, turn: 1, arms: [0, tt < T_BACK && tt > SWAY.at(-1)[0] ? AIM : 0] });
+          if (j === 3) above(fightAt, mine, 1.6 * MAN);
         });
         fx.flash = Math.max(fx.flash, 0.1 * flash);
-        // the town burns
-        BURN.forEach((h, j) => {
-          const on1 = ss(tt, T_FIGHT + 2 + 1.2 * j, T_FIGHT + 3.5 + 1.2 * j);
-          if (on1 > 0) fire(flames, j, h.x, h.y + 0.2 * h.size, h.z, 0.9 * h.size * on1, time); else flames.hide(j);
-          plume(burnC, 10 * j, 10, h.x, h.y + 0.5 * h.size, h.z, time, { on: on1, rise: 28 * U, size: 1.8 * U, seed: j * 0.37 });
-        });
-        above(backAt, army.slot(0, army.headNow(), {}), 1.3 * F);
-        this.focus.copy(on(-4, 0));
+        burning(flames, burnC, BURN, tt, T_FIGHT + 2, 1.2, time, { rise: 28 });
+        above(backAt, army.headAt({}), 1.6 * MAN);
+        this.focus.copy(TOWN);
         tell(this, t, local, [[0, townAt, 'n'], [T_COME + 1, fightAt, 'n'], [T_BACK, backAt, 'n']]);
       } }));
+    for (const [j, tf] of RFALL) grave(sc, 'russian', russian(j, frontAt(tf)), NORTH);
   }
 
-  // ---- VII. Vyazma. The eye looks north; there is snow on the ground. The column comes from the right and goes on to
-  // the left and towards the eye, a gun and a wagon of the train behind it. Cossacks ride in from the right at its
-  // rear, and are driven off by its fire, twice. The horses of the gun and the wagon fall, and the column goes on and
-  // leaves them on the road.
+  // ---- VII. Vyazma. The eye looks north; there is snow on the ground. The column comes from the right, over the bridge
+  // and on to the left through the town. Cossacks ride in at its far side, twice, and are driven off by its fire; two
+  // of them fall, and seven of the French. Horses die in the snow, and their riders walk on.
   {
-    const g = S.group(), AT = kmOf('Vyazma'), { on, RIGHT, LEFT } = sight('Vyazma');
-    const T_RAID = [1.5, 6.5], T_SNOW = 9.5, T_ON = 11.5, T_COUNT = 15, PUSH = 16;
-    const gunC = crowd(g, S.fig('gun')), wagonC = crowd(g, S.fig('wagon')), teams = crowd(g, S.fig('horse'), 2);
-    const cossacks = crowd(g, S.fig('cossack'), 4), dirt = crowd(g, K.puff([0.90, 0.90, 0.92], 2), 20, { cast: false }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 21, { cast: false });
-    const GUN = army.lateral(AT - 9, 0, {}), WAGON = army.lateral(AT - 15, 1.5, {}), HORSE = [army.lateral(AT - 6.2, 0, {}), army.lateral(AT - 12.0, 1.5, {})];
-    const REAR = standing(AT + PUSH + 1).slice(-3);
-    const RAID = j => [on(80, 8 + 5 * j), on(30, 6 + 4 * j), on(80, 10 + 5 * j)];
-    const w = {}, raidAt = new V(), gunAt = new V(), headAt = new V();
-    add(withArmy({ key: keyOf('Vyazma'), centre: on(4, 2), radius: 0.06, group: g, rest: 13, focus: new V(),
+    const g = S.group(), AT = kmOf('Vyazma'), X = (crossKm(VYAZMA, AT + 1.5, 3) + crossKm(VYAZMA, AT + 3.5, 1.5)) / 2, TOWN = P(34.28, 55.205);
+    const T_RAID = [1.5, 6.5], T_SNOW = 9.5, T_ON = 11.5, T_COUNT = 15, PUSH = 18, NC = 15, RAIDKM = AT - 22;
+    const n = narrows({ to: kmNear(TOWN, AT, AT + 40) + 12 });
+    ribbon(g, VYAZMA, WATER * 0.55, { near: [TOWN, 16], colour: [0.36, 0.46, 0.57], inner: 0.5, ripple: 0.12 });     // (open water, dark between banks of snow)
+    const lay = bridges(g, n, X, 'trestle', 2);
+    overTown(n, TOWN, 13, AT - 60, AT + 60);
+    const homes = town(g, { at: TOWN, r: 13, pitch: 3.1, yaw: 0.2, seed: 31, trees: 0.12,
+      kinds: [['izba', 0.42, 5], ['town_house', 0.46, 1.5], ['church', 0.54, 0.9]], clear: [...street(n), ...riverSide(VYAZMA, WATER * 0.55 + 1.3)] });
+    const cossacks = crowd(g, S.fig('cossack'), NC), dirt = crowd(g, K.puff([0.90, 0.90, 0.92], 2), 5 * NC, { cast: false }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 7 * 6, { cast: false });
+    // the seven who fall here, where they stand in the column; the six on its far side nearest the raids turn and fire
+    const FALL = fallingIn(AT - 8, AT + 8).slice(0, 7);
+    const T_FALL = new Map(FALL.map((k, j) => [k, T_RAID[j % 2] + 1.6 + 0.6 * j]));
+    FALL.forEach(k => { M[k].dies = AT + 0.5; });
+    const RAIDAT = lateral(RAIDKM, 0, {});
+    let REAR = null;
+    const prep = () => {                              // (where they stand is known once every scene is made: on the first frame)
+      if (REAR) return;
+      FALL.forEach(k => { const q = army.placeOf(k, AT, {}); army.fellAt.set(k, { x: q.x, z: q.z, yaw: q.yaw + (rnd(k, 7) - 0.5) * 2 }); });
+      REAR = standing(AT).filter(k => !FALL.includes(k) && army.blockOf(k, AT).side > 0).map(k => [k, army.placeOf(k, AT, {})])
+        .sort((a, b) => Math.hypot(a[1].x - RAIDAT.x, a[1].z - RAIDAT.z) - Math.hypot(b[1].x - RAIDAT.x, b[1].z - RAIDAT.z)).slice(0, 6).map(e => e[0]);
+    };
+    const far = army.halfAt(AT) + 4;
+    const RAID = j => [lateral(RAIDKM - 6 + 1.6 * j, 42 + 2 * (j % 3), {}), lateral(RAIDKM - 6 + 1.6 * j, far + 1.2 * (j % 3), {}), lateral(RAIDKM - 6 + 1.6 * j, 46 + 2 * (j % 3), {})];
+    const CFALL = new Map([[3, 1], [10, 0]]);
+    const H = M.map((m, k) => k).filter(k => M[k].mounted && M[k].horseDies < M[k].dies && M[k].horseDies >= AT && M[k].horseDies < AT + PUSH)[0];
+    const w = {}, raidAt = new V(), snowAt = new V(), headAt = new V(), toward = j => facing(RAID(j)[0], RAID(j)[1]);
+    const sc = add(withArmy({ key: keyOf('Vyazma'), centre: TOWN, radius: 0.06, group: g, rest: 13, focus: new V(),
       update({ t, local, p, time, fx }) {
-        const s = F * p, tt = hurried(t, AT);
-        pushFrom(AT, PUSH * ss(tt, T_ON, T_ON + 5), local);
-        // the gun and the wagon, and their horses, who fall in the snow
-        stand(gunC, 0, GUN, GUN.yaw, 0.8 * s); stand(wagonC, 0, WAGON, WAGON.yaw, 0.8 * s);
-        HORSE.forEach((q, k) => { const f = ss(tt, T_SNOW + 0.6 + 0.8 * k, T_SNOW + 1.5 + 0.8 * k); if (f > 0) down(teams, k, q, q.yaw, 0.95 * s, f, true); else stand(teams, k, q, q.yaw, 0.95 * s); });
-        above(gunAt, GUN, 1.0 * F);
-        // the Cossacks ride in at the rear of the column, twice, and are driven off
+        const s = MAN * p, tt = hurried(t, AT);
+        prep();
+        pushFrom(AT, PUSH * ss(tt, T_ON, T_ON + 6), local);
+        lay(p);
+        homes(p);
         let flash = 0;
-        for (let j = 0; j < 4; j++) {
-          const raid = T_RAID[j % 2], r = RAID(j);
-          along([[0, r[0]], [raid + 0.2 * j, r[0]], [raid + 1.8 + 0.2 * j, r[1]], [raid + 2.6 + 0.2 * j, r[1]], [raid + 4.2 + 0.2 * j, r[2]]], tt, w);
-          walk(cossacks, j, w, F * p, t + j, { yaw: w.go ? undefined : LEFT, turn: 1 });
+        // the Cossacks ride in at the column, twice, and are driven off; two fall
+        for (let j = 0; j < NC; j++) {
+          const raid = T_RAID[j % 2], r = RAID(j), hit = raid + 1.8 + 0.1 * j, cf = CFALL.get(j);
+          if (cf !== undefined && tt > hit) { down(cossacks, j, r[1], toward(j), MAN, ss(tt, hit, hit + 0.9), true); for (let d = 0; d < 5; d++) dirt.hide(5 * j + d); continue; }
+          along([[0, r[0]], [raid - 0.6 + 0.1 * j, r[0]], [hit, r[1]], [hit + 0.8, r[1]], [raid + 6 + 0.1 * j, r[2]]], tt, w);     // (at a gallop, but no faster than a horse goes)
+          walk(cossacks, j, w, s, t + j, { yaw: w.go ? undefined : toward(j), turn: 1 });
           dust(dirt, 5 * j, 5, w, time, 1.8 * U * p);
-          if (j === 0) above(raidAt, on(26, 8), 1.4 * F);
+          if (j === 0) above(raidAt, r[1], 1.6 * MAN);
         }
+        // the men on that side turn and fire
         REAR.forEach((k, j) => {
-          const m = army.members[k], home = homeOf(k, AT);
-          if (!acts(k, AT, [[0.01, home]], tt, w)) return;
-          if (tt > T_ON) { army.slot(k, army.headNow(), w); w.go = tt < T_ON + 5; w.v = PUSH / 5 * U; }
-          const aim = Math.max(...T_RAID.map(r => bump(tt, r + 0.8, r + 3.6)));
-          walk(m.c, m.i, w, F, t + k * 0.37, { yaw: aim > 0 ? turnTo(w.yaw, RIGHT, Math.min(1, aim * 3)) : undefined, arms: [0, AIM * Math.min(1, aim * 3)] });
-          if (aim > 0.5) flash = Math.max(flash, shoot(smokeC, 7 * j, w, RIGHT, T_RAID.map(r => r + 1.6 + 0.3 * j), tt, p));
+          const home = army.placeOf(k, army.headNow(), {});
+          if (!army.eased(k, AT, home)) return;
+          const aim = Math.max(...T_RAID.map(r => bump(tt, r + 0.8, r + 3.6))), out = facing(home, RAIDAT) + Math.PI / 2;
+          const yaw = turnTo(home.yaw, home.yaw - Math.PI / 2, Math.min(1, aim * 3));
+          home.go = false;
+          army.act(k, home, t, { yaw, arms: [0, AIM * Math.min(1, aim * 3)] });
+          if (aim > 0.5) flash = Math.max(flash, shoot(smokeC, 7 * j, home, home.yaw - Math.PI / 2, T_RAID.map(r => r + 1.6 + 0.3 * j), tt, p));
+          void out;
+        });
+        FALL.forEach(k => {
+          const q = army.fellAt.get(k), tf = T_FALL.get(k);
+          if (!army.eased(k, AT, { x: q.x, z: q.z, yaw: q.yaw })) return;
+          if (tt > tf) army.act(k, { x: q.x, z: q.z, yaw: q.yaw }, t, { down: ss(tt, tf, tf + 0.9) });
+          else army.act(k, { x: q.x, z: q.z, yaw: army.placeOf(k, AT, {}).yaw, go: false }, t, {});
         });
         fx.flash = Math.max(fx.flash, 0.08 * flash);
-        above(headAt, army.slot(0, army.headNow(), {}), 1.3 * F);
-        this.focus.copy(on(6, 2));
-        tell(this, t, local, [[0, raidAt, 'n'], [T_SNOW, gunAt, 'n'], [T_COUNT, headAt, 'n']]);
+        if (H !== undefined) above(snowAt, army.placeOf(H, Math.min(army.headNow(), M[H].horseDies), {}), 1.6 * MAN); else above(snowAt, lateral(AT - 10, 0, {}), 1.6 * MAN);
+        above(headAt, army.headAt({}), 1.6 * MAN);
+        this.focus.copy(TOWN);
+        tell(this, t, local, [[0, raidAt, 'n'], [T_SNOW, snowAt, 'n'], [T_COUNT, headAt, 'n']]);
       } }));
+    for (const [j] of CFALL) grave(sc, 'cossack', RAID(j)[1], toward(j), true);
   }
 
-  // ---- VIII. The Berezina. The eye looks north over the river, which runs down the picture from the far left. The
-  // column comes in from the right and halts on the east bank; the corps of the north have come in to it. Downstream,
-  // near the eye, the burnt bridge of Borisov; Russian guns on the far bank to the left. Engineers wade into the river
-  // and build two bridges of trestles, standing in the water; the column crosses them under fire, from right to left.
-  // Two are still on the east bank when the bridges are set on fire, and they are left there.
+  // ---- VIII. The Berezina. The eye looks north over the river. The body comes in from the right and halts on the east
+  // bank by the village of Studienka; the second corps comes in to it out of the north, and they become one. Two bridges
+  // of trestles stand in the river, built in the night. Far downstream, near the eye on the right, the burnt bridge of
+  // Borisov; on the far bank, near the eye on the left, a Russian army comes up from the south-west and fires on the
+  // crossing with its guns. (Both stand farther off than they did, so that at this scale they are seen apart.) The body
+  // crosses the bridges under fire, from right to left. Those still on the east bank when the bridges are set on fire
+  // are left there, and die there.
   {
-    const g = S.group(), AT = kmOf('The Berezina'), c = CROSS.berezina, { on, RIGHT, LEFT, TOWARD } = sight('The Berezina');
-    const T_WADE = 3, T_BUILT = 9.5, T_CROSS = 10, T_FIRE = 16, T_SINK = 21, PUSH = 26;
-    ribbon(g, BEREZINA, WATER, { colour: [0.40, 0.50, 0.60], power: 1, inner: 0.5, ripple: 0.12 });     // (open water, dark between banks of snow)
-    const lay = bridges(g, c, 'trestle', { bays: 3 });
-    const broken = crowd(g, S.fig('trestle'), 3, { tints: CHAR }), engineers = crowd(g, S.fig('pontonnier'), 6, { tints: TINTS });
-    const guns = crowd(g, S.fig('gun'), 2), russians = crowd(g, S.fig('russian'), 4, { tints: GREENS }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 14, { cast: false });
-    const flames = crowd(g, K.flame(), 4, { cast: false }), burnC = crowd(g, K.puff([0.38, 0.36, 0.34], 3), 40, { cast: false });
-    // Borisov's bridge, downstream, nearer the eye: three bays, burnt, one fallen in
-    const BRIDGE = P(28.45, 54.265), BY = facing(P(28.414, 54.271), P(28.471, 54.261)) + Math.PI / 2;
+    const g = S.group(), AT = kmOf('The Berezina'), X = crossKm(BEREZINA, AT + 8), { RIGHT } = sight('The Berezina');
+    const T_CROSS = 2.5, T_FIRE = 15, T_SINK = 19, PUSH = 54, NR = 24;
+    const LEFTB = M.map((m, k) => k).filter(k => M[k].left);
+    const n = narrows({ lanes: [-3.2, 3.2], abreast: 2, last: m => m.left });
+    ribbon(g, BEREZINA, WATER, { near: [roadAt(X), 58], colour: [0.36, 0.46, 0.57], inner: 0.5, ripple: 0.12 });     // (open water, dark between banks of snow)
+    const lay = bridges(g, n, X, 'trestle', 3);
+    n.hold = n.from - 3;
+    LEFTB.forEach(k => { M[k].dies = AT + PUSH + 0.5; });
+    const broken = crowd(g, S.fig('trestle'), 3, { tints: CHAR });
+    const guns = crowd(g, S.fig('gun'), 3), russians = crowd(g, S.fig('russian'), NR, { tints: GREENS }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 7 * 7, { cast: false });
+    const flames = crowd(g, K.flame(), 6, { cast: false }), burnC = crowd(g, K.puff([0.38, 0.36, 0.34], 3), 60, { cast: false });
+    const village = town(g, { at: P(28.405, 54.392), r: 6.5, pitch: 3.2, yaw: 0.4, seed: 41, trees: 0.25,
+      kinds: [['izba', 0.42, 1]], clear: [...bodyClear(AT - 60, X + 30, laneHalf(n) + 6), ...riverSide(BEREZINA, WATER + 1.5)] });
+    // Borisov's bridge, downstream: three bays, burnt, one fallen in
+    const BRIDGE = P(28.69, 54.134), BY = facing(P(28.643, 54.158), P(28.737, 54.110)) + Math.PI / 2;
     const BAYS = [-1, 0, 1].map(j => step(BRIDGE, BY, j * BAY));
-    // the engineers: from the east bank into the river, each under a bay
-    const BANK = army.lateral(c.km - c.half - 2.2, 0, {}), SPOTS = lay.bays.map(b => b), WAIT = rank(step(BANK, RIGHT, 2), TOWARD, 6, 2.4);
-    const GUNS = [on(-42, 18), on(-46, 10)], RUSS = [on(-38, 22), on(-41, 14), on(-44, 6), on(-48, 2)];
-    // the two left behind: of the corps of the north, at the back of the column, who never reach the bridges
-    const LEFTB = army.members.map((m, k) => k).filter(k => army.members[k].north).slice(1);
-    const STAY = LEFTB.map(k => homeOf(k, AT));
-    LEFTB.forEach((k, j) => { army.dies[k] = c.km - 0.5; army.fellAt.set(k, { x: STAY[j].x, z: STAY[j].z, yaw: STAY[j].yaw + Math.PI }); });
-    const w = {}, riverAt = new V(), workAt = new V(), fireAt = new V();
-    add(withArmy({ key: keyOf('The Berezina'), centre: on(0, 0), radius: 0.06, group: g, rest: 14, focus: new V(),
+    // the Russians on the far bank, come up from the south-west, facing the crossing
+    const RUSAT = P(27.97, 54.17), FACE = facing(RUSAT, roadAt(X + 6)), T_UPR = 3.2;
+    const GUNS = ranks(step(RUSAT, FACE, 4), FACE, 3, 1, 4, 0), RUSS = ranks(RUSAT, FACE, NR, 3, 1.65, 1.65);
+    const FROM = q => step(q, FACE + Math.PI, 14);
+    const w = {}, riverAt = new V(), crossAt_ = new V(), fireAt = new V(), sinkAt = new V();
+    add(withArmy({ key: keyOf('The Berezina'), centre: roadAt(X), radius: 0.06, group: g, rest: 15, focus: new V(),
       update({ t, local, p, time, fx }) {
-        const s = F * p, tt = hurried(t, AT);
-        pushFrom(AT, PUSH * ss(tt, T_CROSS, T_CROSS + 8), local);
+        const s = MAN * p, tt = hurried(t, AT);
+        pushFrom(AT, PUSH * ss(tt, T_CROSS, T_FIRE - 1), local);
         const burn = ss(tt, T_FIRE, T_FIRE + 2);
-        lay(p, ss(tt, T_WADE + 2, T_BUILT), { burn, sinkBy: ss(tt, T_SINK, T_SINK + 3) });
-        BAYS.forEach((q, j) => broken.put(j, q.x, gy(q.x, q.z) - (j === 1 ? 0.14 : 0.03) * BAY * U, q.z, BY + Math.PI / 2, BAY * U * p, 0, j === 1 ? 0.3 : 0));
-        above(riverAt, BAYS[0], 0.8 * F);
-        // the engineers wade in and stand in the water under the bays, chest deep
-        SPOTS.forEach((b, k) => {
-          along([[0, WAIT[k]], [T_WADE + 0.3 * k, WAIT[k]], [T_WADE + 3 + 0.3 * k, b]], tt, w);
-          const deep = ss(Math.hypot(w.x - BANK.x, w.z - BANK.z) / U, 1.5, 5) * 0.48;
-          walk(engineers, k, w, s, t + k, { y: gy(w.x, w.z) - deep * s, yaw: w.go ? undefined : facing(b, BANK) });
-        });
-        above(workAt, SPOTS[1], 1.0 * F);
-        // the Russian guns on the far bank fire on the crossing
+        lay(p, { burn, sinkBy: ss(tt, T_SINK, T_SINK + 3) });
+        village(p);
+        BAYS.forEach((q, j) => broken.put(j, q.x, gy(q.x, q.z) - (j === 1 ? 0.14 : 0.03) * BAY * U, q.z, BY, BAY * U * p, 0, j === 1 ? 0.3 : 0));
+        above(riverAt, BAYS[1], 0.8 * F);
+        // the Russian guns and men on the far bank fire on the crossing
         let flash = 0;
-        GUNS.forEach((q, k) => { stand(guns, k, q, RIGHT - 0.3, 0.8 * s); flash = Math.max(flash, shoot(smokeC, 7 * k, q, RIGHT - 0.3, [T_CROSS + 0.5 + 1.1 * k, T_CROSS + 3.5 + 1.1 * k, T_CROSS + 6.5 + k, T_FIRE + 1 + k], tt, p, true)); });
-        RUSS.forEach((q, k) => stand(russians, k, q, RIGHT - 0.2, s));
+        GUNS.forEach((q, k) => {
+          along([[0, FROM(q)], [T_UPR, q]], tt, w);
+          stand(guns, k, w, FACE, 0.8 * F * p);
+          flash = Math.max(flash, shoot(smokeC, 7 * k, q, FACE, [T_CROSS + 1.5 + 1.1 * k, T_CROSS + 4.5 + 1.1 * k, T_CROSS + 7.5 + k, T_FIRE + 1 + k], tt, p, true));
+        });
+        RUSS.forEach((q, k) => {
+          const aim = ss(tt, T_UPR + 0.3, T_UPR + 1.2);
+          along([[0, FROM(q)], [T_UPR, q]], tt, w);
+          walk(russians, k, w, s, t + k, { yaw: w.go ? undefined : FACE, arms: [0, AIM * aim] });
+          if (k % 6 === 0 && aim > 0.9) flash = Math.max(flash, shoot(smokeC, 21 + 7 * (k / 6), q, FACE, [T_CROSS + 2.5 + 0.4 * k, T_CROSS + 6 + 0.4 * k, T_CROSS + 10 + 0.4 * k], tt, p));
+        });
         fx.flash = Math.max(fx.flash, 0.1 * flash);
-        // those left behind stand on the bank, and sink down at the last
-        if (S.told() > AT - 0.5) LEFTB.forEach((k, j) => {
-          const m = army.members[k];
+        // those left behind, held on the bank: when the bridges are down, they sink down there
+        LEFTB.forEach((k, j) => {
+          if (army.headNow() < AT - 0.5 || M[k].dies <= army.headNow() - 30) return;
+          const f = ss(tt, T_SINK + 1 + 0.15 * j, T_SINK + 2 + 0.15 * j);
+          if (f <= 0) return;
           army.lend(k);
-          const f = ss(tt, T_SINK + 2 + 0.8 * j, T_SINK + 3 + 0.8 * j);
-          if (f > 0) down(m.c, m.i, STAY[j], STAY[j].yaw + Math.PI, F, f, false);
-          else stand(m.c, m.i, STAY[j], STAY[j].yaw + (tt > T_FIRE ? Math.PI : 0), F);
+          const q = army.placeOf(k, Math.min(army.headNow(), M[k].dies - 0.01), {}), yaw = q.yaw + (rnd(k, 9) - 0.5) * 2;
+          army.fellAt.set(k, { x: q.x, z: q.z, yaw });
+          army.act(k, { x: q.x, z: q.z, yaw }, t, { down: f });
+          if (j === 0) above(sinkAt, q, 1.6 * MAN);
         });
         // the bridges burn
         lay.bays.forEach((b, j) => {
-          if (j >= 4) return;
-          const on1 = burn * (1 - ss(tt, T_SINK + 2, T_SINK + 4));
-          if (on1 > 0) fire(flames, j, b.x, c.deck, b.z, 0.5 * s * on1, time); else flames.hide(j);
-          plume(burnC, 10 * j, 10, b.x, c.deck + 0.2 * s, b.z, time, { on: on1, rise: 26 * U, size: 1.6 * U, seed: j * 0.37 });
+          if (j % 3 !== 1) return;
+          const i = Math.floor(j / 3), on1 = burn * (1 - ss(tt, T_SINK + 2, T_SINK + 4));
+          if (i >= 6) return;
+          if (on1 > 0) fire(flames, i, b.x, n.decks[0].deck, b.z, 0.5 * F * on1 * p, time); else flames.hide(i);
+          plume(burnC, 10 * i, 10, b.x, n.decks[0].deck + 0.2 * F, b.z, time, { on: on1, rise: 26 * U, size: 1.6 * U, seed: i * 0.37 });
         });
-        above(fireAt, lay.bays[1], 1.0 * F);
-        this.focus.copy(on(0, 0));
-        tell(this, t, local, [[0, riverAt, 'ne'], [T_WADE, workAt, 'n'], [T_FIRE, fireAt, 'n']]);
+        above(crossAt_, lateral(X, 0, {}), 1.6 * MAN);
+        above(fireAt, lateral(n.from - 8, 0, {}), 1.6 * MAN);
+        this.focus.copy(roadAt(X));
+        tell(this, t, local, [[0, riverAt, 'ne'], [T_CROSS, crossAt_, 'n'], [T_FIRE, fireAt, 'n']]);
+        void RIGHT;
       } }));
   }
 
-  // ---- IX. Smorgon. The eye looks north over the snow. Of the army there is Ney, and Napoleon riding beside him. A
-  // sleigh waits on the road ahead; Napoleon rides to it, gets down, goes in, and it drives away west, to the left.
-  // Off the road to the right, the fires of the night: men lie frozen about them, and Cossacks lead away two who are
-  // still on their feet.
+  // ---- IX. Smorgon. The eye looks north over the snow. The body is small now. A sleigh waits on the road beyond the
+  // town; Napoleon rides out by the side of the body to it, gets down, goes in, and it drives away west, to the left, his
+  // grey led after it. Two men of the garrison of Vilna come along the road to meet the body, and fall in. In the night
+  // it halts by its fires, and three of its men freeze there.
   {
-    const g = S.group(), AT = kmOf('Smorgon'), { on, RIGHT, LEFT, AWAY } = sight('Smorgon');
-    const T_DOWN = 4.5, T_IN = 7, T_GO = 8, T_COLD = 10, T_NIGHT = 14;
+    const g = S.group(), AT = kmOf('Smorgon'), TOWN = P(26.397, 54.479), TK = kmNear(TOWN, AT - 10, AT + 20);
+    const T_DOWN = 5, T_IN = 7.5, T_GO = 8.5, T_COLD = 10, T_NIGHT = 13, PUSH = 16;
+    const n = overTown(narrows({ from: TK - 9, to: TK + 9, lanes: [-1.4, 1.4], abreast: 1 }), TOWN, 12, AT - 40, AT + 40);
+    const homes = town(g, { at: TOWN, r: 12, pitch: 3.1, yaw: 0.1, seed: 51, trees: 0.15,
+      kinds: [['izba', 0.42, 6], ['church', 0.54, 0.7]], clear: street(n) });
     const sleigh = crowd(g, S.fig('sleigh')), grey = crowd(g, S.fig('grey_horse')), nap = crowd(g, S.fig('napoleon'));
     const logsC = crowd(g, K.logs(), 3), flames = crowd(g, K.flame(), 3, { cast: false }), puffs = crowd(g, K.puff([0.56, 0.54, 0.52], 1), 30, { cast: false });
-    const frozen = crowd(g, S.fig('fusilier'), 7, { tints: TINTS }), stragglers = crowd(g, S.fig('fusilier'), 2, { tints: TINTS.slice(3) });
-    const cossacks = crowd(g, S.fig('cossack'), 2), dirt = crowd(g, K.puff([0.90, 0.90, 0.92], 2), 10, { cast: false });
-    const SLEIGH = army.lateral(AT + 13, 0, {}), DOOR = army.lateral(AT + 7.8, -2.4, {}), DISMOUNT = army.lateral(AT + 4.5, -6.5, {});
-    const SLEIGH_OFF = army.lateral(AT + 120, 0, {});
+    const NK = army.NAPK;
+    const SLEIGH = lateral(TK + 14, 0, {}), DISMOUNT = lateral(TK + 11, -3.0, {}), DOOR = lateral(TK + 13.4, -1.6, {}), SLEIGH_OFF = lateral(TK + 140, 0, {});
     army.napoleonLeaves(AT + 0.5);
-    const FIRES = [on(16, 8), on(26, 13), on(21, 21)];
-    const LYING = [[0, 0.6, 2.6], [0, 3.6, 3.0], [1, 1.2, 2.4], [1, 4.0, 2.8], [1, 5.6, 2.2], [2, 2.0, 2.6], [2, 4.6, 2.7]].map(([f, a, d]) => ({ q: near(FIRES[f], Math.cos(a) * d, Math.sin(a) * d), yaw: a + Math.PI }));
-    const HUDDLE = [near(FIRES[2], -2.4, 0.6), near(FIRES[2], 1.6, 2.2)];
-    const COSS = [on(40, 70), on(46, 72)], NEAR = [step(HUDDLE[0], 0.4, 3.4), step(HUDDLE[1], 0.6, 3.6)];
+    // the fires, beside the body; the three who freeze by them are the first that Minard's count loses after the stop
+    const FALL = fallingIn(AT + 1, AT + 200).slice(0, 3);
+    FALL.forEach(k => { M[k].dies = AT + 0.5; });
+    let FIRES = null, home = null, side = null, front = null;
     const w = {}, napW = {}, sleighAt = new V(), coldAt = new V(), fireAt = new V();
-    add(withArmy({ key: keyOf('Smorgon'), centre: on(4, 2), radius: 0.06, group: g, rest: 12, focus: new V(),
+    add(withArmy({ key: keyOf('Smorgon'), centre: TOWN, radius: 0.06, group: g, rest: 14, focus: new V(),
       update({ t, local, p, time }) {
-        const s = F * p, tt = hurried(t, AT);
-        // the sleigh waits, and when he is in it drives away west along the road
+        const tt = hurried(t, AT);
+        if (!FIRES) {                                 // (where the body stands is known once every scene is made: on the first frame)
+          home = army.placeOf(NK, AT, {}); side = aside(NK, AT, -1, 3); front = lateral(AT + 2, -(army.halfAt(AT) + 3), {});
+          FIRES = FALL.map((k, j) => aside(k, AT, j % 2 ? 1 : -1, 2.5));
+          FALL.forEach((k, j) => { const q = near(FIRES[j], 1.4, 1.0); army.fellAt.set(k, { x: q.x, z: q.z, yaw: facing(q, FIRES[j]) + Math.PI }); });
+        }
+        pushFrom(AT, PUSH * ss(tt, T_NIGHT + 6, T_NIGHT + 12), local);
+        homes(p);
+        // the sleigh waits, and when he is in it drives away west along the road, the grey led after it
         along([[0, SLEIGH], [T_GO, SLEIGH], [T_GO + 9, SLEIGH_OFF]], tt, w);
-        walk(sleigh, 0, w, s, t);
+        walk(sleigh, 0, w, F * p, t);
         above(sleighAt, w, 1.0 * F);
-        // Napoleon rides to it from beside the column, gets down from his grey, and goes in
-        const nw = napoleonAt(AT, [[1, army.napSlot(AT, {})], [T_DOWN - 0.4, DISMOUNT], [T_DOWN, DISMOUNT]], tt, napW);
-        const off = ss(tt, T_DOWN, T_DOWN + 0.6);
-        if (nw && tt < T_DOWN) { walk(army.crowds.napoleon, 0, nw, F, t); grey.hide(0); nap.hide(0); }
-        else if (tt >= T_DOWN) {
-          if (nw) army.crowds.napoleon.hide(0);
-          stand(grey, 0, DISMOUNT, napW.yaw ?? DISMOUNT.yaw, s);
-          const foot = step(DISMOUNT, (napW.yaw ?? DISMOUNT.yaw) - Math.PI / 2, 1.2);
+        // Napoleon rides out by the side of the body to it, gets down from his grey, and goes in
+        const lentNap = acts(NK, AT, [[1, home], [1.8, side], [3.6, front], [T_DOWN - 0.4, DISMOUNT], [T_DOWN, DISMOUNT]], tt, napW);
+        if (tt < T_DOWN) { if (lentNap) army.act(NK, napW, t); grey.hide(0); nap.hide(0); }
+        else {
+          if (lentNap) M[NK].c.hide(M[NK].i);
+          along([[T_DOWN, DISMOUNT], [T_GO + 0.6, DISMOUNT], [T_GO + 1.2, lateral(TK + 15, 0, {})], [T_GO + 10, lateral(TK + 138, 0, {})]], tt, w);
+          walk(grey, 0, w, NAP * p, t, { yaw: w.go ? undefined : napW.yaw ?? DISMOUNT.yaw });
+          const foot = step(DISMOUNT, (napW.yaw ?? DISMOUNT.yaw) - Math.PI / 2, 1.6), off = ss(tt, T_DOWN, T_DOWN + 0.6);
           along([[T_DOWN, foot], [T_DOWN + 0.6, foot], [T_IN, DOOR]], tt, w);
-          if (nw && tt < T_IN) walk(nap, 0, w, F, t, { lift: 0.42 * (1 - off) }); else nap.hide(0);
-        } else { grey.hide(0); nap.hide(0); }
-        // the fires of the night: men lie frozen about them; two stand there still, and are led away by Cossacks
-        FIRES.forEach((q, k) => { campfire(logsC, flames, k, q, s, time, k === 1 ? 0 : 0.8); plume(puffs, 10 * k, 10, q.x, q.y + 0.2 * s, q.z, time, { rise: 18 * U, size: 1.0 * U, seed: k * 0.3, on: k === 1 ? 0.3 : 1 }); });
-        LYING.forEach((l, k) => fallen(frozen, k, l.q, l.yaw, s, 1, { lie: lyingAt(l.q, l.yaw, s) }));
-        above(fireAt, FIRES[0], 0.8 * F);
-        COSS.forEach((q, k) => {
-          along([[0, q], [T_NIGHT + 0.5 + 0.3 * k, q], [T_NIGHT + 3.5 + 0.3 * k, NEAR[k]], [T_NIGHT + 5 + 0.3 * k, NEAR[k]], [T_NIGHT + 10 + 0.3 * k, q]], tt, w);
-          walk(cossacks, k, w, s, t + k, { turn: 1 });
-          dust(dirt, 5 * k, 5, w, time, 1.6 * U * p);
+          if (tt < T_IN) walk(nap, 0, w, NAP * p, t, { lift: 0.42 * (1 - off) }); else nap.hide(0);
+        }
+        // the fires of the night; three go out to them, and freeze there
+        FIRES.forEach((q, k) => { const on1 = ss(tt, T_NIGHT - 1, T_NIGHT); campfire(logsC, flames, k, q, F * p, time, on1); plume(puffs, 10 * k, 10, q.x, q.y + 0.2 * F, q.z, time, { rise: 18 * U, size: 1.0 * U, seed: k * 0.3, on: on1 }); });
+        FALL.forEach((k, j) => {
+          const q = army.fellAt.get(k), tf = T_NIGHT + 2 + 1.1 * j, from = army.placeOf(k, AT, {});
+          along([[0, from], [T_NIGHT - 1.5, from], [T_NIGHT, q]], tt, w);
+          if (!army.eased(k, AT, w)) return;
+          if (tt > tf) army.act(k, { x: q.x, z: q.z, yaw: q.yaw }, t, { down: ss(tt, tf, tf + 1.2) });
+          else army.act(k, w, t, { yaw: w.go ? undefined : facing(q, FIRES[j]), turn: 1 });
         });
-        HUDDLE.forEach((q, k) => {
-          const away = step(COSS[k], facing(COSS[k], q), 5);
-          along([[0, q], [T_NIGHT + 5 + 0.3 * k, q], [T_NIGHT + 10.5 + 0.3 * k, away]], tt, w);
-          walk(stragglers, k, w, s, t + k, { yaw: w.go ? undefined : facing(q, FIRES[2]), turn: 1 });
-        });
-        above(coldAt, army.slot(0, AT, {}), 1.3 * F);
-        this.focus.copy(on(8, 4));
+        above(coldAt, army.headAt({}), 1.6 * MAN);
+        above(fireAt, FIRES[0], 1.2 * F);
+        this.focus.copy(TOWN);
         tell(this, t, local, [[0, sleighAt, 'n'], [T_COLD, coldAt, 'n'], [T_NIGHT, fireAt, 'n']]);
       } }));
   }
 
-  // ---- X. Kovno. The eye looks west over the frozen Niemen, the town on the right. Ney, the last of the army, comes up
-  // from the eye and crosses the ice to the left; Cossacks come after him to the bank. On the far side he turns, brings
-  // up his musket and fires, and they turn back. He stays there, at the end of the road, while the chart is shown.
+  // ---- X. Kovno. The eye looks west over the frozen Niemen, the old town between it and the Neris. What is left of the
+  // main army comes in from the right, and the third corps comes down to it out of the north and falls in; they go
+  // through the town to the ice and cross it, Ney last; Cossacks come after them to the bank. On the far side Ney turns,
+  // brings up his musket and fires, and they turn back, and stop a way off to watch. He stays there, at the end of the
+  // road, while the chart is shown.
   {
-    const g = S.group(), AT = kmOf('Kovno'), c = CROSS.kovno, { on, RIGHT, LEFT, TOWARD } = sight('Kovno');
-    const T_CROSS = 2, T_TURN = 10.5, T_FIRE = 13, ADV = END_ROAD - AT;
-    ribbon(g, NIEMEN, WATER, { colour: [0.84, 0.89, 0.96], ripple: 0, inner: 0.7 });
-    const homes = town(g, { at: on(14, 7), r: 12, pitch: 3.6, yaw: 0.35, seed: 17, trees: 0.15,
-      kinds: [['izba', 0.48, 4], ['town_house', 0.52, 1.6], ['church', 0.6, 0.6]], clear: [...roadSide(AT - 40, END_ROAD, 10), [army.lateral(c.km, 0, {}), WATER + 7]] });
+    const g = S.group(), AT = kmOf('Kovno'), X = crossKm(NIEMEN, AT + 6, 12), TOWN = P(23.975, 54.905);
+    const T_CROSS = 3.5, T_TURN = 12, T_FIRE = 14.5;
+    let ADV = null;
+    const n = overTown(narrows({ from: AT + 3, to: END_ROAD + 10, lanes: [-1.3, 1.3], abreast: 1 }), TOWN, 15, AT - 60, END_ROAD);
+    ribbon(g, NIEMEN, WATER * 0.65, { near: [roadAt(X), 40], ...ICE });
+    ribbon(g, NERIS, WATER * 0.35, { near: [TOWN, 26], ...ICE });
+    // the old town is on the near bank, between the Niemen and the Neris; on the far bank, where the road ends and what
+    // is left of the army stands, there are no houses
+    const nearBank = sideOf(NIEMEN, roadAt(X - 8));
+    // nor where the third corps comes in out of the north, waits, and comes down to the road to fall in
+    const thirdWay = [];
+    M.forEach((m, k) => { if (m.group === 'third' && m.joins !== undefined) for (let h = AT - 60; h <= m.joins + 2; h += 1) thirdWay.push([army.placeOf(k, h, {}), 1.7]); });
+    const homes = town(g, { at: TOWN, r: 15, pitch: 2.7, yaw: 0.35, seed: 17, trees: 0.1, keep: q => sideOf(NIEMEN, q) === nearBank,
+      kinds: [['izba', 0.42, 4], ['town_house', 0.46, 1.6], ['church', 0.55, 0.7]], clear: [...street(n), ...riverSide(NIEMEN, WATER * 0.65 + 1.2), ...riverSide(NERIS, WATER * 0.35 + 1), ...thirdWay] });
     const cossacks = crowd(g, S.fig('cossack'), 3), dirt = crowd(g, K.puff([0.90, 0.90, 0.92], 2), 15, { cast: false }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 7, { cast: false });
-    const BANK = army.lateral(c.km - WATER - 3.5, 0, {});
+    const BANK = lateral(X - 6, 0, {}), ney = M.findIndex(m => m.ney), THIRD = M.findIndex(m => m.group === 'third' && m.joins !== undefined);
     // (they ride back only some way, and stand: ridden on past the eye they would take the lens's focus with them)
-    const CHASE = [-1, 0, 1].map(j => ({ from: army.lateral(AT - 70, 3.5 * j, {}), to: army.lateral(c.km - WATER - 3.2 - 1.2 * Math.abs(j), 3.8 * j, {}),
-      back: army.lateral(c.km - WATER - 30 - 1.2 * Math.abs(j), 3.6 * j, {}) }));
-    const END = army.lateral(END_ROAD, 0, {});
-    const w = {}, iceAt = new V(), neyAt = new V();
-    add(withArmy({ key: keyOf('Kovno'), centre: on(0, 0), radius: 0.06, group: g, rest: 15, focus: new V(), span: [-0.56, 1.56],
+    const CHASE = [-1, 0, 1].map(j => ({ from: lateral(AT - 70, 3.5 * j, {}), to: lateral(X - 7 - 1.2 * Math.abs(j), 3.8 * j, {}), back: lateral(X - 34 - 1.2 * Math.abs(j), 3.6 * j, {}) }));
+    const END = lateral(END_ROAD, 0, {});
+    const w = {}, iceAt = new V(), northAt = new V(), neyAt = new V();
+    add(withArmy({ key: keyOf('Kovno'), centre: TOWN, radius: 0.06, group: g, rest: 15, focus: new V(), span: [-0.56, 1.56],
       update({ t, local, p, time, fx }) {
-        const s = F * p, tt = hurried(t, AT), adv = ADV * ss(tt, T_CROSS, T_CROSS + 7.5);
+        ADV ??= X + 10 + (n.q.get(ney)?.D ?? 0) - AT;     // (on till Ney, the last in the lane, is over)
+        const s = MAN * p, tt = hurried(t, AT), adv = ADV * ss(tt, T_CROSS, T_CROSS + 7.5);
         pushFrom(AT, adv, Math.min(0, local));
         homes(p);
-        above(iceAt, army.lateral(c.km, 0, {}), 0.6 * F);
-        // the Cossacks ride up the road after him, to the bank, and turn back when he fires; a way off they stop, and
+        above(iceAt, lateral(X, 0, {}), 0.8 * MAN);
+        if (THIRD >= 0) above(northAt, army.placeOf(THIRD, army.headNow(), {}), 1.6 * MAN); else above(northAt, TOWN, MAN);
+        // the Cossacks ride up the road after them, to the bank, and turn back when Ney fires; a way off they stop, and
         // turn round to watch him
         CHASE.forEach((ch, k) => {
           const halt = T_FIRE + 4.4 + 0.3 * k;
@@ -981,18 +1537,20 @@ export function makeScenes(S) {
           walk(cossacks, k, w, s, t + k, { yaw, turn: 1 });
           dust(dirt, 5 * k, 5, w, time, 1.6 * U * p);
         });
-        // Ney: the column is he; on the far side he turns, aims and fires
-        const m = army.members[0];
-        if (tt > T_CROSS + 7.5 && army.eased(0, AT, w)) {
-          const at = army.slot(0, army.headNow(), {}), back = facing(at, BANK), turn = ss(tt, T_TURN, T_TURN + 0.8), aim = ss(tt, T_TURN + 1, T_TURN + 1.9) * (1 - ss(tt, T_FIRE + 3.5, T_FIRE + 4.5));
-          w.x = at.x; w.z = at.z; w.go = false;
-          stand(m.c, m.i, at, turnTo(at.yaw, back, turn), s, { arms: [0, AIM * aim] });
-          w.yaw = back;
-          fx.flash = Math.max(fx.flash, 0.1 * shoot(smokeC, 0, at, back, [T_FIRE], tt, p));
+        // Ney, the last of them: on the far side he turns, aims and fires
+        if (tt > T_CROSS + 7.5) {
+          const at = army.placeOf(ney, army.headNow(), {});
+          if (army.eased(ney, AT, at)) {
+            const back = facing(at, BANK), turn = ss(tt, T_TURN, T_TURN + 0.8), aim = ss(tt, T_TURN + 1, T_TURN + 1.9) * (1 - ss(tt, T_FIRE + 3.5, T_FIRE + 4.5));
+            at.go = false;
+            army.act(ney, at, t, { yaw: turnTo(at.yaw, back, turn), arms: [0, AIM * aim], size: NEY * p });
+            fx.flash = Math.max(fx.flash, 0.1 * shoot(smokeC, 0, at, back, [T_FIRE], tt, p));
+          }
         }
-        above(neyAt, army.slot(0, army.headNow(), {}), 1.3 * F);
-        this.focus.copy(on(0, 0));
+        above(neyAt, army.placeOf(ney, army.headNow(), {}), 1.6 * NEY);
+        this.focus.copy(TOWN);
         tell(this, t, local, [[0, iceAt, 'n'], [T_TURN, neyAt, 'n'], [T_FIRE + 3, neyAt, 'n']]);
+        void northAt;
       } }));
   }
 
@@ -1000,19 +1558,24 @@ export function makeScenes(S) {
   // Dnieper, and keeps off his title, which the chart writes above them (chart.py, TITLE_AT)
   {
     const keep = [], head = P(32.3, 54.0);
-    for (let lo = 28.0; lo <= 32.8; lo += 0.4) for (let la = 55.95; la <= 56.66; la += 0.175) { const q = P(lo, la); keep.push(q.x, gy(q.x, q.z), q.z); }
+    for (let lo = 28.0; lo <= 32.8; lo += 0.4) for (let la_ = 55.95; la_ <= 56.66; la_ += 0.175) { const q = P(lo, la_); keep.push(q.x, gy(q.x, q.z), q.z); }
     add({ key: last + 1, centre: P(30.4, 56.3), radius: 0, group: S.group(), keep: new Float32Array(keep), head: new V(head.x, gy(head.x, head.z), head.z), update() {} });
   }
 
-  // ---- the army on the road: added last, so that the scenes of the stops have borrowed whom they need before it walks the rest
+  // ---- the army on the road: added last, so that the scenes of the stops have borrowed whom they need before it walks the
+  // rest; and the Russians who have fallen
+  army.ready();
+  buryReady();
+  clearTheDead();
   add({ key: 0, centre: new V(), radius: 0.04, group: army.g, span: [-0.56, last + 1.56], dim: 0,
-    update({ t, p, dt, time }) { army.march(t, dt, p, time); } });
+    update({ t, p, dt, time }) { army.march(t, dt, p, time); buryDraw(p); sound.frame(); } });
+  if (new URLSearchParams(location.search).has('debug')) window.__army = { army, NARROWS, M, P, sight, cleared: [clearTheDead.gone, clearTheDead.of] };
 
   const lineup = new URLSearchParams(location.search).get('lineup');
   if (lineup !== null) {
     // the sculpted pieces, stood in a row at the first stop to judge their shapes: ?lineup all small, ?lineup=2 the third six large
-    const names = ['fusilier', 'fusilier_fire', 'grenadier', 'ney', 'ney_fire', 'napoleon', 'pontonnier', 'russian', 'russian_fire', 'napoleon_horse', 'cuirassier', 'lancer',
-      'cossack', 'horse', 'grey_horse', 'gun', 'wagon', 'sleigh', 'izba', 'church', 'cathedral', 'bell_tower', 'kremlin_wall', 'kremlin_tower', 'town_house', 'redoubt',
+    const names = ['fusilier', 'grenadier', 'ney', 'napoleon', 'russian', 'napoleon_horse', 'cuirassier', 'lancer', 'hussar', 'cuirassier_foot', 'lancer_foot', 'hussar_foot',
+      'cossack', 'horse', 'grey_horse', 'gun', 'sleigh', 'izba', 'church', 'cathedral', 'bell_tower', 'kremlin_wall', 'kremlin_tower', 'town_house', 'redoubt',
       'pontoon', 'trestle', 'tent', 'fir', 'birch'];
     const page = lineup === '' ? null : +lineup, shown = page === null ? names : names.slice(page * 6, page * 6 + 6);
     const g = S.group(), { on, TOWARD } = sight('The Niemen'), size = (page === null ? 6 : 13) * U, gap = page === null ? 9 : 18, row = page === null ? 8 : 6;

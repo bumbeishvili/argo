@@ -13,15 +13,18 @@ BAND_KM = 0.16  # km of map for every thousand men: 340,000 men are a band 54 km
 
 # The main army: (place, men). A place is a longitude on the way out (the road runs east all the way to Moscow),
 # or on the way back (lon, lat) of a point the road passes, taken in order after the one before it. Between two
-# places the number runs straight from one to the other; two places a km apart make a sudden fall (Borodino).
+# places the number runs straight from one to the other; two places a km apart make a sudden fall (Borodino). Minard
+# writes 175,000 at Vitebsk and 145,000 after Smolensk, and 87,000 at Mozhaisk and 55,000 at Vyazma; the two points added
+# between (31.96 going out, 34.36 coming back) put 10,000 and 7,000 of those losses at the battles there, as the
+# accounts do, so that the figures that fall in those battles are the ones his band loses.
 OUT = [
     (23.60, 340000), (24.50, 340000), (25.50, 340000), (26.00, 320000), (27.00, 300000), (28.00, 280000),
-    (28.50, 240000), (29.00, 210000), (30.00, 180000), (30.12, 175000), (32.00, 145000), (33.20, 140000),
+    (28.50, 240000), (29.00, 210000), (30.00, 180000), (30.12, 175000), (31.96, 155000), (32.00, 145000), (33.20, 140000),
     (35.00, 127100), (35.79, 127100), (35.83, 100000), (36.03, 100000), (37.60, 100000),
 ]
 BACK = [
     ((37.60, 55.75), 100000), ((37.25, 55.55), 98000), ((37.00, 55.05), 97000), ((36.47, 55.02), 96000),
-    ((35.40, 55.53), 87000), ((34.30, 55.21), 55000), ((33.30, 54.91), 37000), ((32.00, 54.78), 24000),
+    ((35.40, 55.53), 87000), ((34.36, 55.243), 62000), ((34.30, 55.21), 55000), ((33.30, 54.91), 37000), ((32.00, 54.78), 24000),
     ((30.43, 54.51), 20000), ((29.27, 54.34), 20000), ((28.42, 54.33), 20000),
     ((28.30, 54.33), 28000),  # across the Berezina: the 30,000 of the north have joined, and half of all are lost there
     ((26.85, 54.31), 12000), ((26.40, 54.48), 14000), ((25.28, 54.69), 8000), ((24.40, 54.80), 4000), ((23.90, 54.895), 4000),

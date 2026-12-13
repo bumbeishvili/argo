@@ -244,6 +244,7 @@ const GROUND_FRAG = /* glsl */`
   uniform sampler2D uChart, uChartAt;
   uniform vec4 uChartK;                        // km told, the band's strength, the ink's, km for one step of uChartAt
   uniform vec3 uChartSoft;
+  uniform float uChartAll;                     // how much of the rest of the chart, not yet come to, is shown (the opening view)
   #endif
   #ifdef SNOW
   uniform float uSnow;
@@ -279,7 +280,7 @@ const GROUND_FRAG = /* glsl */`
     // going out is tan, keeping the relief's light and shade (fainter on snow); the band coming back is black ink, and
     // so is his lettering. Close to, the band coming back stays strong enough to read as the way the column walks.
     {
-      vec3 cov = texture2D(uChart, vUv).rgb * clamp((uChartK.x - texture2D(uChartAt, vUv).rgb * 255.0 * uChartK.w) / uChartSoft, 0.0, 1.0);
+      vec3 cov = texture2D(uChart, vUv).rgb * max(clamp((uChartK.x - texture2D(uChartAt, vUv).rgb * 255.0 * uChartK.w) / uChartSoft, 0.0, 1.0), vec3(uChartAll));
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722)), tan = cov.r * uChartK.y * (1.0 - 0.6 * cov.g);
       #ifdef SNOW
         tan *= 1.0 - 0.5 * uSnow;
@@ -833,8 +834,10 @@ function targets(pw, ph) {
   };
 }
 
+const crowdsAll = [];          // every crowd of pieces, packed before each picture so that only the copies in sight are sent
 function draw(moving) {
   const { scene: rtScene, blur: rtBlur } = moving ? fast : sharp;
+  for (const c of crowdsAll) c.pack();
   const h = rtScene.height;
   const aperture = lens.amount * 0.02 * h, maxCoc = Math.max(1.0, 0.017 * h * Math.min(lens.amount, 1.5));
   shadowPass?.();
@@ -991,13 +994,34 @@ function restView(k) {
 }
 
 const poseA = {}, poseB = {}, poseNow = { target: new THREE.Vector3() };
+/** The km of her road (or the company's) the story has come to at u, as told() has it, before any scene takes her on. */
+function kmAtU(uNow) {
+  const keys = world.keys, i = Math.min(keys.length - 2, Math.max(0, Math.floor(uNow))), t = clamp01(uNow - i);
+  return lerp(keys[i].km, keys[i + 1].km, smoother(clamp01((t - 0.2) / 0.6)));
+}
+/** A story that walks may ask (St.pace.view) that the march go no faster than that share of the window's width a second,
+    however fast the reader scrolls: the view follows the scroll bar at its own pace between two stops, and the scroll bar
+    waits for nothing. A reader more than most of a leg ahead is caught up with sooner, the further ahead the sooner. */
+const paceRay = new THREE.Vector3();
+function paced(u0, u1, want, dt) {
+  const view = world.pace?.view;
+  if (!view || dt <= 0) return u1;
+  camera.getWorldDirection(paceRay);
+  const reach = paceRay.y < -0.05 ? camera.position.y / -paceRay.y : 1;             // (to the sea's level, near enough)
+  const span = 2 * reach * Math.tan(rad(camera.fov / 2)) * camera.aspect / world.stage.km;      // km across the middle of the window
+  const most = view * span * dt * Math.max(1, Math.abs(want - u0) / 0.8) ** 2, k0 = kmAtU(u0);
+  if (Math.abs(kmAtU(u1) - k0) <= most) return u1;
+  let lo = 0, hi = 1;
+  for (let j = 0; j < 22; j++) { const m = (lo + hi) / 2; if (Math.abs(kmAtU(u0 + (u1 - u0) * m) - k0) <= most) lo = m; else hi = m; }
+  return u0 + (u1 - u0) * lo;
+}
 function tell(uNow, dt) {
   const keys = world.keys, last = keys.length - 1;
   const i = Math.min(last - 1, Math.max(0, Math.floor(uNow))), t = clamp01(uNow - i), a = keys[i], b = keys[i + 1];
   const { ship, shipU, len } = world;
 
   // ---- the ship: still at a stop, quickest between two
-  const told = lerp(a.km, b.km, smoother(clamp01((t - 0.2) / 0.6)));    // she sails in the middle of the way between two stops, and lies still near each
+  const told = kmAtU(uNow);                                              // she sails in the middle of the way between two stops, and lies still near each
   const goes = Math.min(world.road.km.at(-1), told + (fx.out || 0));     // a scene may take her on along her road for a while, and bring her back
   const km = Math.min(goes, world.seaEnd);                               // where the road goes ashore she stays, and the story walks on
   world.told = goes;
@@ -1037,7 +1061,7 @@ function tell(uNow, dt) {
 
   // ---- the camera: from one key's stand to the next, pulling back a little in the middle of a long leg
   const A = keyPose(a, poseA); A.target = tmpA.copy(A.target);
-  const B = keyPose(b, poseB), e = smooth(t), leg = Math.abs(b.km - a.km), far = 1 + 0.26 * Math.sin(Math.PI * t) * THREE.MathUtils.clamp(leg / 320, leg > 30 ? 0.45 : 0, 1);
+  const B = keyPose(b, poseB), e = smooth(t), leg = Math.abs(b.km - a.km), far = 1 + (world.pace?.rise ?? 0.26) * Math.sin(Math.PI * t) * THREE.MathUtils.clamp(leg / 320, leg > 30 ? 0.45 : 0, 1);
   const swing = Math.atan2(Math.sin(B.theta - A.theta), Math.cos(B.theta - A.theta));
   const p = poseNow;
   p.target.copy(tmpA).lerp(B.target, e); p.radius = A.radius * Math.pow(B.radius / A.radius, e) * far;
@@ -1150,7 +1174,7 @@ function reachOf(sc) {
     sail.km = lies; sail.rest = 1; world.told = key.km;
     ship.position.copy(rest); ship.rotation.set(0, yaw, 0); ship.updateMatrixWorld(); at.copy(rest);
     if (key.km > world.seaEnd) onRoad(key.km, goerAt); else goerAt.copy(rest);
-    const crowds = [...(sc.group.userData.crowds || []), ...(sc.crowds || [])], last = crowds.map(c => new Float32Array(c.mesh.instanceMatrix.array.length));    // how each crowd's copies were put a step ago
+    const crowds = [...(sc.group.userData.crowds || []), ...(sc.crowds || [])], last = crowds.map(c => new Float32Array(c.at.length));    // how each crowd's copies were put a step ago
     const dry = (t, time) => ({ t, local: 0, p: 1, dt: DRY.step, time, dry: true, fx: { night: 0, flash: 0, shake: 0, furl: 0, wind: 0, rough: 0, calm: 0, gold: 0, out: 0, gone: 0, aim: null } });
     let ends = 0;
     drying = true;
@@ -1158,7 +1182,7 @@ function reachOf(sc) {
       // each moment twice. First with the page's own clock standing still, so that only what the scene's clock moves
       // is moving: the last moment a figure stirs is when its acting is over. Then as it will be seen, for its reach.
       sc.act.call(sc, dry(t, 0));
-      crowds.forEach((c, k) => { if (stirred(c.mesh.instanceMatrix.array, last[k]) && c.solid) ends = t; });
+      crowds.forEach((c, k) => { if (stirred(c.at, last[k]) && c.solid) ends = t; });
       const seen = dry(t, t);
       sc.act.call(sc, seen);
       for (const c of crowds) c.reach(note, at, world.shipGone < 0 ? -1 : len * 0.6);      // (with no ship, every figure)
@@ -1212,6 +1236,18 @@ function clash(x, y, w, h, others = NONE, skip = null, pad = 16) {
   for (const o of others) if (o !== skip && !(o.k > skip?.k)) hits += Math.max(0, Math.min(x1, o.x + o.w) - Math.max(x0, o.x)) * Math.max(0, Math.min(y1, o.y + o.h) - Math.max(y0, o.y)) / 40;
   return hits;
 }
+/** Whether the line from a to b passes through the box o ({ x, y, w, h }, a few pixels in from its edges). */
+function crosses(ax, ay, bx, by, o, pad = 4) {
+  let t0 = 0, t1 = 1;
+  const dx = bx - ax, dy = by - ay;
+  for (const [p, q] of [[-dx, ax - (o.x + pad)], [dx, o.x + o.w - pad - ax], [-dy, ay - (o.y + pad)], [dy, o.y + o.h - pad - ay]]) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const r = q / p;
+    if (p < 0) t0 = Math.max(t0, r); else t1 = Math.min(t1, r);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
 /** A line of the tale on the page: its number and its words, and the fine line that will lead to them from the piece they are about. */
 function noteOf(text, k) {
   const el = document.createElement('li'), lead = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -1239,7 +1275,12 @@ function chooseNote(n, place, side, gap, boxes, eye) {
   const { x: ax, y: ay } = toScreen(place, pt, eye);
   let best = Infinity, clean = false;
   for (let i = 0; i < 88 && !(clean && i % 8 === 0); i++) {
-    const [x, y, ux, uy] = spotOf(n, ax, ay, side, gap, i), hits = clash(x, y, n.w, n.h, boxes, n), c = hits + (Math.abs(x - ux) + Math.abs(y - uy)) / 30 + i * 0.02;
+    const [x, y, ux, uy] = spotOf(n, ax, ay, side, gap, i);
+    // the fine line from the piece to the words must not run through other words either (the heading, a line told before)
+    const lx = within(ax, x - 8, x + n.w + 8), ly = within(ay, y - 4, y + n.h + 4);
+    let hits = clash(x, y, n.w, n.h, boxes, n);
+    for (const o of boxes) if (o !== n && !(o.k > n.k) && crosses(ax, ay, lx, ly, o)) hits += 8;
+    const c = hits + (Math.abs(x - ux) + Math.abs(y - uy)) / 30 + i * 0.02;
     if (c < best) { best = c; n.at = i; n.rest = { k: n.k, x, y, w: n.w, h: n.h }; }
     clean ||= hits < 1;
   }
@@ -1583,7 +1624,7 @@ function step(now) {
   } else {
     const want = world.uOf(window.scrollY);
     const uWas = u;
-    u = still || Math.abs(want - u) < 2e-4 ? want : u + (want - u) * ease(dtReal, FOLLOW_S);
+    u = still || Math.abs(want - u) < 2e-4 ? want : paced(u, u + (want - u) * ease(dtReal, FOLLOW_S), want, dtReal);
     // the view answers the cursor a little late: it follows a point that itself follows the cursor, so it sets off
     // softly and arrives softly
     const k = still ? 1 : ease(dtReal, LEAN.soft);
@@ -1608,6 +1649,9 @@ function step(now) {
     const y = camera.position.y, k = world.groundU.uChartK.value;
     // as far as the march has come, or a scene has taken it on (world.ahead); and all of it once the story is over
     k.x = Math.max(world.told, world.ahead || 0, u > world.keys.length - 2.6 ? world.road.km.at(-1) : 0); world.ahead = 0;
+    // the opening view shows the whole chart; as the eye comes down to the first stop, what the march has not yet come to
+    // fades away, to be drawn again as it comes
+    world.groundU.uChartAll.value = 1 - smooth(clamp01((u - 0.1) / 0.75));
     k.y = lerp(CHART.bandNear, 1, smooth(clamp01((y - CHART.band[0]) / (CHART.band[1] - CHART.band[0])))); k.z = smooth(clamp01((y - CHART.ink[0]) / (CHART.ink[1] - CHART.ink[0])));
     world.namesU.uChartFade.value = Math.min(1, k.z * 1.6) * 0.92;     // (the map's names give way a little ahead of his)
   }
@@ -1757,7 +1801,7 @@ async function start() {
     uGrid: { value: new THREE.Vector4((G.ox + G.dw / 2) * 360 / G.n - 180, 360 / (G.n * G.upp), Math.PI * (1 - 2 * (G.oy + G.dh / 2) / G.n), 2 * Math.PI / (G.n * G.upp)) },
     // degrees between lines, the ink on sea and on land, and half a line's width in lines
     uGridInk: { value: new THREE.Vector4(G.grid, GRID.sea, GRID.land, GRID.km / 2000 * 360 / (G.n * G.upp) / G.grid) }, ...shadowU, ...hideU, ...toneU,
-    uChart: { value: chartTex }, uChartAt: { value: chartAt }, uChartK: { value: new THREE.Vector4(0, 0, 0, map.chart?.step || 8) }, uChartSoft: { value: new THREE.Vector3(...CHART.soft) }, uSnow: { value: 0 } };
+    uChart: { value: chartTex }, uChartAt: { value: chartAt }, uChartK: { value: new THREE.Vector4(0, 0, 0, map.chart?.step || 8) }, uChartSoft: { value: new THREE.Vector3(...CHART.soft) }, uChartAll: { value: 0 }, uSnow: { value: 0 } };
   const groundMat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: GROUND_FRAG, uniforms: groundU,
     defines: { ...(map.chart ? { CHART: 1 } : {}), ...(map.snow ? { SNOW: 1 } : {}) } });
   const terrain = new THREE.Mesh(gridGeometry(nx, ny, cell, ground, map.z_per_dm, 0, W, H), groundMat);
@@ -1869,42 +1913,65 @@ async function start() {
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   const propDepth = new THREE.ShaderMaterial({ vertexShader: PROP_DEPTH_VERT, fragmentShader: DEPTH_FRAG, uniforms: { uTime: shared.uTime, ...drapeU }, side: THREE.DoubleSide, ...STAND_OFF });
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), COL = new THREE.Color();
-  /** Copies of one piece, each put where the scene wants it every frame. */
+  /** Copies of one piece, each put where the scene wants it every frame.
+      The scene speaks of copy i, but only the copies put are drawn: just before each picture they are packed to
+      the front of what the card is sent (matrix, seed, tint), and it is told how many there are. A crowd sized for a
+      whole army, most of it dead or not yet come, then costs only what stands. */
   class Crowd {
     constructor(piece, count, o = {}) {
       const geo = new THREE.BufferGeometry();   // the piece's own vertices, shared; what differs per copy is added here
       for (const k in piece.attributes) geo.setAttribute(k, piece.attributes[k]);
       geo.setIndex(piece.index);
       geo.name = piece.name;
+      this.at = new Float32Array(count * 16);   // where each copy is put, by the scene's numbering
+      this.seeds = new Float32Array(count * 4); // and its seed: the moment of its stride, its arms, how far it has thinned
+      this.shown = new Uint8Array(count);
       this.seed = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute('aSeed', this.seed);
       this.drape = !!o.drape;                   // laid over the ground: put() then takes y as its depth in the ground, not as a height on the sheet
       if (this.drape) geo.setAttribute('aDrape', new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1));
       const soft = piece.userData.soft;         // smoke and flame: drawn last, thinning at the edges, casting nothing
       this.mesh = new THREE.InstancedMesh(geo, soft ? propSoft : propMat, count);
+      this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.mesh.frustumCulled = false;
+      this.stale = true;
+      crowdsAll.push(this);
       this.mesh.layers.set(1);                  // layer 1: what the eye sees of the pieces; layer 2: those that cast a shadow
       if (soft) this.mesh.renderOrder = 4; else if (o.cast !== false) this.mesh.layers.enable(2);
       this.solid = !soft && o.cast !== false && o.parent !== ship && !o.scenery;      // a figure on the sheet, which words must keep clear of
       this.casts = !soft && o.cast !== false && o.parent !== ship;      // anything that throws a shadow on the sheet: a figure, or scenery (a town's houses)
       this.mesh.userData.kind = soft ? 'soft' : o.scenery ? 'scenery' : o.parent === ship ? 'aboard' : 'figure';   // (for the page's tests)
+      this.mesh.userData.crowd = this;          // (the tests read the copies by the scene's numbering: crowd.at, crowd.count)
       if (!piece.boundingBox) piece.computeBoundingBox();
       this.high = piece.boundingBox.max.y;
       this.wide = Math.max(-piece.boundingBox.min.x, piece.boundingBox.max.x, -piece.boundingBox.min.z, piece.boundingBox.max.z);
       this.count = count;
-      for (let i = 0; i < count; i++) { this.hide(i); if (o.tints) this.mesh.setColorAt(i, COL.setRGB(...o.tints[i % o.tints.length])); }
+      if (o.tints) for (let i = 0; i < count; i++) this.tinted().set(o.tints[i % o.tints.length], i * 3);
+      for (let i = 0; i < count; i++) this.hide(i);
       (o.parent || null)?.add(this.mesh);
     }
     /** Copy i: at x, y, z; facing `yaw`; `size` large; tipped forward by `pitch`, sideways by `roll`; `tall` times as tall. */
     put(i, x, y, z, yaw = 0, size = 1, pitch = 0, roll = 0, tall = 1) {
-      this.mesh.setMatrixAt(i, M.compose(P.set(x, y, z), Q.setFromEuler(E.set(roll, yaw, pitch)), S.set(size, size * tall, size)));
+      this.setMatrix(i, M.compose(P.set(x, y, z), Q.setFromEuler(E.set(roll, yaw, pitch)), S.set(size, size * tall, size)));
       if (this.walking && !drying) { const o = i * 4, w = this.walking; w.now[o] = x; w.now[o + 1] = z; w.now[o + 2] = size; w.now[o + 3] = frameNo; }
     }
-    hide(i) { this.mesh.setMatrixAt(i, M.makeScale(0, 0, 0)); if (this.walking && !drying) this.walking.was[i * 4 + 3] = -1; }
-    tint(i, r, g, b) { this.mesh.setColorAt(i, COL.setRGB(r, g, b)); this.mesh.instanceColor.needsUpdate = true; }
-    wing(i, moment, speed) { this.seed.setXY(i, moment, speed); this.seed.needsUpdate = true; }
+    hide(i) { this.at.fill(0, i * 16, i * 16 + 16); this.at[i * 16 + 15] = 1; this.shown[i] = 0; this.stale = true; if (this.walking && !drying) this.walking.was[i * 4 + 3] = -1; }
+    /** Copy i's whole placing, read or set as a matrix (a scene that sinks one into the snow). */
+    matrixAt(i, m) { return m.fromArray(this.at, i * 16); }
+    setMatrix(i, m) {
+      m.toArray(this.at, i * 16);
+      const e = m.elements;
+      this.shown[i] = e[0] * e[0] + e[1] * e[1] + e[2] * e[2] + e[4] * e[4] + e[5] * e[5] + e[6] * e[6] > 1e-24 ? 1 : 0;
+      this.stale = true;
+    }
+    tint(i, r, g, b) { const c = this.tinted(); c[i * 3] = r; c[i * 3 + 1] = g; c[i * 3 + 2] = b; this.stale = true; }
+    tinted() {                                  // each copy's tint, by the scene's numbering (white until one is given)
+      if (!this.tints) { this.tints = new Float32Array(this.count * 3).fill(1); this.mesh.setColorAt(0, COL.setRGB(1, 1, 1)); this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage); }
+      return this.tints;
+    }
+    wing(i, moment, speed) { this.seeds[i * 4] = moment; this.seeds[i * 4 + 1] = speed; this.stale = true; }
     /** Copy i in mid-stride: `phase` in radians along its walk, its limbs swinging `swing` radians either way. */
-    gait(i, phase, swing) { this.seed.setXY(i, phase, swing); this.seed.needsUpdate = true; if (this.walking) this.walking.on[i] = 0; }
+    gait(i, phase, swing) { this.seeds[i * 4] = phase; this.seeds[i * 4 + 1] = swing; this.stale = true; if (this.walking) this.walking.on[i] = 0; }
     /** Copy i on its feet, its legs going (up to `most` of their full swing) in step with the ground it covers: the
         page itself measures how far the copy has been put from where it was the frame before. Standing still, its legs
         are together; moved faster than anyone runs, it is carried, and they are together too. */
@@ -1915,10 +1982,29 @@ async function start() {
     }
     /** Copy i's arms: each turned at the shoulder by so many radians from the way it was sculpted (+ forwards and up). */
     /** Copy i of a puff of smoke: how far it has thinned out (0 whole, 1 gone). */
-    thin(i, v) { this.seed.setX(i, v); this.seed.needsUpdate = true; }
-    arms(i, right = 0, left = right) { this.seed.setZ(i, right); this.seed.setW(i, left); this.seed.needsUpdate = true; }
+    thin(i, v) { this.seeds[i * 4] = v; this.stale = true; }
+    arms(i, right = 0, left = right) { this.seeds[i * 4 + 2] = right; this.seeds[i * 4 + 3] = left; this.stale = true; }
+    /** The copies put, to the front of what is drawn (before each picture, when anything has changed). */
+    pack() {
+      if (!this.stale) return;
+      this.stale = false;
+      const mat = this.mesh.instanceMatrix, m = mat.array, s = this.seed.array, at = this.at, seeds = this.seeds;
+      const tints = this.tints, c = tints && this.mesh.instanceColor.array;
+      let n = 0;
+      for (let i = 0; i < this.count; i++) {
+        if (!this.shown[i]) continue;
+        m.set(at.subarray(i * 16, i * 16 + 16), n * 16);
+        s.set(seeds.subarray(i * 4, i * 4 + 4), n * 4);
+        if (c) c.set(tints.subarray(i * 3, i * 3 + 3), n * 3);
+        n++;
+      }
+      this.mesh.count = n;
+      mat.clearUpdateRanges(); mat.addUpdateRange(0, n * 16); mat.needsUpdate = true;
+      this.seed.clearUpdateRanges(); this.seed.addUpdateRange(0, n * 4); this.seed.needsUpdate = true;
+      if (c) { const ic = this.mesh.instanceColor; ic.clearUpdateRanges(); ic.addUpdateRange(0, n * 3); ic.needsUpdate = true; }
+    }
     done() {
-      this.mesh.instanceMatrix.needsUpdate = true;
+      this.stale = true;
       const w = this.walking;
       if (!w || drying) return;
       for (let i = 0, o = 0; i < this.count; i++, o += 4) {
@@ -1931,15 +2017,14 @@ async function start() {
         w.pace[i] += (Math.min(v, 8) - w.pace[i]) * (frameDt > 0 ? 1 - Math.exp(-frameDt / (v > w.pace[i] ? STRIDE.soft / 4 : STRIDE.soft)) : 1);
         w.phase[i] = (w.phase[i] + went / size / Math.max(STRIDE.walk + STRIDE.grow * v, v / STRIDE.most) * Math.PI * 2) % (Math.PI * 200);
         const pace = w.pace[i], swing = Math.min(STRIDE.swing[2], STRIDE.swing[0] + STRIDE.swing[1] * pace) * THREE.MathUtils.smoothstep(pace, ...STRIDE.from) * (1 - THREE.MathUtils.smoothstep(pace, ...STRIDE.carried));
-        this.seed.setXY(i, w.phase[i], swing * w.on[i]);
-        this.seed.needsUpdate = true;
+        this.seeds[i * 4] = w.phase[i]; this.seeds[i * 4 + 1] = swing * w.on[i];
       }
     }
     /** Tell `note` where each copy now stands (x, foot, z, head, how far it reaches sideways), leaving out those within r of `near`.
         Scenery is left out too, unless `all` (for the shadows, which it throws like anything else). */
     reach(note, near, r, all = false) {
       if (!(all ? this.casts : this.solid)) return;
-      const m = this.mesh.instanceMatrix.array;
+      const m = this.at;
       for (let i = 0, o = 0; i < this.count; i++, o += 16) {
         const tall = Math.hypot(m[o + 4], m[o + 5], m[o + 6]), foot = m[o + 13] + (this.drape ? groundY(m[o + 12], m[o + 14]) : 0);
         if (tall > 1e-7 && Math.hypot(m[o + 12] - near.x, m[o + 14] - near.z) > r) note(m[o + 12], foot, m[o + 14], foot + tall * this.high, Math.hypot(m[o], m[o + 1], m[o + 2]) * this.wide);
@@ -1982,7 +2067,9 @@ async function start() {
     // the ship's rail at a point along her (in ship lengths, as her ship.py shapes her): half her breadth there, and its height
     beam: x => hullOf.beam * Math.sin(Math.PI * THREE.MathUtils.clamp((x - hullOf.x0) / (hullOf.x1 - hullOf.x0), 0, 1)) ** hullOf.power,
     rail: x => { const r = shipInfo.rail, f = THREE.MathUtils.clamp((x - r[0][0]) / (r[1][0] - r[0][0]), 0, r.length - 1.001), i = Math.floor(f); return lerp(r[i][1], r[i + 1][1], f - i); },
-    goer: goerAt, told: () => world.told, ashore: () => world.seaEnd,
+    goer: goerAt, told: () => world.told, ashore: () => world.seaEnd, snow: () => world.groundU?.uSnow.value ?? 0,
+    /** Whether the scene is being run through by the page to learn where it goes (nothing it does then is seen or heard). */
+    dry: () => drying, camera,
     /** A scene that takes the march on past where the story has it (a column crossing a river) has the chart drawn that far too, this frame. */
     ahead: km => { world.ahead = Math.max(world.ahead || 0, km); },
     shipAt, ship, sail, road, fig, onRoad: (km, out) => onRoad(km, out), lies: (km, out) => toBerth(km, onRoad(km, out)), keyOf: name => 1 + map.story.stops.findIndex(s => s.name === name), end: map.story.stops.at(-1).km,
@@ -2161,7 +2248,12 @@ async function start() {
   // what the widest view must hold: the whole road and the land the story ends in (west, east, north, south on the sheet)
   const gSW = xy(St.home[0], St.home[1]), gNE = xy(St.home[2], St.home[3]);
   const voyage = [Math.min(...road.x) - len * 0.7, gNE[0] + 0.014, -Math.max(gNE[1], ...road.y) - 0.014, -Math.min(gSW[1], ...road.y) + len * 0.7];
-  const legs = keys.slice(1).map((k, i) => THREE.MathUtils.clamp(Math.abs(k.km - keys[i].km) / SCREENS_PER_LEG, 1.0, 1.9));
+  // A story may ask for an even pace between its stops (St.pace: km a screen, and the least and most screens a leg
+  // takes), so that what walks the road covers much the same ground for each screen scrolled; the way down from the
+  // opening view, and out to the afterword and the closing view, keep the usual screen or so.
+  const pace = St.pace, between = i => pace && i > 0 && i < St.stops.length;
+  const legs = keys.slice(1).map((k, i) => between(i) ? THREE.MathUtils.clamp(Math.abs(k.km - keys[i].km) / pace.km, ...pace.legs)
+    : THREE.MathUtils.clamp(Math.abs(k.km - keys[i].km) / SCREENS_PER_LEG, 1.0, 1.9));
   const marks = [0]; legs.forEach(l => marks.push(marks.at(-1) + l));
   const total = marks.at(-1);
   const scrollOf = v => { const i = Math.min(legs.length - 1, Math.max(0, Math.floor(v))); return (marks[i] + legs[i] * clamp01(v - i)) / total; };
@@ -2187,7 +2279,7 @@ async function start() {
   });
 
   world = { size: new THREE.Vector2(W, H), stage, shipAt, road, keys, ship, shipU, roadU, groundU, namesU: namesMat.uniforms, rooms, shared, len, shipKm: len * 1e6 / 1000, water, frame, scenes: [], berths: [], lead: null, voyage,
-            goldKey: St.gold ? 1 + St.stops.findIndex(s => s.name === St.gold.stop) : Infinity, dots, form: shipInfo, told: 0, seaEnd,
+            pace: St.pace, goldKey: St.gold ? 1 + St.stops.findIndex(s => s.name === St.gold.stop) : Infinity, dots, form: shipInfo, told: 0, seaEnd,
             shipGone: !map.ship ? -1 : St.ship_gone ? 1 + St.stops.findIndex(s => s.name === St.ship_gone) : Infinity, fill: rail.querySelector('.fill'), uOf, scrollOf, coarse: false,
             chart: !!map.chart, snow: map.snow && { from: 1 + St.stops.findIndex(s => s.name === map.snow.start), to: 1 + St.stops.findIndex(s => s.name === map.snow.end) } };
   world.hullWater = hullWater; world.wake = wake;

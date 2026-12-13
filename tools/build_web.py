@@ -161,7 +161,7 @@ def story(meta, h, z_per_dm):
                           place=list(st["place"]), look=spot(*st["look"]) if "look" in st else (None if st["anchor"] else spot(*st["place"]))))
     o = V.OUTRO
     return road, dict(title=V.TITLE, intro=list(V.INTRO), loading=list(V.LOADING), hint=V.HINT, rail=V.RAIL,
-                      close=dict(V.CLOSE, head=list(V.CLOSE["head"])), gold=getattr(V, "GOLD", None), ship_gone=getattr(V, "SHIP_GONE", None),
+                      close=dict(V.CLOSE, head=list(V.CLOSE["head"])), gold=getattr(V, "GOLD", None), ship_gone=getattr(V, "SHIP_GONE", None), pace=getattr(V, "PACE", None),
                       stops=stops, home=list(V.HOME_BOX),
                       outro=dict(name=o["name"], today=o["today"], lines=list(o["text"]), cam=list(o["cam"]), look=spot(*o["look"])))
 

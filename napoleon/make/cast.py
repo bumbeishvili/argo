@@ -175,6 +175,33 @@ def lancer():
     return mounted(fig, (0.46, 0.36, 0.26))
 
 
+HU_SKY = (0.46, 0.58, 0.76)                           # (sky blue, as several regiments of hussars wore: green would read as Russian)
+
+
+def hussar():
+    """A hussar, of the light cavalry: a sky-blue coat and the shako, on a dark bay."""
+    fig = rider(HU_SKY, lambda f: shako(f, pompon=CRIMSON))
+    return mounted(fig, (0.30, 0.22, 0.17))
+
+
+# ---- the horsemen on foot, when their horses have died: as they were dressed, walking, the lancer with his lance
+def cuirassier_foot():
+    return person(robe=FR_BLUE, sleeves=FR_BLUE, hose=FR_WHITE, boots=SHAKO, skin=SKIN_FR, tint=True, cuirass=STEEL, strips=None, helmet=STEEL, crest=SHAKO)
+
+
+def lancer_foot():
+    fig = person(robe=(0.30, 0.32, 0.46), sleeves=(0.30, 0.32, 0.46), hose=FR_WHITE, boots=SHAKO, skin=SKIN_FR, tint=True, right="hold")
+    czapka(fig)
+    lance(fig)
+    return fig
+
+
+def hussar_foot():
+    fig = person(robe=HU_SKY, sleeves=HU_SKY, hose=FR_WHITE, boots=SHAKO, skin=SKIN_FR, tint=True)
+    shako(fig, pompon=CRIMSON)
+    return fig
+
+
 def cossack():
     fig = person(robe=(0.26, 0.28, 0.36), sleeves=(0.26, 0.28, 0.36), hose=(0.26, 0.28, 0.36), boots=SHAKO, skin=SKIN_FR, ride=True, beard=True, right="hold", tint=True)
     fur_cap(fig)
@@ -444,23 +471,30 @@ def birch(seed=0):
 # ------------------------------------------------------------------ the cast
 
 def cast():
-    tinted = dict(h=0.019)
+    # The many are cut coarser than the few: a man of the line or a horse is seldom more than a finger tall on the
+    # screen and stands with four hundred others, each drawn three times a picture (seen, its shadow, what it covers);
+    # Napoleon and Ney, once each and seen closest, keep the fine grid.
+    tinted, mounted, one = dict(h=0.029), dict(h=0.033), dict(h=0.019)
     out = {
         "fusilier": (soldier(FR_BLUE), tinted),
         "fusilier_fire": (soldier(FR_BLUE, pose="fire"), tinted),
         "grenadier": (soldier(FR_BLUE, cap="bearskin"), tinted),
         "russian": (russian(), tinted),
         "russian_fire": (russian("fire"), tinted),
-        "ney": (ney(), tinted),
-        "ney_fire": (ney("fire"), tinted),
-        "napoleon": (napoleon(), tinted),
+        "ney": (ney(), one),
+        "ney_fire": (ney("fire"), one),
+        "napoleon": (napoleon(), one),
         "pontonnier": (pontonnier(), tinted),
         "napoleon_horse": (napoleon(ride=True), dict(h=0.022)),
-        "cuirassier": (cuirassier(), dict(h=0.022)),
-        "lancer": (lancer(), dict(h=0.022)),
-        "cossack": (cossack(), dict(h=0.022)),
-        "horse": (horse((0.42, 0.32, 0.24)), dict(h=0.022)),
-        "grey_horse": (horse((0.80, 0.79, 0.75)), dict(h=0.022)),
+        "cuirassier": (cuirassier(), mounted),
+        "lancer": (lancer(), mounted),
+        "hussar": (hussar(), mounted),
+        "cuirassier_foot": (cuirassier_foot(), tinted),
+        "lancer_foot": (lancer_foot(), tinted),
+        "hussar_foot": (hussar_foot(), tinted),
+        "cossack": (cossack(), mounted),
+        "horse": (horse((0.42, 0.32, 0.24)), mounted),
+        "grey_horse": (horse((0.80, 0.79, 0.75)), mounted),
         "gun": (field_gun(), dict(h=0.016)),
         "wagon": (wagon(), dict(h=0.018)),
         "sleigh": (sleigh(), dict(h=0.022)),

@@ -377,9 +377,10 @@ def point_names(far=False):
 
 def name_box(a, anchor, pos, size, angle=0.0):
     """The room a name takes: [centre x, centre y, half its length, half its height, angle], in the pixels it
-    was set in. `a` are the anchors of its tile (text_tile), `anchor` the one that was put on `pos`."""
+    was set in. `a` are the anchors of its tile (text_tile), `anchor` the one that was put on `pos`. It reaches as far
+    below the middle as the tails of g and y go, and as far above, so that a name that gives way goes whole."""
     m = 0.14 * size
-    return [pos[0] - anchor[0] + a["cx"], pos[1] - anchor[1] + a["mid"], a["len"] / 2 + m, a["cap"] / 2 + m, angle]
+    return [pos[0] - anchor[0] + a["cx"], pos[1] - anchor[1] + a["mid"], a["len"] / 2 + m, a["cap"] / 2 + 0.26 * size + m, angle]
 
 
 def mark_box(x, y, r, px, py, lead, u):

@@ -10,16 +10,14 @@
   tools/record.mjs) plays while its card is on screen, and nothing of a story's map loads until its page is opened.
 -->
 <style>
-  /* the Fell types, as on the stories (engine/fonts, OFL) */
-  @font-face { font-family: "Fell"; src: url("engine/fonts/IMFeENrm28P.ttf") format("truetype"); font-display: swap; }
-  @font-face { font-family: "Fell Display"; src: url("engine/fonts/IMFELLDoublePica-Regular.ttf") format("truetype"); font-display: swap; }
-  :root { color-scheme: dark; --ink: #f1ede3; --ease: cubic-bezier(.2, .7, .2, 1);
-          --text: "Fell", "Hoefler Text", Baskerville, serif; --display: "Fell Display", "Fell", "Hoefler Text", Baskerville, serif; }
+  /* Libre Franklin, as on the stories (engine/fonts, OFL) */
+  @font-face { font-family: "Franklin"; font-weight: 100 900; src: url("engine/fonts/LibreFranklin.ttf") format("truetype"); font-display: swap; }
+  :root { color-scheme: dark; --ink: #f1ede3; --ease: cubic-bezier(.2, .7, .2, 1); --text: "Franklin", "Helvetica Neue", Arial, sans-serif; }
   html { background: #141311; }
-  body { margin: 0; padding: clamp(28px, 6vh, 72px) clamp(18px, 5vw, 64px) 48px; font: 400 18px/1.45 var(--text); color: var(--ink);
+  body { margin: 0; padding: clamp(28px, 6vh, 72px) clamp(18px, 5vw, 64px) 48px; font: 400 17px/1.45 var(--text); color: var(--ink);
          -webkit-font-smoothing: antialiased; font-synthesis: none; }
   main { max-width: 1180px; margin: 0 auto; }
-  h1 { margin: 0 0 clamp(28px, 5vh, 52px); font: 400 clamp(40px, 5.4vw, 68px)/1.02 var(--display); }
+  h1 { margin: 0 0 clamp(28px, 5vh, 52px); font: 600 clamp(34px, 4.6vw, 58px)/1.04 var(--text); letter-spacing: -.015em; }
   ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: clamp(28px, 4vw, 48px); }
   a.story { display: block; color: inherit; text-decoration: none; border-radius: 6px; }
   a.story:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; }
@@ -35,7 +33,7 @@
     a.story:is(:hover, :focus-visible) .clip { transform: translateY(-5px); }
     a.story:is(:hover, :focus-visible) .clip > * { transform: scale(1.035); }
   }
-  a.story h2 { margin: 18px 0 0; font: 400 clamp(28px, 2.6vw, 36px)/1.1 var(--display); }
+  a.story h2 { margin: 18px 0 0; font: 600 clamp(22px, 2.1vw, 28px)/1.15 var(--text); }
 </style>
 </head>
 <body>

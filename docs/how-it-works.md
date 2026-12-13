@@ -122,7 +122,7 @@ to use.
 | Minard's chart: his numbers, the width of a band, where his lettering and title stand | `napoleon/make/chart.py` | `build_web.py` |
 | How strongly the chart shows at each camera height (`CHART`) | the constants at the top of `engine/engine.js` | nothing |
 | The typeface | the `@font-face` rules at the top of `engine/story.css`, files in `engine/fonts/` | nothing |
-| How much a screen of scrolling takes the march on Moscow, how fast its march may go between two stops however fast the reader scrolls, how high the eye rises over a long leg (`PACE`) | `napoleon/make/voyage.py` | `build_web.py --story` |
+| How many km of the march on Moscow a screen of scrolling takes, how long a leg may be, how long the reader rests at a stop, how high the eye rises over a long leg (`PACE`) | `napoleon/make/voyage.py` | `build_web.py --story` |
 | How fast the story scrolls, how far the mouse leans the view, how strong the lens blur is (`LENS`), how "Explore the map" behaves (`ROAM`), how dark the graticule is (`GRID`), at what height the larger names take over (`FAR_NAMES`) | the constants at the top of `engine/engine.js` | nothing |
 
 `build_maps.py` also writes `build/<story>/preview_flat.jpg`, the whole sheet with no light on it but with names
@@ -224,12 +224,21 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   closes up into lanes, to a bridge or down a street kept clear of houses, and opens out again beyond; a man
   falls back into the lane over a stretch longer than he falls back by, and closes up again more gently still,
   so that none is ever much faster than the column. The roads are laid to cross each river straight.
-- **The march's pace**: a screen of scrolling takes the army about 185 km, but however fast the reader scrolls,
-  the march goes no faster than 0.15 of the window's width a second (`PACE` in `napoleon/make/voyage.py`; the
-  page follows the scroll bar at that pace between two stops, and catches up sooner with a reader who is far
-  ahead). Over a long leg the eye rises a little higher to see more of the road. The 426 km from the Niemen to
-  Vitebsk take about fifteen seconds, the 105 km from Moscow to Maloyaroslavets about five. What a stop's scene
-  was still doing when the reader went on is done hurried, but never at more than three times its own pace.
+- **The march's pace**: the scroll bar alone moves the march, forward and back, and the march stops when the
+  scroll bar stops. A screen of scrolling takes the army about 60 km, at one steady pace along each leg (within
+  0.8 and 8 screens a leg, with 0.4 of a screen at each stop where it lies still: `PACE` in
+  `napoleon/make/voyage.py`). Over a long leg the eye rises a little higher to see more of the road. The 426 km
+  from the Niemen to Vitebsk take about seven screens, the 105 km from Moscow to Maloyaroslavets about two. A
+  stop's scene plays while the reader rests there; what it was still doing when the reader went on runs on 2 s
+  for each km scrolled past the stop, and back when the reader scrolls back.
+- **Those who go away** out of the picture (the Russians who march off, the Cossacks driven off, Napoleon's
+  sleigh) are not drawn once they are out of it, nor once their way is done, until the reader scrolls back to
+  where they went; so nobody stands about where his way ended when the eye comes on along the road.
+- **The rivers** a stop stands on are drawn as water over the map's own line, along the whole stretch in view and
+  narrowing at its ends into that line: slate blue and deepest in the middle, a dark wet edge and a pale strand,
+  with streaks drifting downstream. At Vyazma and the Berezina the water is dark between banks of snow, with
+  plates of ice going down the Berezina; at Kovno the Niemen and the Neris are ice, still and cracked. Bridges lie
+  straight from bank to bank, one to a lane, with open water between them.
 - **The figures** are sculpted with `tools/sculpt.py` from rounded forms that melt into each other (limbs, chest,
   folds of cloth), so a body is one skin and not stacked parts. They are meant to look like small models of pale
   clay standing on the sheet, washed with the sheet's own inks. Rocks, islets and Prometheus's crag are cut like
@@ -294,17 +303,20 @@ Rebuilding, and add a card for it to the top `index.html` with a `card.json` and
   never covers the action, other text or the way back to the list of stories. A line's place is chosen once, as
   the stop's own view sees the scene when the story has come to rest there (where the fine line to it would not
   cross the heading or another line), and kept: while the view leans or
-  moves the line goes with its figure, and never jumps to another side. The scene whose lines are shown is the
+  moves the words go with the place, and never jump to another side. The scene whose lines are shown is the
   one most on stage; of two equally on, the one whose own stop is nearer. The same run tells when a scene's acting
   is over: once it is, and the last line has been up long enough to read, a small mark at the foot of the window
-  says to scroll on. A line hangs on the place its figure stood when the line was told, so a figure that walks on
-  does not drag its words onto the next line's; the words also keep off every ship on stage. The map's own names
+  says to scroll on. The words stay by the place their figure stood when the line was told, so a figure that walks
+  on does not drag them onto the next line's, but the fine line runs to where the figure is now; the words also
+  keep off every ship on stage. Nothing on any page flashes, for readers whom flashing light harms: a gun fires
+  smoke, and the Argo's storm has its bolt of lightning without lighting the whole picture. The map's own names
   give way to the words: a name that would lie under a heading or a line fades out whole, with its dot and leader
   line, until the words have gone. So does a name the view turns over (looking south it would read upside down),
   and while a scene is acted, a name that runs sideways across the window, lies over the action, or lies before
   it, large and out of focus. A heading is the name of the place and nothing above it.
-- **Type**: the Fell types (IM Fell English and Double Pica, Igino Marini's revival of the faces cut for the Oxford
-  press in the 1670s), in `engine/fonts/` under the SIL Open Font License (`OFL.txt`).
+- **Type**: Libre Franklin, a plain newspaper sans, one family for headings, lines and buttons, with no small
+  capitals, letter-spacing or italic subtitles; Minard's chart is lettered in it too (`napoleon/make/extras.py`).
+  The files are in `engine/fonts/` under the SIL Open Font License (`OFL.txt`).
 
 ## The stories
 

@@ -162,13 +162,17 @@ export function makeScenes(S) {
     return side;
   };
 
-  /** Water laid on the sheet along a river (lon, lat), `half` km to either side: a river, or the ice on it. It multiplies
-      the paper as ink does (the decal of the other stories, drawn as one ribbon), follows the ground, and thins out at
-      either end into the river the map draws. o.near = [place, km]: only the stretch of it within km of the place. */
+  // which way each river runs along the course listed for it (1: first point to last), as the ground falls
+  const FLOWS = new Map([[NIEMEN, -1], [DNIEPER, -1], [BEREZINA, 1], [DVINA, 1], [MOSKVA, 1], [LUZHA, 1], [VYAZMA, -1], [NERIS, 1]]);
+  /** A river (lon, lat) drawn as water `half` km to either side of its course, and a strand beyond: deep in the middle,
+      a dark wet edge, slow streaks going downstream; or, with o.ice, the ice on it. It multiplies the paper as ink does,
+      follows the ground, and thins out at either end into the river the map draws. o.near = [place, km]: only the
+      stretch of it within km of the place. */
   function ribbon(g, river, half, o = {}) {
-    const pts = courseOf(river);
+    let pts = courseOf(river);
+    for (let r = 0; r < 3; r++) pts = [pts[0], ...pts.slice(0, -1).flatMap((a, i) => [a.clone().lerp(pts[i + 1], 0.25), a.clone().lerp(pts[i + 1], 0.75)]), pts.at(-1)];   // (rounded: no corners in its banks)
     let fine = [];
-    for (let i = 0; i < pts.length - 1; i++) for (let f = 0; f < 1; f += 0.125) fine.push(pts[i].clone().lerp(pts[i + 1], f));
+    for (let i = 0; i < pts.length - 1; i++) for (let f = 0; f < 1; f += 0.5) fine.push(pts[i].clone().lerp(pts[i + 1], f));
     fine.push(pts.at(-1));
     if (o.near) {                                     // the longest stretch within reach of the place
       const [c, R] = o.near, inside = fine.map(q => Math.hypot(q.x - c.x, q.z - c.z) < R * U);
@@ -176,31 +180,35 @@ export function makeScenes(S) {
       inside.forEach((v, i) => { if (v && from < 0) from = i; if ((!v || i === inside.length - 1) && from >= 0) { const to = v ? i + 1 : i; if (to - from > best[1] - best[0]) best = [from, to]; from = -1; } });
       fine = fine.slice(best[0], best[1]);
     }
-    const n = fine.length, pos = new Float32Array(n * 3 * 3), uv = new Float32Array(n * 3 * 2), idx = [], END = 0.12;
+    const AC = 5, wide = half + Math.max(0.7, 0.22 * half), n = fine.length, END = 0.12;      // (five points across; the strand outside the water)
+    const pos = new Float32Array(n * AC * 3), uv = new Float32Array(n * AC * 2), fade = new Float32Array(n * AC), idx = [];
+    let km = 0;
     fine.forEach((q, i) => {
+      if (i) km += Math.hypot(q.x - fine[i - 1].x, q.z - fine[i - 1].z) / U;
       const a = fine[Math.max(0, i - 1)], b = fine[Math.min(n - 1, i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = -(b.z - a.z) / l, nz = (b.x - a.x) / l;
-      const e = i / (n - 1), u = e < 0.5 ? 0.5 * Math.min(1, e / END) : 1 - 0.5 * Math.min(1, (1 - e) / END);
-      for (let s = 0; s < 3; s++) {
-        const across = (s - 1) * half * U, x = q.x + nx * across, z = q.z + nz * across;
+      const e = i / (n - 1), f = Math.min(1, e / END, (1 - e) / END), taper = 0.25 + 0.75 * f * f * (3 - 2 * f);   // (narrowing at its ends into the line the map draws)
+      for (let s = 0; s < AC; s++) {
+        const c = 2 * s / (AC - 1) - 1, x = q.x + nx * c * wide * taper * U, z = q.z + nz * c * wide * taper * U;
         const d = 1.6 * U, y = Math.max(gy(x, z), gy(x + d, z), gy(x - d, z), gy(x, z + d), gy(x, z - d));
-        pos.set([x, y + 0.0003, z], (i * 3 + s) * 3);                 // (over the highest ground near: in a narrow valley the sheet is drawn coarser than it is)
-        uv.set([u, s / 2], (i * 3 + s) * 2);
+        pos.set([x, y + 0.0003, z], (i * AC + s) * 3);                // (over the highest ground near: in a narrow valley the sheet is drawn coarser than it is)
+        uv.set([km, c], (i * AC + s) * 2);
+        fade[i * AC + s] = Math.min(1, 2 * f);
       }
-      if (i < n - 1) for (let s = 0; s < 2; s++) { const p0 = i * 3 + s; idx.push(p0, p0 + 1, p0 + 3, p0 + 1, p0 + 4, p0 + 3); }   // (wound to face up)
+      if (i < n - 1) for (let s = 0; s < AC - 1; s++) { const p0 = i * AC + s; idx.push(p0, p0 + 1, p0 + AC, p0 + 1, p0 + AC + 1, p0 + AC); }   // (wound to face up)
     });
-    const m = S.decal({ colour: o.colour || [0.44, 0.58, 0.74], power: o.power ?? 1, inner: o.inner ?? 0.62, ripple: o.ripple ?? 0.25 });
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setAttribute('aFade', new THREE.BufferAttribute(fade, 1));
     geo.setIndex(idx);
-    m.geometry = geo;
+    const m = S.flow(geo, { ...o, water: half / wide, flow: (o.ice ? 0 : 0.5) * (FLOWS.get(river) ?? 1) });
     g.add(m);
     return m;
   }
-  const ICE = { colour: [0.66, 0.76, 0.9], ripple: 0, inner: 0.72 };            // (swept ice, greyer and bluer than the snow on the banks)
+  const ICE = { ice: true, deep: [0.62, 0.72, 0.86], shallow: [0.74, 0.82, 0.93], strand: [0.97, 0.98, 1.0] };   // (swept ice, greyer and bluer than the snow on the banks)
+  const OPEN = { deep: [0.24, 0.34, 0.47], shallow: [0.40, 0.50, 0.62], strand: [0.93, 0.95, 0.98] };              // (open water, dark between banks of snow)
 
-  /** Gun smoke (as in the Cortés story): a gun fired at the moments `when` from its muzzle at q, facing yaw. Returns how
-      bright the flash is now. */
+  /** Gun smoke (as in the Cortés story): a gun fired at the moments `when` from its muzzle at q, facing yaw. */
   function gunfire(c, first, n, q, yaw, t, when, size) {
     const last = when.reduce((m, w) => t >= w ? w : m, -1e9), f = (t - last) / 2.8;
     for (let k = 0; k < n; k++) {
@@ -210,7 +218,6 @@ export function makeScenes(S) {
         k * 1.7, size * (0.35 + 0.9 * f) * Math.min(1, f * 12));
       c.thin(first + k, Math.pow(f, 1.3));
     }
-    return last > -1e9 ? 1 - seg(t, last, last + 0.2) : 0;
   }
   const muzzleAt = new V();
   /** A gun (big) or a musket fired from where w stands, facing yaw, at the moments `shots`: seven puffs of `smoke` from first. */
@@ -729,18 +736,11 @@ export function makeScenes(S) {
     sc.update = function (a) { act.call(this, a); if (a.dry) army.march(0, 0, a.p, a.time); };
     return sc;
   };
-  // a scene's clock runs on LEAVE s for each km the reader goes on beyond its stop, but never more than HURRY s faster
-  // than the clock itself each second (the march leaves a stop at a walk, and what was going on there does not race)
-  const LEAVE = 2, HURRY = 2, hurry = new Map();
+  // a scene's clock runs on LEAVE s for each km the reader goes on beyond its stop (and back as the reader comes back):
+  // what it was doing is done within a few km, and nothing moves that the scroll bar does not move
+  const LEAVE = 2;
   /** A scene's clock, run on faster once the reader goes on from its stop, so that what it was doing is done. */
-  const hurried = (t, at) => {
-    const want = LEAVE * Math.max(0, S.told() - at);
-    if (S.dry()) return t + want;
-    const now = performance.now() / 1000, h = hurry.get(at) || { x: want, at: now };
-    h.x += THREE.MathUtils.clamp(want - h.x, -HURRY * (now - h.at), HURRY * (now - h.at)); h.at = now;
-    hurry.set(at, h);
-    return t + h.x;
-  };
+  const hurried = (t, at) => t + LEAVE * Math.max(0, S.told() - at);
   /** A scene's push of the column (army.push), `adv` km beyond the stop at km `at`: undone as the reader scrolls back
       before the stop, so that the column walks back to where the story is. */
   const pushFrom = (at, adv, local) => { if (adv > 0) army.push(lerp(S.told(), at + adv, clamp01(1 + local / 0.25))); };
@@ -754,6 +754,31 @@ export function makeScenes(S) {
   function acts(k, at, marks, t, w) {
     along([[0, army.placeOf(k, at, {})], ...marks], t, w);
     return army.eased(k, at, w);
+  }
+  /** For those who go away out of the picture (the Russians who march off, the Cossacks driven off, the sleigh): is
+      the one numbered k, at w as along() put him, gone? His way ends with the stretch from [t0, a] to [t1, b]; past
+      it he goes on the same way at the same pace (w is moved), so that nobody stops where his way ended. From the
+      moment he sets out (`from`), once he is off the screen he is not drawn again until the scene's clock comes back
+      to where he went, nor once he has gone twice that last stretch again. So no one who has gone is seen standing
+      about when the eye comes on along the road after the body; and when the reader scrolls back, he comes in again
+      from where he went out. */
+  function goneAway() {
+    const when = new Map(), v = new V();
+    return (k, w, t, from, [t0, a], [t1, b]) => {
+      if (t < from) { when.delete(k); return false; }
+      if (t > t1) {
+        const f = (t - t1) / Math.max(t1 - t0, 1e-6), far = Math.hypot(b.x - a.x, b.z - a.z);
+        if (f > 2) return true;
+        w.x = b.x + (b.x - a.x) * f; w.z = b.z + (b.z - a.z) * f; w.y = undefined; w.go = far > 0; w.yaw = facing(a, b); w.near = far; w.d = (w.d ?? 0) + f * far;
+      }
+      if (t >= (when.get(k) ?? Infinity)) return true;
+      when.delete(k);
+      if (S.dry()) return false;
+      v.set(w.x, w.y ?? gy(w.x, w.z), w.z).project(S.camera);
+      if (Math.abs(v.x) < 1.04 && Math.abs(v.y) < 1.04 && v.z < 1) return false;
+      when.set(k, t);
+      return true;
+    };
   }
   /** One lent to a scene at `spot` walks back to his place in the body between t0 and t1. */
   function rejoin(k, spot, t0, t1, t, w) {
@@ -781,13 +806,16 @@ export function makeScenes(S) {
     const half = bays * BAY / 2, size = BAY * U, sink = kind === 'trestle' ? 0.20 : 0.03, top = kind === 'trestle' ? 0.364 : 0.097;
     const offs = n.lanes.flatMap(l => Array.from({ length: n.abreast }, (_, a) => l + (a - (n.abreast - 1) / 2) * PIECE));
     const ends = offs.flatMap(l => [lateral(km - half, l, {}), lateral(km + half, l, {})]);
-    const level = Math.max(...ends.map(q => gy(q.x, q.z)));
+    const level = Math.max(...ends.map(q => gy(q.x, q.z))) + 0.25 * U;      // (a little over the water drawn on the sheet, so it never shows through the deck)
     n.decks.push({ km, half, deck: level + (top - sink) * size });
     n.from = Math.min(n.from ?? Infinity, km - half); n.to = Math.max(n.to ?? -Infinity, km + half);
-    const list = offs.flatMap((l, li) => Array.from({ length: bays }, (_, j) => { const q = lateral(km - half + (j + 0.5) * BAY, l, {}); return { x: q.x, z: q.z, yaw: q.yaw, lane: li }; }));
+    // (each straight from one end to the other, so that its bays join even where the road bends at the bank)
+    const list = offs.flatMap((l, li) => { const a = ends[2 * li], b = ends[2 * li + 1], yaw = facing(a, b);
+      return Array.from({ length: bays }, (_, j) => { const f = (j + 0.5) / bays; return { x: lerp(a.x, b.x, f), z: lerp(a.z, b.z, f), yaw, lane: li }; }); });
+    const fit = list.map((q, i) => Math.hypot(ends[2 * q.lane + 1].x - ends[2 * q.lane].x, ends[2 * q.lane + 1].z - ends[2 * q.lane].z) / bays / size);
     const pieces = crowd(g, S.fig(kind), list.length);
     const put = (p, { burn = 0, sinkBy = 0 } = {}) => list.forEach((q, i) => {
-      pieces.put(i, q.x, level - sink * size - sinkBy * 0.32 * size, q.z, q.yaw, size * p, 0, 0.12 * sinkBy * (i % 2 ? 1 : -1));
+      pieces.put(i, q.x, level - sink * size - sinkBy * 0.32 * size, q.z, q.yaw, size * p * Math.max(1, fit[i]), 0, 0.12 * sinkBy * (i % 2 ? 1 : -1));
       const k = 1 - 0.55 * burn; pieces.tint(i, k, k * 0.97, k * 0.94);
     });
     put.bays = list;
@@ -817,9 +845,9 @@ export function makeScenes(S) {
   {
     const g = S.group(), AT = kmOf('The Niemen'), X = crossKm(NIEMEN, AT + 24);
     const T_CROSS = 1.0, PUSH = X + 40 - AT, PUSH_S = 24, T_ARMY = 5, T_NORTH = 11;
-    const n = narrows({ lanes: [-4.6, 0, 4.6], abreast: 3 });
-    ribbon(g, NIEMEN, WATER, { near: [roadAt(X), 16] });
-    const lay = bridges(g, n, X, 'pontoon', 3);
+    const n = narrows({ lanes: [-6.5, 0, 6.5], abreast: 2 });      // (three bridges, with open water between them)
+    ribbon(g, NIEMEN, WATER, { near: [roadAt(X), 90] });
+    const lay = bridges(g, n, X, 'pontoon', 2);
     const bridgeAt = new V(), armyAt = new V(), northAt = new V();
     const GUARD = M.findIndex(m => m.guard), SECOND = M.findIndex(m => m.group === 'second' && m.own === 0);
     add(withArmy({ key: keyOf('The Niemen'), centre: roadAt(X), radius: 0.06, group: g, rest: 16, focus: new V(),
@@ -859,7 +887,7 @@ export function makeScenes(S) {
     const T_DROP = [1.0, 1.9, 2.6, 3.4], T_BACK = 6, hw = {};
     const LEAD = DROP.map((k, j) => { const q = lateral(AT + 3 + 1.6 * (j % 2), (j - 1.5) * 2.5, {}); return { x: q.x, z: q.z, y: q.y, yaw: q.yaw }; });
     DROP.forEach((k, j) => { M[k].horseDies = AT; army.fellAt.set(-1 - k, { x: LEAD[j].x, z: LEAD[j].z, yaw: LEAD[j].yaw + (rnd(k, 19) - 0.5) * 1.2 }); });
-    const GUARD = M.findIndex(m => m.guard);
+    const GUARD = M.findIndex(m => m.guard), gone = goneAway();
     add(withArmy({ key: keyOf('Vitebsk'), centre: TOWN, radius: 0.06, group: g, rest: 12, focus: new V(),
       update({ t, local, p, time }) {
         const s = MAN * p, tm = hurried(t, AT);
@@ -890,6 +918,7 @@ export function makeScenes(S) {
         LINE.forEach((q, k) => {
           const go = T_GO + 0.06 * k;
           along([[0, q], [go, q], [go + 16, OFF[k]]], tm, w);                // (a hundred km in sixteen seconds: a march, as the French walk)
+          if (gone(k, w, tm, go, [go, q], [go + 16, OFF[k]])) { russians.hide(k); return; }
           walk(russians, k, w, s, t + k * 0.3, { yaw: w.go ? undefined : tm < T_GO ? WEST : EAST, turn: 1 });
         });
         above(campAt, LINE[36], 1.5 * MAN);
@@ -978,7 +1007,7 @@ export function makeScenes(S) {
     const SPOT = ranks(SPOT0, facingWall, FRONT.length, 3, 1.65, 1.65), place_ = spread(FRONT, FALL);
     const T_FALL = new Map(FALL.map((k, j) => [k, T_FIGHT + 0.8 + 0.55 * j]));
     FALL.forEach(k => { const q = SPOT[place_.get(k)]; army.fellAt.set(k, { x: q.x, z: q.z, yaw: facingWall + (rnd(k, 3) - 0.5) * 0.8 }); M[k].dies = AT + 0.5; });
-    const w = {}, wallAt = new V(), fightAt = new V(), leaveAt = new V();
+    const w = {}, wallAt = new V(), fightAt = new V(), leaveAt = new V(), gone = goneAway();
     const sc = add(withArmy({ key: keyOf('Smolensk'), centre: CITY, radius: 0.06, group: g, rest: 12, focus: new V(),
       update({ t, local, p, time, fx }) {
         const s = MAN * p, tt = hurried(t, AT);
@@ -990,7 +1019,6 @@ export function makeScenes(S) {
         pieces.forEach(([q0], j) => { if (j % 2 === 0) towers.put(j, q0.x, q0.y, q0.z, 0, 0.5 * F * p); else towers.hide(j); });
         { const q = pieces[nArc - 1]?.[1]; if (q) towers.put(pieces.length, q.x, q.y, q.z, 0, 0.5 * F * p); }
         above(wallAt, ring(gate - GATE - 0.4), 1.6 * MAN);
-        let flash = 0;
         // the Russians fire from the wall; ten fall; when the city burns the rest leave by the bridge and go east
         POSTS.forEach((a, k) => {
           const q = inner(a), yaw = facing(CITY, q);
@@ -1001,10 +1029,11 @@ export function makeScenes(S) {
             return;
           }
           along(WAY[k], tt, w);
+          if (gone(k, w, tt, WAY[k][1][0], WAY[k].at(-2), WAY[k].at(-1))) { russians.hide(k); return; }
           const onDeck = Math.hypot(w.x - (B0.x + B1.x) / 2, w.z - (B0.z + B1.z) / 2) < 7.0 * U;
           const aim = !w.go && tt < T_LEAVE ? ss(tt, T_FIGHT - 1.5, T_FIGHT - 0.8) : 0;
           walk(russians, k, w, s, t + k, { yaw: w.go ? undefined : tt < T_LEAVE ? yaw : undefined, turn: 1, arms: [0, AIM * aim], y: onDeck ? n.decks[0].deck : undefined });
-          if (k % 4 === 1 && !w.go && tt < T_LEAVE) flash = Math.max(flash, shoot(smokeC, 7 * ((k - 1) / 4), w, yaw, [T_FIGHT + 0.3 * k / 4, T_FIGHT + 2.6 + 0.3 * k / 4], tt, p));
+          if (k % 4 === 1 && !w.go && tt < T_LEAVE) shoot(smokeC, 7 * ((k - 1) / 4), w, yaw, [T_FIGHT + 0.3 * k / 4, T_FIGHT + 2.6 + 0.3 * k / 4], tt, p);
         });
         above(leaveAt, B0, 1.5 * MAN);
         // the French go out to the right of the body and up to the wall, and fire on it; ten fall; the rest go back
@@ -1016,9 +1045,8 @@ export function makeScenes(S) {
           if (tf && tt > tf) { const at = army.fellAt.get(k); army.act(k, { x: at.x, z: at.z, yaw: at.yaw }, t, { down: ss(tt, tf, tf + 0.9) }); return; }
           const aim = !w.go && tt < T_IN - 4 ? ss(tt, T_FIGHT + 0.2, T_FIGHT + 0.8) : 0;
           army.act(k, w, t, { yaw: w.go ? undefined : tt < T_IN - 4 ? facingWall : undefined, turn: 1, arms: [0, AIM * aim] });
-          if (j % 4 === 0 && aim > 0.9) flash = Math.max(flash, shoot(smokeC, 56 + 7 * (j / 4), w, facingWall, [T_FIGHT + 1 + 0.3 * j / 4, T_FIGHT + 3.6 + 0.3 * j / 4, T_FIGHT + 6 + 0.3 * j / 4], tt, p));
+          if (j % 4 === 0 && aim > 0.9) shoot(smokeC, 56 + 7 * (j / 4), w, facingWall, [T_FIGHT + 1 + 0.3 * j / 4, T_FIGHT + 3.6 + 0.3 * j / 4, T_FIGHT + 6 + 0.3 * j / 4], tt, p);
         });
-        fx.flash = Math.max(fx.flash, 0.1 * flash);
         above(fightAt, SPOT[Math.floor(SPOT.length / 2)], 1.6 * MAN);
         burning(flames, burnC, BURN, tt, T_BURN, 0.6, time, { rise: 32 });
         this.focus.copy(CITY);
@@ -1049,7 +1077,8 @@ export function makeScenes(S) {
     for (let j = 0; j < 18; j++) RFALL.set(40 + Math.round(j * 39 / 17), T_FIGHT + 1.2 + 0.4 * j);
     for (let j = 0; j < 20; j++) RFALL.set(Math.round(j * 39 / 19), T_TAKEN - 1.6 + 0.18 * j);
     for (let j = 0; j < 7; j++) RFALL.set(80 + Math.round(j * 39 / 6), T_FIGHT + 3 + 1.3 * j);
-    // they march away east, out of the picture, but stop short of Moscow, whose houses the next stop shows
+    // they march away east, out of the picture (and are not drawn once out of it), on a way that stops short of Moscow,
+    // whose houses the next stop shows
     const MOSCOW = P(37.58, 55.745), OFF = RUSS.map((q, k) => {
       let d = 90 + 2 * (k % 5), o = step(q, RIGHT, d);
       while (d > 30 && Math.hypot(o.x - MOSCOW.x, o.z - MOSCOW.z) < 44 * U) o = step(q, RIGHT, d -= 2);
@@ -1073,17 +1102,16 @@ export function makeScenes(S) {
     const RIDE = horse.map((k, j) => { const row = j % 3, col = Math.floor(j / 3); return [on(-8 + 2.8 * col, 22 + 4 * row), on(6 + 2.8 * col, 20 + 4 * row), step(BATTERY, LEFT, 3 + 4.2 * row - 1.5 * col)]; });
     HFALL.forEach(k => { M[k].horseDies = AT + 0.5; const r = RIDE[horse.indexOf(k)][2]; army.fellAt.set(-1 - k, { x: r.x, z: r.z, yaw: RIGHT }); });
     horse.filter(k => FALL.includes(k)).forEach(k => { const r = RIDE[horse.indexOf(k)][2]; army.fellAt.set(k, { x: r.x, z: r.z, yaw: RIGHT + 0.4 }); });
-    const w = {}, gunsAt = new V(), chargeAt = new V(), endAt = new V();
+    const w = {}, gunsAt = new V(), chargeAt = new V(), endAt = new V(), gone = goneAway();
     const sc = add(withArmy({ key: keyOf('Borodino'), centre: on(4, 0), radius: 0.07, group: g, rest: 12, focus: new V(),
       update({ t, local, p, time, fx }) {
         const s = MAN * p, tt = hurried(t, AT);
         pushFrom(AT, PUSH * ss(tt, T_GONE + 4, T_GONE + 12), local);
         works.put(0, BATTERY.x, BATTERY.y, BATTERY.z, LEFT, 15 * U * p); works.put(1, FLECHES.x, FLECHES.y, FLECHES.z, LEFT, 13 * U * p);
-        let flash = 0;
         GUNS.forEach((q, k) => {
           const silent = k < 4 ? T_TAKEN - 0.5 : T_GONE;
           stand(guns, k, q, LEFT, 0.8 * F * p);
-          flash = Math.max(flash, shoot(smokeC, 7 * k, q, LEFT, [T_FIGHT - 1 + 0.6 * k, T_FIGHT + 2.2 + 0.6 * k, T_FIGHT + 5 + 0.6 * k, T_CHARGE + 0.5 + 0.4 * k].filter(x => x < silent), tt, p, true));
+          shoot(smokeC, 7 * k, q, LEFT, [T_FIGHT - 1 + 0.6 * k, T_FIGHT + 2.2 + 0.6 * k, T_FIGHT + 5 + 0.6 * k, T_CHARGE + 0.5 + 0.4 * k].filter(x => x < silent), tt, p, true);
         });
         above(gunsAt, BATTERY, 1.6 * MAN);
         // the Russians: they stand and fire; those who fall, fall; the rest march away east
@@ -1092,9 +1120,10 @@ export function makeScenes(S) {
           if (tf !== undefined && tt > tf) { down(russians, k, q, LEFT, MAN, ss(tt, tf, tf + 0.9), false); return; }
           const go = T_GONE + 0.04 * k;
           along([[0, q], [go, q], [go + 12, OFF[k]]], tt, w);
+          if (gone(k, w, tt, go, [go, q], [go + 12, OFF[k]])) { russians.hide(k); return; }
           const aim = !w.go && tt < T_GONE && k < 80 ? bump(tt, T_FIGHT - 0.5, T_GONE) : 0;
           walk(russians, k, w, s, t + k * 0.3, { yaw: w.go ? undefined : LEFT, turn: 1, arms: [0, AIM * Math.min(1, aim * 3)] });
-          if (k % 10 === 3 && k < 80 && aim > 0.3) flash = Math.max(flash, shoot(smokeC, 49 + 7 * Math.floor(k / 10), w, LEFT, [T_FIGHT + 1.4 + 0.1 * k, T_FIGHT + 4.2 + 0.1 * k], tt, p));
+          if (k % 10 === 3 && k < 80 && aim > 0.3) shoot(smokeC, 49 + 7 * Math.floor(k / 10), w, LEFT, [T_FIGHT + 1.4 + 0.1 * k, T_FIGHT + 4.2 + 0.1 * k], tt, p);
         });
         // the line goes out, fires, and those who fall here fall; it holds the field after, and goes back to the body
         lineAll.forEach((k, j) => {
@@ -1104,7 +1133,7 @@ export function makeScenes(S) {
           if (tt > T_GONE + 1) rejoin(k, spot, T_GONE + 1 + 0.01 * j, T_GONE + 6 + 0.01 * j, tt, w);
           const aim = !w.go && tt > T_FIGHT && tt < T_GONE + 1 ? ss(tt, T_FIGHT + 0.2, T_FIGHT + 0.9) : 0;
           army.act(k, w, t, { yaw: w.go ? undefined : tt < T_GONE + 1 ? YAW : undefined, turn: 1, arms: [0, AIM * aim] });
-          if (j % 12 === 0 && aim > 0.9) flash = Math.max(flash, shoot(smokeC, 133 + 7 * Math.min(6, j / 12), w, YAW, [T_FIGHT + 1 + 0.03 * j, T_FIGHT + 3.4 + 0.03 * j, T_FIGHT + 6.2 + 0.03 * j], tt, p));
+          if (j % 12 === 0 && aim > 0.9) shoot(smokeC, 133 + 7 * Math.min(6, j / 12), w, YAW, [T_FIGHT + 1 + 0.03 * j, T_FIGHT + 3.4 + 0.03 * j, T_FIGHT + 6.2 + 0.03 * j], tt, p);
         });
         // the horse rides at the battery and takes it; some horses fall there, and some men with them
         horse.forEach((k, j) => {
@@ -1123,7 +1152,6 @@ export function makeScenes(S) {
           dust(dirt, 5 * j, 5, w, time, 1.8 * U * p);
           if (j === 1) above(chargeAt, w, 1.6 * MAN);
         });
-        fx.flash = Math.max(fx.flash, 0.12 * flash);
         above(endAt, on(10, 6), 1.6 * MAN);
         this.focus.copy(on(10, 0));
         tell(this, t, local, [[0, gunsAt, 'n'], [T_CHARGE, chargeAt, 'n'], [T_GONE, endAt, 'n']]);
@@ -1210,7 +1238,7 @@ export function makeScenes(S) {
     const TIP = roadAt(TIPKM), TOWN = near(TIP, 1, 23);
     const T_COME = 3, T_FIGHT = 7, T_BACK = 17, PUSH = 32, NR = 24;
     const n = narrows({ to: TIPKM + 34 });
-    ribbon(g, LUZHA, WATER * 0.55, { near: [roadAt(X), 16] });
+    ribbon(g, LUZHA, WATER * 0.55, { near: [roadAt(X), 45] });
     const lay = bridges(g, n, X, 'trestle', 2);
     const LINE_AT = near(TIP, 0, 12);                  // where the two lines meet: between the head of the body and the town
     // the lines meet on the town's market square, open to the north (the road, and the body on it); houses stand round
@@ -1222,7 +1250,7 @@ export function makeScenes(S) {
     const inColumn = (j, head) => near(head, (j % 3 - 1) * 1.4, Math.floor(j / 3) * 2.2);              // (the street runs north and south)
     const open = q => { const a = (q.x - LINE_AT.x) / U, f = (q.z - LINE_AT.z) / U; return f < -2 || (Math.abs(a) < 12.5 && f < 17) || (a > -6.5 && a < 3.5); };
     const homes = town(g, { at: near(LINE_AT, 0, 14), r: 22, pitch: 3.1, yaw: 0.3, seed: 13, trees: 0.12, keep: q => !open(q),
-      kinds: [['izba', 0.42, 6], ['town_house', 0.46, 1], ['church', 0.55, 0.7]], clear: street(n, 2.6) });
+      kinds: [['izba', 0.42, 6], ['town_house', 0.46, 1], ['church', 0.55, 0.7]], clear: [...street(n, 2.6), ...riverSide(LUZHA, WATER * 0.55 + 1.3)] });
     const russians = crowd(g, S.fig('russian'), NR, { tints: GREENS }), smokeC = crowd(g, K.puff([0.86, 0.85, 0.82], 2), 7 * 8, { cast: false });
     const flames = crowd(g, K.flame(), 6, { cast: false }), burnC = crowd(g, K.puff([0.40, 0.38, 0.36], 3), 60, { cast: false });
     const BURN = homes.lots.filter((h, k) => k % 3 === 1).slice(0, 6);
@@ -1239,7 +1267,7 @@ export function makeScenes(S) {
     const RFALL = new Map([[2, 9.6], [5, 10.4], [9, 12.1], [13, 13.0], [17, 14.2], [21, 15.0]]);
     const french = (j, x) => near(LINE_AT, across(j), x - 0.4 - depth(j)), russian = (j, x) => near(LINE_AT, across(j), x + 3.4 + depth(j));
     FALL.forEach(k => { const j = order.get(k), q = french(j, frontAt(T_DOWN.get(k))); army.fellAt.set(k, { x: q.x, z: q.z, yaw: SOUTH + (rnd(k, 3) - 0.5) }); });
-    const w = {}, townAt = new V(), fightAt = new V(), backAt = new V();
+    const w = {}, townAt = new V(), fightAt = new V(), backAt = new V(), gone = goneAway();
     const sc = add(withArmy({ key: keyOf('Maloyaroslavets'), centre: TOWN, radius: 0.06, group: g, rest: 12, focus: new V(),
       update({ t, local, p, time, fx }) {
         const s = MAN * p, tt = hurried(t, AT), x = frontAt(tt), fighting = tt > T_FIGHT && tt < SWAY.at(-1)[0];
@@ -1247,7 +1275,6 @@ export function makeScenes(S) {
         lay(p);
         homes(p);
         above(townAt, TOWN, 1.6 * F);
-        let flash = 0;
         // the Russians march up from the south and fight across the square; six fall; the rest fall back south
         for (let j = 0; j < NR; j++) {
           const mine = russian(j, x), from = inColumn(j, HEAD0);
@@ -1256,9 +1283,10 @@ export function makeScenes(S) {
           along([[0, from], [0.2, from], [4.2, inColumn(j, HQ)], [T_FIGHT, mine]], tt, w);
           if (tt >= T_FIGHT && tt < T_BACK) { w.x = mine.x; w.z = mine.z; w.go = fighting; w.yaw = NORTH; }
           if (tt >= T_BACK) along([[T_BACK, mine], [T_BACK + 2.6, inColumn(j, HQ)], [T_BACK + 6.6, from], [T_BACK + 10, inColumn(j, HEAD2)]], tt, w);
+          if (gone(j, w, tt, T_BACK, [T_BACK + 6.6, from], [T_BACK + 10, inColumn(j, HEAD2)])) { russians.hide(j); continue; }
           if (fighting && depth(j) === 0) fight(russians, j, w, NORTH, s, beat(tt, 1.4, 0.3 * j + 0.5), beat(tt, 1.4, 0.3 * j), 1, { thrust: true });
           else walk(russians, j, w, s, t + j, { yaw: w.go ? undefined : NORTH, turn: 1, arms: [0, tt > SWAY.at(-1)[0] && tt < T_BACK ? AIM : 0] });
-          if (j % 3 === 0 && tt > SWAY.at(-1)[0] && tt < T_BACK) flash = Math.max(flash, shoot(smokeC, 7 * (j / 3), w, NORTH, [SWAY.at(-1)[0] + 1 + 0.1 * j, SWAY.at(-1)[0] + 3.5 + 0.1 * j], tt, p));
+          if (j % 3 === 0 && tt > SWAY.at(-1)[0] && tt < T_BACK) shoot(smokeC, 7 * (j / 3), w, NORTH, [SWAY.at(-1)[0] + 1 + 0.1 * j, SWAY.at(-1)[0] + 3.5 + 0.1 * j], tt, p);
         }
         // the French go out of the body to the left, and into the square to meet them; and back into the body to turn
         FRONT.forEach((k, i) => {
@@ -1272,7 +1300,6 @@ export function makeScenes(S) {
           else army.act(k, w, t, { yaw: w.go ? undefined : tt < T_BACK ? SOUTH : undefined, turn: 1, arms: [0, tt < T_BACK && tt > SWAY.at(-1)[0] ? AIM : 0] });
           if (j === 3) above(fightAt, mine, 1.6 * MAN);
         });
-        fx.flash = Math.max(fx.flash, 0.1 * flash);
         burning(flames, burnC, BURN, tt, T_FIGHT + 2, 1.2, time, { rise: 28 });
         above(backAt, army.headAt({}), 1.6 * MAN);
         this.focus.copy(TOWN);
@@ -1288,7 +1315,7 @@ export function makeScenes(S) {
     const g = S.group(), AT = kmOf('Vyazma'), X = (crossKm(VYAZMA, AT + 1.5, 3) + crossKm(VYAZMA, AT + 3.5, 1.5)) / 2, TOWN = P(34.28, 55.205);
     const T_RAID = [1.5, 6.5], T_SNOW = 9.5, T_ON = 11.5, T_COUNT = 15, PUSH = 18, NC = 15, RAIDKM = AT - 22;
     const n = narrows({ to: kmNear(TOWN, AT, AT + 40) + 12 });
-    ribbon(g, VYAZMA, WATER * 0.55, { near: [TOWN, 16], colour: [0.36, 0.46, 0.57], inner: 0.5, ripple: 0.12 });     // (open water, dark between banks of snow)
+    ribbon(g, VYAZMA, WATER * 0.55, { near: [TOWN, 45], ...OPEN });
     const lay = bridges(g, n, X, 'trestle', 2);
     overTown(n, TOWN, 13, AT - 60, AT + 60);
     const homes = town(g, { at: TOWN, r: 13, pitch: 3.1, yaw: 0.2, seed: 31, trees: 0.12,
@@ -1307,10 +1334,10 @@ export function makeScenes(S) {
         .sort((a, b) => Math.hypot(a[1].x - RAIDAT.x, a[1].z - RAIDAT.z) - Math.hypot(b[1].x - RAIDAT.x, b[1].z - RAIDAT.z)).slice(0, 6).map(e => e[0]);
     };
     const far = army.halfAt(AT) + 4;
-    const RAID = j => [lateral(RAIDKM - 6 + 1.6 * j, 42 + 2 * (j % 3), {}), lateral(RAIDKM - 6 + 1.6 * j, far + 1.2 * (j % 3), {}), lateral(RAIDKM - 6 + 1.6 * j, 46 + 2 * (j % 3), {})];
+    const RAID = j => [lateral(RAIDKM - 6 + 1.6 * j, 42 + 2 * (j % 3), {}), lateral(RAIDKM - 6 + 1.6 * j, far + 1.2 * (j % 3), {}), lateral(RAIDKM + 40 + 1.6 * j, 60 + 2 * (j % 3), {})];   // (driven off, they ride away north-west, out at the side of the picture)
     const CFALL = new Map([[3, 1], [10, 0]]);
     const H = M.map((m, k) => k).filter(k => M[k].mounted && M[k].horseDies < M[k].dies && M[k].horseDies >= AT && M[k].horseDies < AT + PUSH)[0];
-    const w = {}, raidAt = new V(), snowAt = new V(), headAt = new V(), toward = j => facing(RAID(j)[0], RAID(j)[1]);
+    const w = {}, raidAt = new V(), snowAt = new V(), headAt = new V(), toward = j => facing(RAID(j)[0], RAID(j)[1]), gone = goneAway();
     const sc = add(withArmy({ key: keyOf('Vyazma'), centre: TOWN, radius: 0.06, group: g, rest: 13, focus: new V(),
       update({ t, local, p, time, fx }) {
         const s = MAN * p, tt = hurried(t, AT);
@@ -1318,12 +1345,12 @@ export function makeScenes(S) {
         pushFrom(AT, PUSH * ss(tt, T_ON, T_ON + 6), local);
         lay(p);
         homes(p);
-        let flash = 0;
         // the Cossacks ride in at the column, twice, and are driven off; two fall
         for (let j = 0; j < NC; j++) {
           const raid = T_RAID[j % 2], r = RAID(j), hit = raid + 1.8 + 0.1 * j, cf = CFALL.get(j);
           if (cf !== undefined && tt > hit) { down(cossacks, j, r[1], toward(j), MAN, ss(tt, hit, hit + 0.9), true); for (let d = 0; d < 5; d++) dirt.hide(5 * j + d); continue; }
-          along([[0, r[0]], [raid - 0.6 + 0.1 * j, r[0]], [hit, r[1]], [hit + 0.8, r[1]], [raid + 6 + 0.1 * j, r[2]]], tt, w);     // (at a gallop, but no faster than a horse goes)
+          along([[0, r[0]], [raid - 0.6 + 0.1 * j, r[0]], [hit, r[1]], [hit + 0.8, r[1]], [raid + 9 + 0.1 * j, r[2]]], tt, w);     // (at a gallop, but no faster than a horse goes)
+          if (gone(j, w, tt, hit + 0.8, [hit + 0.8, r[1]], [raid + 9 + 0.1 * j, r[2]])) { cossacks.hide(j); for (let d = 0; d < 5; d++) dirt.hide(5 * j + d); if (j === 0) above(raidAt, r[1], 1.6 * MAN); continue; }
           walk(cossacks, j, w, s, t + j, { yaw: w.go ? undefined : toward(j), turn: 1 });
           dust(dirt, 5 * j, 5, w, time, 1.8 * U * p);
           if (j === 0) above(raidAt, r[1], 1.6 * MAN);
@@ -1336,7 +1363,7 @@ export function makeScenes(S) {
           const yaw = turnTo(home.yaw, home.yaw - Math.PI / 2, Math.min(1, aim * 3));
           home.go = false;
           army.act(k, home, t, { yaw, arms: [0, AIM * Math.min(1, aim * 3)] });
-          if (aim > 0.5) flash = Math.max(flash, shoot(smokeC, 7 * j, home, home.yaw - Math.PI / 2, T_RAID.map(r => r + 1.6 + 0.3 * j), tt, p));
+          if (aim > 0.5) shoot(smokeC, 7 * j, home, home.yaw - Math.PI / 2, T_RAID.map(r => r + 1.6 + 0.3 * j), tt, p);
           void out;
         });
         FALL.forEach(k => {
@@ -1345,7 +1372,6 @@ export function makeScenes(S) {
           if (tt > tf) army.act(k, { x: q.x, z: q.z, yaw: q.yaw }, t, { down: ss(tt, tf, tf + 0.9) });
           else army.act(k, { x: q.x, z: q.z, yaw: army.placeOf(k, AT, {}).yaw, go: false }, t, {});
         });
-        fx.flash = Math.max(fx.flash, 0.08 * flash);
         if (H !== undefined) above(snowAt, army.placeOf(H, Math.min(army.headNow(), M[H].horseDies), {}), 1.6 * MAN); else above(snowAt, lateral(AT - 10, 0, {}), 1.6 * MAN);
         above(headAt, army.headAt({}), 1.6 * MAN);
         this.focus.copy(TOWN);
@@ -1366,7 +1392,7 @@ export function makeScenes(S) {
     const T_CROSS = 2.5, T_FIRE = 15, T_SINK = 19, PUSH = 54, NR = 24;
     const LEFTB = M.map((m, k) => k).filter(k => M[k].left);
     const n = narrows({ lanes: [-3.2, 3.2], abreast: 2, last: m => m.left });
-    ribbon(g, BEREZINA, WATER, { near: [roadAt(X), 58], colour: [0.36, 0.46, 0.57], inner: 0.5, ripple: 0.12 });     // (open water, dark between banks of snow)
+    ribbon(g, BEREZINA, WATER, { near: [roadAt(X), 58], ...OPEN, floes: 0.6 });     // (the ice had broken up, and went down the river in plates)
     const lay = bridges(g, n, X, 'trestle', 3);
     n.hold = n.from - 3;
     LEFTB.forEach(k => { M[k].dies = AT + PUSH + 0.5; });
@@ -1393,19 +1419,17 @@ export function makeScenes(S) {
         BAYS.forEach((q, j) => broken.put(j, q.x, gy(q.x, q.z) - (j === 1 ? 0.14 : 0.03) * BAY * U, q.z, BY, BAY * U * p, 0, j === 1 ? 0.3 : 0));
         above(riverAt, BAYS[1], 0.8 * F);
         // the Russian guns and men on the far bank fire on the crossing
-        let flash = 0;
         GUNS.forEach((q, k) => {
           along([[0, FROM(q)], [T_UPR, q]], tt, w);
           stand(guns, k, w, FACE, 0.8 * F * p);
-          flash = Math.max(flash, shoot(smokeC, 7 * k, q, FACE, [T_CROSS + 1.5 + 1.1 * k, T_CROSS + 4.5 + 1.1 * k, T_CROSS + 7.5 + k, T_FIRE + 1 + k], tt, p, true));
+          shoot(smokeC, 7 * k, q, FACE, [T_CROSS + 1.5 + 1.1 * k, T_CROSS + 4.5 + 1.1 * k, T_CROSS + 7.5 + k, T_FIRE + 1 + k], tt, p, true);
         });
         RUSS.forEach((q, k) => {
           const aim = ss(tt, T_UPR + 0.3, T_UPR + 1.2);
           along([[0, FROM(q)], [T_UPR, q]], tt, w);
           walk(russians, k, w, s, t + k, { yaw: w.go ? undefined : FACE, arms: [0, AIM * aim] });
-          if (k % 6 === 0 && aim > 0.9) flash = Math.max(flash, shoot(smokeC, 21 + 7 * (k / 6), q, FACE, [T_CROSS + 2.5 + 0.4 * k, T_CROSS + 6 + 0.4 * k, T_CROSS + 10 + 0.4 * k], tt, p));
+          if (k % 6 === 0 && aim > 0.9) shoot(smokeC, 21 + 7 * (k / 6), q, FACE, [T_CROSS + 2.5 + 0.4 * k, T_CROSS + 6 + 0.4 * k, T_CROSS + 10 + 0.4 * k], tt, p);
         });
-        fx.flash = Math.max(fx.flash, 0.1 * flash);
         // those left behind, held on the bank: when the bridges are down, they sink down there
         LEFTB.forEach((k, j) => {
           if (army.headNow() < AT - 0.5 || M[k].dies <= army.headNow() - 30) return;
@@ -1452,7 +1476,7 @@ export function makeScenes(S) {
     const FALL = fallingIn(AT + 1, AT + 200).slice(0, 3);
     FALL.forEach(k => { M[k].dies = AT + 0.5; });
     let FIRES = null, home = null, side = null, front = null;
-    const w = {}, napW = {}, sleighAt = new V(), coldAt = new V(), fireAt = new V();
+    const w = {}, napW = {}, napAt = new V(), coldAt = new V(), fireAt = new V(), gone = goneAway();
     add(withArmy({ key: keyOf('Smorgon'), centre: TOWN, radius: 0.06, group: g, rest: 14, focus: new V(),
       update({ t, local, p, time }) {
         const tt = hurried(t, AT);
@@ -1465,18 +1489,18 @@ export function makeScenes(S) {
         homes(p);
         // the sleigh waits, and when he is in it drives away west along the road, the grey led after it
         along([[0, SLEIGH], [T_GO, SLEIGH], [T_GO + 9, SLEIGH_OFF]], tt, w);
-        walk(sleigh, 0, w, F * p, t);
-        above(sleighAt, w, 1.0 * F);
+        if (gone(0, w, tt, T_GO, [T_GO, SLEIGH], [T_GO + 9, SLEIGH_OFF])) sleigh.hide(0); else walk(sleigh, 0, w, NAP * p, t);     // (at his own size, as his grey is: not a house's)
+        above(napAt, w, 1.2 * NAP);
         // Napoleon rides out by the side of the body to it, gets down from his grey, and goes in
         const lentNap = acts(NK, AT, [[1, home], [1.8, side], [3.6, front], [T_DOWN - 0.4, DISMOUNT], [T_DOWN, DISMOUNT]], tt, napW);
-        if (tt < T_DOWN) { if (lentNap) army.act(NK, napW, t); grey.hide(0); nap.hide(0); }
+        if (tt < T_DOWN) { if (lentNap) army.act(NK, napW, t); grey.hide(0); nap.hide(0); above(napAt, lentNap ? napW : home, 1.6 * NAP); }
         else {
           if (lentNap) M[NK].c.hide(M[NK].i);
           along([[T_DOWN, DISMOUNT], [T_GO + 0.6, DISMOUNT], [T_GO + 1.2, lateral(TK + 15, 0, {})], [T_GO + 10, lateral(TK + 138, 0, {})]], tt, w);
-          walk(grey, 0, w, NAP * p, t, { yaw: w.go ? undefined : napW.yaw ?? DISMOUNT.yaw });
+          if (gone(1, w, tt, T_GO + 0.6, [T_GO + 1.2, lateral(TK + 15, 0, {})], [T_GO + 10, lateral(TK + 138, 0, {})])) grey.hide(0); else walk(grey, 0, w, NAP * p, t, { yaw: w.go ? undefined : napW.yaw ?? DISMOUNT.yaw });
           const foot = step(DISMOUNT, (napW.yaw ?? DISMOUNT.yaw) - Math.PI / 2, 1.6), off = ss(tt, T_DOWN, T_DOWN + 0.6);
           along([[T_DOWN, foot], [T_DOWN + 0.6, foot], [T_IN, DOOR]], tt, w);
-          if (tt < T_IN) walk(nap, 0, w, NAP * p, t, { lift: 0.42 * (1 - off) }); else nap.hide(0);
+          if (tt < T_IN) { walk(nap, 0, w, NAP * p, t, { lift: 0.42 * (1 - off) }); above(napAt, w, 1.4 * NAP); } else nap.hide(0);
         }
         // the fires of the night; three go out to them, and freeze there
         FIRES.forEach((q, k) => { const on1 = ss(tt, T_NIGHT - 1, T_NIGHT); campfire(logsC, flames, k, q, F * p, time, on1); plume(puffs, 10 * k, 10, q.x, q.y + 0.2 * F, q.z, time, { rise: 18 * U, size: 1.0 * U, seed: k * 0.3, on: on1 }); });
@@ -1490,7 +1514,7 @@ export function makeScenes(S) {
         above(coldAt, army.headAt({}), 1.6 * MAN);
         above(fireAt, FIRES[0], 1.2 * F);
         this.focus.copy(TOWN);
-        tell(this, t, local, [[0, sleighAt, 'n'], [T_COLD, coldAt, 'n'], [T_NIGHT, fireAt, 'n']]);
+        tell(this, t, local, [[0, napAt, 'n'], [T_COLD, coldAt, 'n'], [T_NIGHT, fireAt, 'n']]);
       } }));
   }
 
@@ -1544,7 +1568,7 @@ export function makeScenes(S) {
             const back = facing(at, BANK), turn = ss(tt, T_TURN, T_TURN + 0.8), aim = ss(tt, T_TURN + 1, T_TURN + 1.9) * (1 - ss(tt, T_FIRE + 3.5, T_FIRE + 4.5));
             at.go = false;
             army.act(ney, at, t, { yaw: turnTo(at.yaw, back, turn), arms: [0, AIM * aim], size: NEY * p });
-            fx.flash = Math.max(fx.flash, 0.1 * shoot(smokeC, 0, at, back, [T_FIRE], tt, p));
+            shoot(smokeC, 0, at, back, [T_FIRE], tt, p);
           }
         }
         above(neyAt, army.placeOf(ney, army.headNow(), {}), 1.6 * NEY);

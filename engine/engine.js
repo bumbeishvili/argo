@@ -491,6 +491,45 @@ const DECAL_FRAG = /* glsl */`
     f *= 1.0 + uRipple * 0.22 * sin(r * 16.0 - uTime * 3.2) * cover * smoothstep(0.0, 0.2, r);
     gl_FragColor = factorOut(f);
   }`;
+// A river laid on the sheet as a strip: uv is (km along it, -1..1 across), aFade thins it out at its two ends. Water to
+// uWater of the half-width, deep in the middle and shallow to the banks, a dark wet line at its edge and a pale strand
+// beyond; slow streaks drift downstream at uFlow km a second (signed: which way the strip runs). Frozen (uIce), it is
+// still and pale, crossed by cracks; uFloes sets plates of ice drifting on open water.
+const FLOW_VERT = /* glsl */`
+  attribute float aFade;
+  varying vec2 vRiver;
+  varying float vFade;
+  void main() { vRiver = uv; vFade = aFade; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const FLOW_FRAG = /* glsl */`
+  uniform vec3 uDeep, uShallow, uStrand;
+  uniform float uWater, uFlow, uIce, uFloes, uTime;
+  varying vec2 vRiver;
+  varying float vFade;
+  ${NOISE}
+  ${FACTOR}
+  void main() {
+    float s = vRiver.x, a = abs(vRiver.y), go = s - uTime * uFlow;
+    // the bank wanders a little, so that the water's edge is not ruled
+    float bank = uWater * (1.0 + 0.16 * (vnoise(vec2(s * 0.9, vRiver.y > 0.0 ? 1.0 : 7.0)) - 0.5));
+    float x = a / bank, wet = 1.0 - smoothstep(0.96, 1.02, x);
+    vec3 water = mix(uShallow, uDeep, smoothstep(0.95, 0.15, x));
+    // open water: streaks that drift with the current, and a few lighter glints carried along with them
+    float streak = 0.6 * vnoise(vec2(go * 0.8, vRiver.y * 4.0)) + 0.4 * vnoise(vec2(go * 2.3, vRiver.y * 9.0 + 4.0));
+    water = mix(water, uShallow * 1.1, 0.5 * smoothstep(0.52, 0.8, streak) * (1.0 - uIce));
+    water *= 1.0 + 0.16 * smoothstep(0.78, 0.95, vnoise(vec2(go * 5.0, vRiver.y * 14.0 + 2.0))) * (1.0 - uIce);
+    float floe = smoothstep(0.6, 0.66, vnoise(vec2(go * 1.4, vRiver.y * 2.6 + 9.0))) * uFloes * (1.0 - smoothstep(0.7, 0.95, x));
+    water = mix(water, vec3(0.88, 0.92, 0.97), floe);
+    // ice: still, with cracks across it
+    float crack = max(1.0 - smoothstep(0.0, 0.03, abs(vnoise(vec2(s * 1.5, vRiver.y * 3.0)) - 0.5)),
+                      1.0 - smoothstep(0.0, 0.025, abs(vnoise(vec2(s * 3.6 + 9.0, vRiver.y * 7.0)) - 0.5)));
+    water *= 1.0 - 0.14 * crack * uIce;
+    // the edge of the water darker, as wet ground is; the strand beyond it pale, and thinning out to the sheet
+    water *= 1.0 - 0.18 * smoothstep(0.7, 0.98, x);
+    float line = (1.0 - smoothstep(0.0, 0.06, abs(x - 1.0))) * (1.0 - 0.5 * uIce);
+    vec3 strand = mix(vec3(1.0), uStrand, 1.0 - smoothstep(0.6, 1.0, a));
+    vec3 f = mix(strand, water, wet) * (1.0 - 0.22 * line);
+    gl_FragColor = factorOut(mix(vec3(1.0), f, vFade));
+  }`;
 
 // ---------------------------------------------------------------- shaders: the ship and the pieces
 
@@ -781,7 +820,7 @@ const BLUR_FRAG = LENS_COMMON + /* glsl */`
 const OUT_FRAG = LENS_COMMON + /* glsl */`
   uniform sampler2D tBlur;
   uniform vec2 uRes;
-  uniform float uVignette, uNight, uFlash;
+  uniform float uVignette, uNight;
   uniform vec4 uSpot;                          // where the story is being acted out: centre (0..1), radius (in window heights), how much the rest dims
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   void main() {
@@ -789,7 +828,6 @@ const OUT_FRAG = LENS_COMMON + /* glsl */`
     float coc = cocOf(distOf(s.a));
     vec3 c = mix(s.rgb, texture2D(tBlur, vUv).rgb, smoothstep(0.8, 2.6, coc));
     c = mix(c, c * vec3(0.27, 0.35, 0.56), uNight);              // night: everything but what glows goes blue and dim
-    c += uFlash * (0.10 + c) * vec3(0.80, 0.88, 1.10);           // lightning
     vec2 q = (vUv - 0.5) * vec2(1.0, uRes.y / uRes.x) * 2.0;
     c *= 1.0 - uVignette * smoothstep(0.35, 1.25, length(q));
     c *= 1.0 - uSpot.w * smoothstep(uSpot.z, uSpot.z * 2.5, length((vUv - uSpot.xy) * vec2(uRes.x / uRes.y, 1.0)));
@@ -805,7 +843,7 @@ const blurMat = new THREE.ShaderMaterial({ vertexShader: FULL_VERT, fragmentShad
   uniforms: { tScene: { value: null }, uFocus: { value: 1 }, uBand: { value: 0.22 }, uAperture: { value: 0 }, uMaxCoc: { value: 1 }, uTexel: { value: new THREE.Vector2() }, uStep: { value: 5 } } });
 const outMat = new THREE.ShaderMaterial({ vertexShader: FULL_VERT, fragmentShader: OUT_FRAG, depthTest: false, depthWrite: false,
   uniforms: { tScene: { value: null }, tBlur: { value: null }, uFocus: { value: 1 }, uBand: { value: 0.22 }, uAperture: { value: 0 }, uMaxCoc: { value: 1 }, uRes: { value: new THREE.Vector2() },
-              uVignette: { value: 0.09 }, uNight: { value: 0 }, uFlash: { value: 0 }, uSpot: { value: new THREE.Vector4(0.5, 0.5, 0.45, 0) } } });
+              uVignette: { value: 0.09 }, uNight: { value: 0 }, uSpot: { value: new THREE.Vector4(0.5, 0.5, 0.45, 0) } } });
 const fsQuad = new THREE.Mesh(fsGeo, blurMat);
 fsQuad.frustumCulled = false;
 
@@ -881,7 +919,7 @@ let frameNo = 0, frameDt = 0;         // which frame this is, and the seconds of
 let drying = false;                   // while a scene is run through unseen (reachOf), its pieces are put where nobody sees them
 const mouse = { x: 0, y: 0 }, lean = { x: 0, y: 0 };
 let exploring = false, comeBack = null, held = null;
-const fx = {};                        // what the scene on stage asks of the engine this frame: night, flash, shake, furl, wind, rough, calm, out
+const fx = {};                        // what the scene on stage asks of the engine this frame: night, shake, furl, wind, rough, calm, out
 const sail = { km: 0, v: 0, go: 0, fast: 0, rest: 1, dir: 1, yaw: 0, bank: 0, ph1: 0, ph2: 1.7, fill: -0.45, lastKm: -1e9, first: true };
 const gold = { now: 0 };
 
@@ -994,26 +1032,19 @@ function restView(k) {
 }
 
 const poseA = {}, poseB = {}, poseNow = { target: new THREE.Vector3() };
+/** How far along a leg (0..1) what goes along it has come at t (0..1 of the leg): still near each stop and quickest
+    between them; a story that walks (St.pace.even) goes at one steady pace between its stops, easing into it and out
+    of it over that share of the way at each end. */
+function legGone(t, even) {
+  const s = clamp01((t - 0.2) / 0.6);
+  if (!even) return smoother(s);
+  const top = 1 / (1 - even);
+  return s < even ? top * s * s / (2 * even) : s > 1 - even ? 1 - top * (1 - s) * (1 - s) / (2 * even) : top * (s - even / 2);
+}
 /** The km of her road (or the company's) the story has come to at u, as told() has it, before any scene takes her on. */
 function kmAtU(uNow) {
   const keys = world.keys, i = Math.min(keys.length - 2, Math.max(0, Math.floor(uNow))), t = clamp01(uNow - i);
-  return lerp(keys[i].km, keys[i + 1].km, smoother(clamp01((t - 0.2) / 0.6)));
-}
-/** A story that walks may ask (St.pace.view) that the march go no faster than that share of the window's width a second,
-    however fast the reader scrolls: the view follows the scroll bar at its own pace between two stops, and the scroll bar
-    waits for nothing. A reader more than most of a leg ahead is caught up with sooner, the further ahead the sooner. */
-const paceRay = new THREE.Vector3();
-function paced(u0, u1, want, dt) {
-  const view = world.pace?.view;
-  if (!view || dt <= 0) return u1;
-  camera.getWorldDirection(paceRay);
-  const reach = paceRay.y < -0.05 ? camera.position.y / -paceRay.y : 1;             // (to the sea's level, near enough)
-  const span = 2 * reach * Math.tan(rad(camera.fov / 2)) * camera.aspect / world.stage.km;      // km across the middle of the window
-  const most = view * span * dt * Math.max(1, Math.abs(want - u0) / 0.8) ** 2, k0 = kmAtU(u0);
-  if (Math.abs(kmAtU(u1) - k0) <= most) return u1;
-  let lo = 0, hi = 1;
-  for (let j = 0; j < 22; j++) { const m = (lo + hi) / 2; if (Math.abs(kmAtU(u0 + (u1 - u0) * m) - k0) <= most) lo = m; else hi = m; }
-  return u0 + (u1 - u0) * lo;
+  return lerp(keys[i].km, keys[i + 1].km, legGone(t, world.paced?.[i] && world.pace.even));
 }
 function tell(uNow, dt) {
   const keys = world.keys, last = keys.length - 1;
@@ -1099,7 +1130,7 @@ let shipHere = true;
 function showShip() { world.ship.visible = world.hullWater.visible = world.wake.visible = shipHere && !(fx.gone > 0); }
 /** Play the scenes: each is on stage while the story is near its stop, and its clock runs from the moment its card shows. */
 function play(dt) {
-  for (const k of ['night', 'flash', 'shake', 'furl', 'wind', 'rough', 'calm', 'gold', 'out', 'gone']) fx[k] = 0;
+  for (const k of ['night', 'shake', 'furl', 'wind', 'rough', 'calm', 'gold', 'out', 'gone']) fx[k] = 0;
   fx.aim = null; fx.near = 0;
   let lead = null;
   for (const sc of world.scenes) {
@@ -1175,7 +1206,7 @@ function reachOf(sc) {
     ship.position.copy(rest); ship.rotation.set(0, yaw, 0); ship.updateMatrixWorld(); at.copy(rest);
     if (key.km > world.seaEnd) onRoad(key.km, goerAt); else goerAt.copy(rest);
     const crowds = [...(sc.group.userData.crowds || []), ...(sc.crowds || [])], last = crowds.map(c => new Float32Array(c.at.length));    // how each crowd's copies were put a step ago
-    const dry = (t, time) => ({ t, local: 0, p: 1, dt: DRY.step, time, dry: true, fx: { night: 0, flash: 0, shake: 0, furl: 0, wind: 0, rough: 0, calm: 0, gold: 0, out: 0, gone: 0, aim: null } });
+    const dry = (t, time) => ({ t, local: 0, p: 1, dt: DRY.step, time, dry: true, fx: { night: 0, shake: 0, furl: 0, wind: 0, rough: 0, calm: 0, gold: 0, out: 0, gone: 0, aim: null } });
     let ends = 0;
     drying = true;
     for (let t = 0; t <= DRY.until; t += DRY.step) {
@@ -1287,14 +1318,19 @@ function chooseNote(n, place, side, gap, boxes, eye) {
 }
 /** Set a line of the tale at its spot beside the piece it is about, as the window sees it now. Where the window is
     narrow it goes to the foot of it, over the hint to scroll. */
-function setNote(n, place, side, gap, narrow, dtReal) {
-  const vw = window.innerWidth, vh = window.innerHeight, { w, h } = n, { x: ax, y: ay } = toScreen(place, pt), at = spotOf(n, ax, ay, side, gap, n.at);
+const ptLive = { x: 0, y: 0 };
+/** A line of the tale, set beside where its piece stood when it was told (place), and its fine line drawn to where the
+    piece is now (live): the words keep their spot, and the line follows the piece. */
+function setNote(n, place, live, side, gap, narrow, dtReal) {
+  const vw = window.innerWidth, vh = window.innerHeight, { w, h } = n, { x: px, y: py } = toScreen(place, pt), at = spotOf(n, px, py, side, gap, n.at);
   n.x = narrow ? (vw - w) / 2 : at[0]; n.y = narrow ? Math.min(vh - h - 30, told.hint.y - h - 14) : at[1];
   const e = n.fresh ? 1 : ease(dtReal, 0.2);
   n.sx += (n.x - n.sx) * e; n.sy += (n.y - n.sy) * e; n.fresh = false;
   n.el.style.transform = `translate3d(${n.sx.toFixed(1)}px, ${n.sy.toFixed(1)}px, 0)`;
-  // a fine line leads from the piece to its words
-  const nx = within(ax, n.sx - 8, n.sx + w + 8), ny = within(ay, n.sy - 4, n.sy + h + 4), show = !narrow && Math.hypot(nx - ax, ny - ay) > 22;
+  // a fine line leads from the piece, where it is now, to its words; none while the piece is out of the window
+  scr.copy(live).project(camera);
+  const seen = Math.abs(scr.x) < 1 && Math.abs(scr.y) < 1 && scr.z < 1, { x: ax, y: ay } = toScreen(live, ptLive);
+  const nx = within(ax, n.sx - 8, n.sx + w + 8), ny = within(ay, n.sy - 4, n.sy + h + 4), show = !narrow && seen && Math.hypot(nx - ax, ny - ay) > 22;
   n.lead.classList.toggle('on', show);
   if (show) for (const l of n.lines) { l.setAttribute('x1', ax.toFixed(1)); l.setAttribute('y1', ay.toFixed(1)); l.setAttribute('x2', nx.toFixed(1)); l.setAttribute('y2', ny.toFixed(1)); }
 }
@@ -1394,7 +1430,7 @@ function words(dtReal) {
   // each line's spot is chosen as the stop's own view sees the scene, keeping clear of the heading, the hint's place, the
   // way back to all the stories, and the lines told before it; then it keeps that spot, and never jumps. It hangs on
   // the place the piece it is about stood when it was told, and stays there though the piece moves on (else it would
-  // drift with it, onto the lines told after it)
+  // drift with it, onto the lines told after it); its fine line goes to where the piece is now
   const boxes = [head, told.hint, told.home].filter(Boolean);
   let eye = null;
   for (const n of told.notes) if (n.on) {
@@ -1405,7 +1441,7 @@ function words(dtReal) {
       chooseNote(n, n.place, side, gap, boxes, eye);
     }
     boxes.push(n.rest);
-    setNote(n, n.place, side, gap, narrow, dtReal);
+    setNote(n, n.place, place, side, gap, narrow, dtReal);
   }
 
   // the map's own names give way where these words stand
@@ -1624,7 +1660,7 @@ function step(now) {
   } else {
     const want = world.uOf(window.scrollY);
     const uWas = u;
-    u = still || Math.abs(want - u) < 2e-4 ? want : paced(u, u + (want - u) * ease(dtReal, FOLLOW_S), want, dtReal);
+    u = still || Math.abs(want - u) < 2e-4 ? want : u + (want - u) * ease(dtReal, FOLLOW_S);
     // the view answers the cursor a little late: it follows a point that itself follows the cursor, so it sets off
     // softly and arrives softly
     const k = still ? 1 : ease(dtReal, LEAN.soft);
@@ -1666,7 +1702,6 @@ function step(now) {
   mix.value = still || wasFar === null || Math.abs(to - mix.value) < 0.004 ? to : mix.value + (to - mix.value) * ease(dtReal, FAR_NAMES.fade);
   world.shared.uTime.value = time;
   world.shared.uNight.value = outMat.uniforms.uNight.value = fx.night;
-  outMat.uniforms.uFlash.value = fx.flash;
   if (fx.shake > 0) camera.position.addScaledVector(tmpC.set(Math.sin(time * 71), Math.sin(time * 83 + 1), Math.sin(time * 67 + 2)), fx.shake * 0.0011);
 
   if (changed) lastMove = now;
@@ -1698,7 +1733,7 @@ async function start() {
   for (const [name, bytes] of Object.entries(map.files || {})) WEIGH['web/' + name] = bytes;
   const { makeScenes } = await import(new URL('scenes.js', document.baseURI).href);     // the story's own, beside its page
   const [W, H] = map.size;
-  await Promise.all(['400 20px Fell', 'italic 400 18px Fell', '400 17px "Fell SC"', '400 60px "Fell Display"'].map(f => document.fonts.load(f))).catch(() => {});
+  await Promise.all(['400 18px Franklin', '500 15px Franklin', '600 60px Franklin'].map(f => document.fonts.load(f))).catch(() => {});
   const [lit, names, namesFar, goldMap, ground, sheet, shipInfo, shipBytes, shadeImg, figInfo, figBytes, chartTex, chartAt] = await Promise.all([
     loadTexture('web/lit.jpg', false), loadTexture('web/names.png', true), loadTexture('web/names_far.png', true), St.gold ? loadTexture('web/' + St.gold.picture, false) : null,
     loadBytes('web/terrain.bin').then(b => new Uint16Array(b)), loadBytes('web/sheet.bin').then(b => new Uint16Array(b)),
@@ -2095,6 +2130,20 @@ async function start() {
       };
       return m;
     },
+    /** A river drawn as water, on a strip whose geometry the scene gives it (uv: km along, -1..1 across; aFade): it
+        multiplies the sheet as the decal does. o: deep and shallow (what the water multiplies the sheet by in the middle
+        and at the banks: by default, what turns the summer paper to the slate blue of the map's own rivers), strand (the
+        bank beyond it), water (how much of the strip's half-width is water), flow (km a second, signed), ice (frozen),
+        floes (0..1: ice drifting on it). */
+    flow(geo, o = {}) {
+      const v3 = (c, d) => new THREE.Vector3(...(c || d));
+      const mat = new THREE.ShaderMaterial({ vertexShader: FLOW_VERT, fragmentShader: FLOW_FRAG, ...FACTOR_BLEND, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5,
+        uniforms: { uDeep: { value: v3(o.deep, [0.5, 0.7, 1.32]) }, uShallow: { value: v3(o.shallow, [0.76, 0.93, 1.45]) }, uStrand: { value: v3(o.strand, [1.16, 1.13, 1.2]) },
+                    uWater: { value: o.water ?? 0.8 }, uFlow: { value: o.flow ?? 0.5 }, uIce: { value: o.ice ? 1 : 0 }, uFloes: { value: o.floes ?? 0 }, uTime: shared.uTime } });
+      const m = new THREE.Mesh(geo, mat);
+      m.renderOrder = 1; m.frustumCulled = false;
+      return m;
+    },
     /** A point of the ship (in ship lengths: x towards the bow, y up) as a place on the map. */
     aboard(x, y, z, out = new THREE.Vector3()) { return out.set(x, y, z).applyMatrix4(ship.matrixWorld); },
     /** Another ship of the same build, `size` times the first. */
@@ -2250,18 +2299,25 @@ async function start() {
   const voyage = [Math.min(...road.x) - len * 0.7, gNE[0] + 0.014, -Math.max(gNE[1], ...road.y) - 0.014, -Math.min(gSW[1], ...road.y) + len * 0.7];
   // A story may ask for an even pace between its stops (St.pace: km a screen, and the least and most screens a leg
   // takes), so that what walks the road covers much the same ground for each screen scrolled; the way down from the
-  // opening view, and out to the afterword and the closing view, keep the usual screen or so.
-  const pace = St.pace, between = i => pace && i > 0 && i < St.stops.length;
+  // opening view, and out to the afterword and the closing view, keep the usual screen or so. Of a paced leg, the first
+  // and last fifth of the story's way (where it lies still at a stop, and the scenes come and go) take St.pace.rest
+  // screens each, and the march between them all the rest: so the scroll bar moves the march, at the same pace all
+  // the way, and nothing else.
+  const pace = St.pace, between = i => !!pace && i > 0 && i < St.stops.length;
   const legs = keys.slice(1).map((k, i) => between(i) ? THREE.MathUtils.clamp(Math.abs(k.km - keys[i].km) / pace.km, ...pace.legs)
     : THREE.MathUtils.clamp(Math.abs(k.km - keys[i].km) / SCREENS_PER_LEG, 1.0, 1.9));
+  const rests = legs.map((l, i) => between(i) && pace.rest ? Math.min(pace.rest, 0.2 * l) : 0.2 * l);
   const marks = [0]; legs.forEach(l => marks.push(marks.at(-1) + l));
   const total = marks.at(-1);
-  const scrollOf = v => { const i = Math.min(legs.length - 1, Math.max(0, Math.floor(v))); return (marks[i] + legs[i] * clamp01(v - i)) / total; };
+  // within leg i: screens from its start (0..legs[i]) to the story's place in it (0..1), and back
+  const toT = (i, f) => { const L = legs[i], R = rests[i]; return f < R ? 0.2 * f / R : f > L - R ? 1 - 0.2 * (L - f) / R : 0.2 + 0.6 * (f - R) / (L - 2 * R); };
+  const toF = (i, t) => { const L = legs[i], R = rests[i]; return t < 0.2 ? R * t / 0.2 : t > 0.8 ? L - R * (1 - t) / 0.2 : R + (t - 0.2) / 0.6 * (L - 2 * R); };
+  const scrollOf = v => { const i = Math.min(legs.length - 1, Math.max(0, Math.floor(v))); return (marks[i] + toF(i, clamp01(v - i))) / total; };
   const scrollMax = () => document.documentElement.scrollHeight - window.innerHeight;
   const uOf = y => {
     const f = clamp01(y / Math.max(1, scrollMax())) * total;
     let i = 0; while (i < legs.length - 1 && f > marks[i + 1]) i++;
-    return i + clamp01((f - marks[i]) / legs[i]);
+    return i + clamp01(toT(i, Math.min(legs[i], Math.max(0, f - marks[i]))));
   };
   document.getElementById('scroll').style.height = `${(total + 1) * 100}vh`;
 
@@ -2279,7 +2335,7 @@ async function start() {
   });
 
   world = { size: new THREE.Vector2(W, H), stage, shipAt, road, keys, ship, shipU, roadU, groundU, namesU: namesMat.uniforms, rooms, shared, len, shipKm: len * 1e6 / 1000, water, frame, scenes: [], berths: [], lead: null, voyage,
-            pace: St.pace, goldKey: St.gold ? 1 + St.stops.findIndex(s => s.name === St.gold.stop) : Infinity, dots, form: shipInfo, told: 0, seaEnd,
+            pace: St.pace, paced: legs.map((_, i) => between(i)), goldKey: St.gold ? 1 + St.stops.findIndex(s => s.name === St.gold.stop) : Infinity, dots, form: shipInfo, told: 0, seaEnd,
             shipGone: !map.ship ? -1 : St.ship_gone ? 1 + St.stops.findIndex(s => s.name === St.ship_gone) : Infinity, fill: rail.querySelector('.fill'), uOf, scrollOf, coarse: false,
             chart: !!map.chart, snow: map.snow && { from: 1 + St.stops.findIndex(s => s.name === map.snow.start), to: 1 + St.stops.findIndex(s => s.name === map.snow.end) } };
   world.hullWater = hullWater; world.wake = wake;
@@ -2322,7 +2378,7 @@ async function start() {
   show(false);
   progress(1);
   document.body.classList.add('ready');
-  window.__map = { world, stage, camera, controls, lens, renderer, draw, keys, scrollOf, scrollMax, sail, fx, gold,
+  window.__map = { world, stage, camera, controls, roam, lens, renderer, draw, keys, scrollOf, scrollMax, sail, fx, gold,
     seek: v => { window.scrollTo(0, scrollOf(v) * scrollMax()); u = v; changed = true; sail.first = true; },
     hold: t => { held = t; },                                    // freeze the scenes' clocks at t seconds (null lets them run)
     clock: () => time, now: () => u,

@@ -300,9 +300,8 @@ export function makeScenes(S) {
         fx.out = OUT * away * p * (1 - ss(Math.abs(local), 0.1, 0.2));        // (only while the story is at this stop: if the reader scrolls away she is back in her berth before the scroll moves her)
         fx.furl = Math.max(fx.furl, (ss(t, T_TURN - 1.6, T_TURN - 0.4) - ss(t, T_OVER + 0.6, T_OVER + 2.6)) * p);
         fx.night = Math.max(fx.night, 0.6 * dark * p); fx.rough = Math.max(fx.rough, storm * (1 - 0.6 * ss(t, T_BACK - 0.6, T_BACK + 0.4)) * p);
-        let flash = 0, lit = -1;
-        strikes.forEach((at, k) => { if (t >= at) { flash = Math.max(flash, Math.exp(-(t - at) * 7)); if (t - at < 0.22) lit = k; } });
-        fx.flash = Math.max(fx.flash, flash * p);
+        let lit = -1;                             // (the bolt alone: the page does not flash, for those whom flashing light harms)
+        strikes.forEach((at, k) => { if (t >= at && t - at < 0.22) lit = k; });
         if (lit < 0) bolt.hide(0); else bolt.put(0, sky.x + (lit % 3 - 1) * 30 * U, 0, sky.z + (lit % 2) * 12 * U - 30 * U, lit * 1.7, 34 * U * p);
         // the storm clouds come up out of the north-east and are blown away again in the morning, thinning as they go: there are none in a clear sky
         for (let k = 0; k < 7; k++) {

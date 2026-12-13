@@ -48,4 +48,4 @@ are made, how to rebuild them, and how to add a story, is in [docs/how-it-works.
   pertes successives en hommes de l'Armée Française dans la campagne de Russie 1812–1813* (1869), public domain,
   retyped in `napoleon/make/chart.py`.
 - three.js (MIT) is vendored in `engine/vendor/` so the pages work offline.
-- IM Fell types by Igino Marini (SIL Open Font License), in `engine/fonts/`.
+- Libre Franklin by the Libre Franklin Project Authors (SIL Open Font License), in `engine/fonts/`.

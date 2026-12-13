@@ -24,8 +24,9 @@ CHART_W = 6144          # width of web/chart.png, which covers the whole sheet
 AT_STEP = 8.0           # km for one step of chart_at.png
 NEVER = 255
 FONTS = os.path.join(ROOT, "engine", "fonts")
-ROMAN, ITALIC = os.path.join(FONTS, "IMFELLDoublePica-Regular.ttf"), os.path.join(FONTS, "IMFELLDoublePica-Italic.ttf")
-CAPS = 0.73             # the height of a capital, for an em of these faces
+ROMAN, ITALIC = os.path.join(FONTS, "LibreFranklin.ttf"), os.path.join(FONTS, "LibreFranklin-Italic.ttf")    # as the page is set
+WEIGHT = dict(place=500, river=400, number=500, title=600, small=400, cold=400, axis=400)    # (the faces are variable: the weight of each kind)
+CAPS = 0.742            # the height of a capital, for an em of these faces
 INK_KM = 0.55           # the width of a drawn line, km
 SIZES = dict(place=6.5, river=5.5, number=4.6, title=8.5, small=4.2, cold=4.0, axis=4.4)   # cap heights, km
 
@@ -158,7 +159,9 @@ def extras(meta, h):
 
     def font(kind, italic=False):
         size = max(8, round(SIZES[kind] * px_km / CAPS))
-        return ImageFont.truetype(ITALIC if italic else ROMAN, size)
+        f = ImageFont.truetype(ITALIC if italic else ROMAN, size)
+        f.set_variation_by_axes([WEIGHT[kind]])
+        return f
 
     def text(s_, kind, x, y, at, angle=0.0, anchor="mm", italic=False, tracking=0.0):
         f = font(kind, italic)
@@ -236,7 +239,7 @@ def extras(meta, h):
         anchor, dx, dy = dict(n=("mb", 0, -gap), s=("mt", 0, gap), e=("lm", gap, 0), w=("rm", -gap, 0))[side]
         text(name, "place", x + dx, y + dy, 0.0, anchor=anchor)
     for name, lo, la, ang in C.RIVERS:
-        text(name, "river", *at_px(lo, la), 0.0, ang, italic=True, tracking=0.08)
+        text(name, "river", *at_px(lo, la), 0.0, ang, italic=True, tracking=0.03)
 
     # ---- the cold, under the map: the scale first, then the line drawn as the army comes back over each longitude
     lat_of = lambda deg: C.COLD_ZERO_LAT + deg * C.COLD_PER_DEG
@@ -266,7 +269,7 @@ def extras(meta, h):
     tx, ty = at_px(*C.TITLE_AT)
     for s_, kind in C.TITLE:
         hk = SIZES[kind] * px_km
-        text(s_, kind, tx, ty, 0.0, italic=(kind == "title"))
+        text(s_, kind, tx, ty, 0.0)
         ty += hk * (2.1 if kind == "title" else 1.9)
 
     # ---- the two pictures

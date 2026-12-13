@@ -13,7 +13,7 @@
 // update({ t, local, p, dt, fx, time }) is called every frame the scene is on stage:
 //   t      seconds since its heading came up        local   how far the story is from its key (-1 .. 1)
 //   p      how much of it is on stage (0..1)         time    the page's clock
-//   fx     what it asks of the engine this frame: night, flash, shake, furl, wind, rough, calm, gold, aim;
+//   fx     what it asks of the engine this frame: night, shake, furl, wind, rough, calm, gold, aim;
 //          out: how far along her road beyond where the story has her the ship is to be (km), for a scene that
 //          sends her out and brings her back; gone: the ship is not drawn, for a scene that shows her another way
 // It sets this.say = { i, beats } (see tell) to have the lines of the stop's text up to line i shown, each beside its own place.

@@ -117,9 +117,8 @@ export function makeScenes(S) {
     });
   }
   /** Gun smoke: a gun fired at `when` (a list of moments) from its muzzle at q, facing yaw: a burst of puffs that
-      drives forward, swells, rises a little and thins away. Returns how bright the flash is now (0..1). */
+      drives forward, swells, rises a little and thins away. */
   function gunfire(c, first, n, q, yaw, t, when, size) {
-    let flash = 0;
     const last = when.reduce((m, w) => t >= w ? w : m, -1e9), f = (t - last) / 2.8;
     for (let k = 0; k < n; k++) {
       if (f < 0 || f >= 1) { c.hide(first + k); continue; }
@@ -128,8 +127,6 @@ export function makeScenes(S) {
         k * 1.7, size * (0.35 + 0.9 * f) * Math.min(1, f * 12));
       c.thin(first + k, Math.pow(f, 1.3));
     }
-    if (last > -1e9) flash = 1 - seg(t, last, last + 0.2);
-    return flash;
   }
   /** The places of two lines of battle meeting at `mid`: ours facing `yaw`, theirs facing back, each line running across
       the way it faces, APART km between neighbours. ours: our front rank (n); wings: just beyond its ends (for guns);
@@ -153,7 +150,7 @@ export function makeScenes(S) {
     walk(c, i, w, s, t + k, { yaw: w.go ? undefined : t > go ? yaw + Math.PI : yaw, turn: 1, arms: [LOW, 0] });
   }
   /** A gun fired at the moments `shots` from where w stands, facing yaw: its smoke (copies first.. of `smoke`, seven to a
-      gun); big: a cannon, else an arquebus. Returns how bright its flash is now. */
+      gun); big: a cannon, else an arquebus. */
   const muzzleAt = new V();
   const shoot = (smoke, first, w, yaw, shots, t, p, big) => gunfire(smoke, first, 7, above(muzzleAt, step(w, yaw, (big ? 0.7 : 0.62) * F * p), (big ? 0.35 : 0.78) * F * p),
     yaw, t, shots, (big ? 2.4 : 1.6) * U * p);
@@ -739,7 +736,6 @@ export function makeScenes(S) {
         volley(arrows, 0, ARCHERS, FRONT.slice(1, 5), t, T_LAND + 5, T_BREAK, 1.6, 2.2 * U * p);
         // the Spaniards come down and form their line; the foot fight; the guns fire past them; the horse ride round
         // behind the Maya and fall on them; then all stand for the peace, and go back aboard
-        let flash = 0;
         party.forEach(([c, i, spot], n) => {
           const down = T_LAND + 0.25 * n, up = upOf(c, i), rider = c === riders;
           const marks = rider ? [[down + CROSS + 3, spot], [T_FIGHT - 0.6, spot], ...ride(i).map((q, k) => [T_FIGHT - 0.6 + RIDE[k] + 0.2 * i, q]), [T_PEACE, on(-12 + 2 * i, -3)], [T_PEACE + 2.4, on(9 + 2.6 * i, -12 - 1.4 * i)], [up - 3, on(9 + 2.6 * i, -12 - 1.4 * i)]]
@@ -758,9 +754,8 @@ export function makeScenes(S) {
           const shots = c === cannon ? [T_FIGHT - 1, T_FIGHT + 2.6] : c === guns ? [T_FIGHT - 0.8 + 1.1 * i, T_FIGHT + 1.4 + 1.1 * i, T_FIGHT + 3.2 + 0.6 * i] : NONE;
           if (c === cannon) stand(cannon, 0, step(w, MY, 1.2 * shots.reduce((m, q) => Math.max(m, bump(t, q, q + 0.6)), 0)), SP, 0.9 * s);     // it jumps back as it fires
           else walk(c, i, w, s, t + n, { yaw: w.go ? undefined : face, turn: 1, arms: c === men || c === pikes ? [LOW, 0] : raise > 0 ? [1.4 * raise, 0] : undefined });
-          if (shots.length && !w.go) flash = Math.max(flash, shoot(smoke, c === cannon ? 14 : 7 * i, w, SP, shots, t, p, c === cannon));
+          if (shots.length && !w.go) shoot(smoke, c === cannon ? 14 : 7 * i, w, SP, shots, t, p, c === cannon);
         });
-        fx.flash = Math.max(fx.flash, 0.12 * flash);
         above(barAt, theirs[3], s * 1.3);
         // the lords come from the town with their gifts, and bow; the women follow, and stand in a row
         [0, 1].forEach(k => {
@@ -818,7 +813,7 @@ export function makeScenes(S) {
         S.aboard(-0.2, 0.10, 0, deck); gangway(g, -0.2, LANDING, p);
         // the gun is fired once from the dunes, facing the sea, while the painters work
         const shots = [T_FIRE];
-        fx.flash = Math.max(fx.flash, 0.15 * shoot(puffs, 0, FIRE_AT, LEFT, shots, t, p, true));
+        shoot(puffs, 0, FIRE_AT, LEFT, shots, t, p, true);
         // the Spaniards come ashore, with the gun, and set up their camp; the horsemen run on the beach; all go back aboard
         party.forEach(([c, i, spot], n) => {
           const down = T_LAND + 0.32 * n, up = c === gun ? upOf(0) - 1.6 : upOf(n), carry = CARRY.indexOf(n);
@@ -1059,7 +1054,6 @@ export function makeScenes(S) {
         // the company: from the column into the line, and back into the column when peace is made; the Tlaxcalans of
         // the column come from the edge of their towns after the council and fall in beside it (on a clock of their
         // own, hurried if the reader goes on before then)
-        let flash = 0;
         company.members.forEach((m, k) => {
           const back = homeOf(k, AT, home), f = FIGHTERS.indexOf(k), a = ALLIES.indexOf(k), r = RIDERS.indexOf(k), q = SHOTS.indexOf(k), spot = SPOTS[k], meet = COUNCIL[k];
           let marks;
@@ -1086,9 +1080,8 @@ export function makeScenes(S) {
           const speak = k === MALINTZIN ? bump(t, T_COUNCIL + 3.0, T_COUNCIL + 4.8) : 0;
           if (k === GUN) stand(m.c, m.i, step(w, TL, 1.2 * shots.reduce((most, at) => Math.max(most, bump(t, at, at + 0.6)), 0)), w.yaw, ms);
           else walk(m.c, m.i, w, ms, t + k * 0.37, { arms: speak > 0 ? [1.3 * speak, 0] : q >= 0 && t > T_PEACE ? [-1.1, -1.1] : m.name === 'soldier' || a >= 0 ? [LOW, 0] : undefined });
-          if (shots.length && !w.go) flash = Math.max(flash, shoot(smoke, k === GUN ? 14 : 7 * q, w, SP, shots, t, p, k === GUN));
+          if (shots.length && !w.go) shoot(smoke, k === GUN ? 14 : 7 * q, w, SP, shots, t, p, k === GUN);
         });
-        fx.flash = Math.max(fx.flash, 0.12 * flash);
         // the council of the four towns waits at their edge, comes to Cortés, bows, and speaks for peace; then its
         // lords go home
         council.forEach((q, k) => {
